@@ -31,18 +31,18 @@ _Static_assert(offsetof(RwhqRow, bps) == RWHQ_FW_RATE_OFFSET, "rate offset");
 
 /* What the handler did last, for STATUS. */
 typedef struct {
-    uint32_t session, result, percent, row, width, height, bits, fps_num, fps_den, stock_bps, target_bps;
+    uint32_t epoch, session, result, percent, row, width, height, bits, fps_num, fps_den, stock_bps, target_bps;
 } Seen;
 #define SEEN_WORDS (sizeof(Seen) / sizeof(uint32_t))
 RW_PUBLISHER(SeenCell, SEEN_WORDS);
 
 static RwhqState state;
 static SeenCell last_seen;
-static _Atomic uint32_t seen_busy;
+static _Atomic uint32_t seen_busy, seen_epoch;
 
 /* Service calls are serialized. A lost contact on a stock task also advances the revision. */
 static struct {
-    uint64_t lease;              /* 0 = nobody */
+    _Atomic uint64_t lease;      /* the stock task samples only while attached */
     uint64_t leaving;            /* detached, but its setting is still in use */
     _Atomic uint32_t revision;
     uint32_t last_failure;
@@ -50,12 +50,19 @@ static struct {
 
 /* ---- Handler, runs on stock tasks ---- */
 
-/* A concurrent status reset must not stall a stock task. */
+/* Invalidate before a new encoder copy, even one we cannot report. A reset
+ * must also defeat a publisher that is still working on the previous copy. */
+static uint32_t forget_last_row(void) {
+    return atomic_fetch_add(&seen_epoch, 1u) + 1u;
+}
+
 static void remember(const Seen *seen) {
     uint32_t words[SEEN_WORDS];
     if (atomic_exchange_explicit(&seen_busy, 1u, memory_order_acquire)) return;
-    __builtin_memcpy(words, seen, sizeof(words));
-    rw_publish_words(&last_seen.serial, &last_seen.slot[0][0], SEEN_WORDS, words);
+    if (seen->epoch == atomic_load(&seen_epoch)) {
+        __builtin_memcpy(words, seen, sizeof(words));
+        rw_publish_words(&last_seen.serial, &last_seen.slot[0][0], SEEN_WORDS, words);
+    }
     atomic_store_explicit(&seen_busy, 0u, memory_order_release);
 }
 
@@ -69,7 +76,7 @@ static int table_row(const void *from, uint32_t *row) {
     const uintptr_t offset = (uintptr_t)from - table;
     if (offset >= RWHQ_FW_ROWS * RWHQ_FW_ROW_BYTES || offset % RWHQ_FW_ROW_BYTES) return 0;
     *row = (uint32_t)(offset / RWHQ_FW_ROW_BYTES);
-    return 1;
+    return *row >= RWHQ_FW_FIRST_H265_ROW;
 }
 
 static void next_revision(void) {
@@ -87,50 +94,63 @@ static uint32_t contact_failure(void) {
 /* A lost route must not leave a dormant setting which revives on the next take. */
 static uint32_t check_contact(void) {
     const uint32_t reason = contact_failure();
-    if (reason && (atomic_fetch_and(&state, ~RWHQ_STATE_SETTING) & RWHQ_STATE_SETTING)) next_revision();
+    if (reason) {
+        forget_last_row();
+        if (!UNVERIFIED && (atomic_fetch_and(&state, ~RWHQ_STATE_SETTING) & RWHQ_STATE_SETTING)) next_revision();
+    }
     return reason;
 }
 
 void rwhq_recheck(void) {
-    if (!UNVERIFIED && (atomic_load(&state) & RWHQ_STATE_SETTING)) (void)check_contact();
+    if ((!UNVERIFIED && (atomic_load(&state) & RWHQ_STATE_SETTING)) ||
+        (RWHQ_FACT_ROW_COPY_VERIFIED && service.lease && fx_z63_recording_preset_session())) (void)check_contact();
 }
 
-/* `to` already holds the stock copy. The new rate is computed from the stock
- * table's own row, so reading a row many times never scales it twice. */
-static void scale_copy(uint8_t *to, const void *from, uint64_t bytes) {
+/* Keep the snapshot stack frame off the unobserved stock path. */
+static __attribute__((noinline)) void *copy_encoder_row(void *to, const void *from, uint64_t bytes) {
     const uint32_t session = fx_z63_recording_preset_session();
-    if (!session || check_contact() != RWHQ_REASON_NONE || session != fx_z63_recording_preset_session()) return;
-    const uint32_t setting = rwhq_state_use(&state, session);
-    Seen seen = { .session = session, .result = RWHQ_ROW_NOT_FROM_TABLE, .percent = rwhq_setting_percent(setting) };
-    if (!seen.percent) return;
-    if (bytes == RWHQ_FW_ROW_BYTES && table_row(from, &seen.row)) {
-        RwhqRow row;
-        __builtin_memcpy(&row, from, sizeof(row));
-        seen.result = rwhq_row_target(&row, seen.percent, rwhq_setting_formats(setting), &seen.target_bps);
-        if (CLASS_UNVERIFIED && seen.result == RWHQ_ROW_SCALED && changes_class(row.bps, seen.target_bps)) {
-            seen.result = RWHQ_ROW_KEEPS_CLASS;
-            seen.target_bps = row.bps;
-        }
-        if (session != fx_z63_recording_preset_session() ||
-            setting != rwhq_state_look(atomic_load(&state), session)) return;
-        if (seen.result == RWHQ_ROW_SCALED)
-            __builtin_memcpy(to + RWHQ_FW_RATE_OFFSET, &seen.target_bps, sizeof(seen.target_bps));
-        seen.width = row.width_bits >> 16;
-        seen.bits = row.width_bits & 0xFFFFu;
-        seen.height = row.height;
-        seen.fps_num = row.fps_num;
-        seen.fps_den = row.fps_den;
-        seen.stock_bps = row.bps;
-    }
-    remember(&seen);
-}
-
-/* Capacity queries, playback and unknown callers must never change the reported encoder row. */
-void *rwhq_copy_row_for(void *to, const void *from, uint64_t bytes, uint64_t return_address) {
+    if (!session) return stock_memory_copy(to, from, bytes);
+    Seen seen = { .session = session, .epoch = forget_last_row() };
     void *const result = stock_memory_copy(to, from, bytes);
-    if (!UNVERIFIED && return_address == RWHQ_FW_ENCODER_CALL_RETURN) scale_copy(to, from, bytes);
+    if (check_contact() || bytes != sizeof(RwhqRow) || !table_row(from, &seen.row)) return result;
+
+    /* The source identifies the slot. Only the completed stock copy is evidence
+     * of what this caller received. Observing it never authorizes a write. */
+    RwhqRow row;
+    __builtin_memcpy(&row, to, sizeof row);
+    if (!row.bps || session != fx_z63_recording_preset_session()) return result;
+    const uint32_t setting = UNVERIFIED ? 0u : rwhq_state_use(&state, session);
+    if (!setting && (!service.lease || (atomic_load(&state) & RWHQ_STATE_CLOSED))) return result;
+    seen.percent = setting ? rwhq_setting_percent(setting) : RWHQ_PERCENT_STOCK;
+    const uint32_t formats = setting ? rwhq_setting_formats(setting) : RWHQ_FORMATS_ALL;
+    seen.result = rwhq_row_target(&row, seen.percent, formats, &seen.target_bps);
+    if (seen.result == RWHQ_ROW_UNKNOWN_FORMAT) return result;
+    if (CLASS_UNVERIFIED && setting && seen.result == RWHQ_ROW_SCALED && changes_class(row.bps, seen.target_bps)) {
+        seen.result = RWHQ_ROW_KEEPS_CLASS;
+        seen.target_bps = row.bps;
+    }
+    if (session != fx_z63_recording_preset_session() ||
+        (!UNVERIFIED && setting != rwhq_state_look(atomic_load(&state), session))) return result;
+    if (!UNVERIFIED && setting && seen.result == RWHQ_ROW_SCALED)
+        __builtin_memcpy((uint8_t *)to + RWHQ_FW_RATE_OFFSET, &seen.target_bps, sizeof(seen.target_bps));
+    seen.width = row.width_bits >> 16;
+    seen.bits = row.width_bits & 0xFFFFu;
+    seen.height = row.height;
+    seen.fps_num = row.fps_num;
+    seen.fps_den = row.fps_den;
+    seen.stock_bps = row.bps;
+    remember(&seen);
     return result;
 }
+
+/* A detached setting may still serve its take. Other callers always bypass observation. */
+void *rwhq_copy_row_for(void *to, const void *from, uint64_t bytes, uint64_t return_address) {
+    if (RWHQ_FACT_ROW_COPY_VERIFIED && return_address == RWHQ_FW_ENCODER_CALL_RETURN &&
+        (service.lease || (!UNVERIFIED && (atomic_load(&state) & RWHQ_STATE_SETTING))))
+        return copy_encoder_row(to, from, bytes);
+    return stock_memory_copy(to, from, bytes);
+}
+
 void *rwhq_copy_row(void *to, const void *from, uint64_t bytes) {
     return rwhq_copy_row_for(to, from, bytes, (uint64_t)(uintptr_t)__builtin_return_address(0));
 }
@@ -160,13 +180,6 @@ static FxResult result_of(uint32_t reason) {
     case RWHQ_REASON_CONTENT:      return FX_CAPABILITY;
     default:                       return FX_STATE;
     }
-}
-
-/* A new setting starts without the report of the old one. Skipped if a stock
- * task is reporting right now; `applied` compares the percentage anyway. */
-static void forget_last_row(void) {
-    const Seen none = { .result = RWHQ_ROW_NONE };
-    remember(&none);
 }
 
 static uint32_t change(uint32_t setting) {
@@ -199,6 +212,7 @@ static uint32_t set(const void *data, uint32_t bytes) {
 static void fill_status(RwhqStatus *out) {
     const uint32_t word = atomic_load_explicit(&state, memory_order_acquire);
     const uint32_t blocked = blocked_by(word);
+    if (blocked == RWHQ_REASON_UNVERIFIED) rwhq_recheck();
     const uint32_t session = rwhq_port_recording_session();
     const int in_way = blocked == RWHQ_REASON_NONE || blocked == RWHQ_REASON_RECORDING;
     const uint32_t setting = in_way ? rwhq_state_look(word, session) : 0u;
@@ -206,8 +220,11 @@ static void fill_status(RwhqStatus *out) {
     Seen seen = { 0 };
     if (rw_snapshot_words(&last_seen.serial, &last_seen.slot[0][0], SEEN_WORDS, words))
         __builtin_memcpy(&seen, words, sizeof(seen));
-    if (!in_way || !session || seen.session != session || seen.percent != rwhq_setting_percent(setting))
-        seen = (Seen){0};
+    const int matches = setting ? seen.percent == rwhq_setting_percent(setting) :
+                        seen.result == RWHQ_ROW_FULL_RATE && seen.percent == RWHQ_PERCENT_STOCK &&
+                        (in_way || blocked == RWHQ_REASON_UNVERIFIED);
+    if (!matches || !service.lease || !session || seen.session != session ||
+        seen.epoch != atomic_load(&seen_epoch) || session != fx_z63_recording_preset_session()) seen = (Seen){0};
     *out = (RwhqStatus){
         .size = sizeof(*out), .version = RWHQ_VERSION, .revision = service.revision,
         .available = (uint32_t)in_way, .writable = blocked == RWHQ_REASON_NONE,
@@ -250,6 +267,7 @@ static int still_leaving(void) {
 FxResult rwhq_attach(uint64_t lease) {
     if (!lease) return FX_ARGUMENT;
     if (service.lease || still_leaving()) return FX_BUSY;
+    forget_last_row();
     service.lease = lease;
     return FX_OK;
 }
@@ -260,6 +278,7 @@ FxResult rwhq_detach(uint64_t lease) {
         rwhq_state_end(&state, RWHQ_STATE_LEAVING);
         next_revision();
         service.lease = 0u;
+        forget_last_row();
         service.leaving = lease;
     }
     return still_leaving() ? FX_BUSY : FX_OK;
