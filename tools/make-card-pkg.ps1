@@ -690,7 +690,7 @@ if (Test-Path -LiteralPath $OutFull) {
     Remove-Item -LiteralPath $OutFull -Recurse -Force
 }
 $outFen = Join-Path $OutFull 'FENESTRA'
-New-Item -ItemType Directory -Path (Join-Path $outFen 'PORTS'), (Join-Path $outFen 'FONTS') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $outFen 'PORTS') -Force | Out-Null
 
 Copy-Item -LiteralPath (Join-Path $coreDir 'FENESTRA\BOOT.BIN') -Destination (Join-Path $outFen 'BOOT.BIN') -Force
 foreach ($item in Get-ChildItem -LiteralPath (Join-Path $portDir 'FENESTRA\PORTS') -Force) {
@@ -738,11 +738,14 @@ if (-not $NoBootPkg -and $wlmIds.Count -gt 0) {
     $bootPkgTool = Join-Path $script:WorktreeFull 'tools\make-boot-package.py'
     if (Test-Path -LiteralPath $bootPkgTool -PathType Leaf) {
         Invoke-NativeLogged -Name 'boot package' -Exe $Python -Arguments @(
-            '-B', $bootPkgTool, '--dir', $outFen, '--first', 'cfgmenu,dbgbrdg'
+            '-B', $bootPkgTool, '--dir', $outFen, '--first', 'cfgmenu,dbgbrdg', '--font', $ResolvedHif
         ) -LogPath (Join-Path $logDir 'boot-package.log')
     }
 }
-Copy-Item -LiteralPath $ResolvedHif -Destination (Join-Path $outFen 'FONTS\ZH_CN.HIF') -Force
+if (-not (Test-Path -LiteralPath (Join-Path $outFen 'BOOTPKG.BIN') -PathType Leaf)) {
+    New-Item -ItemType Directory -Path (Join-Path $outFen 'FONTS') -Force | Out-Null
+    Copy-Item -LiteralPath $ResolvedHif -Destination (Join-Path $outFen 'FONTS\ZH_CN.HIF') -Force
+}
 # Fn3 is opt-in. A valid assignment record is written by the camera after the
 # user enables the feature and chooses a function from the native menu.
 [IO.File]::WriteAllBytes((Join-Path $outFen 'FN3.CFG'), [byte[]][char]'0')

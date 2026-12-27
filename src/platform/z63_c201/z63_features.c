@@ -511,6 +511,7 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .row_value = fx_z63_row_value,
     .on_shutdown_stop = z63_on_shutdown_stop,
     .on_loader_ready = z63_on_loader_ready,
+    .on_boot_asset = fx_z63_font_stage_asset,
 #ifdef FX_CARD_PORT_INPUTS
     .safe_format = fx_z63_gate_safe_format,
 #endif

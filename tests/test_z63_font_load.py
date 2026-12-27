@@ -18,6 +18,16 @@ static FxPortState state = {.feature_state=&fs};
 static FxStartupService startup;
 static unsigned mode, pos, opens, reads, closes, allocations;
 static unsigned char image[284876] = {'h','i','f',1,[40]=52,[44]=68,[48]=80,[52]=2};
+static unsigned assets;
+FxResult fx_port_bootpkg_read_asset(FxBootPkg *pkg, uint8_t *out, uint32_t size) {
+    ++assets;
+    assert(size==sizeof(image) && out==fs.font.blocks[0].hif);
+    memcpy(out,image,size);
+    if (mode==1) return FX_INTEGRITY;
+    if (mode==2) out[40]=0;
+    if (mode==3) fx_startup_service_begin_shutdown(&startup);
+    return FX_OK;
+}
 _Atomic uint32_t fx_port_media_lost;
 FxPortState *fx_port_state(void) { return &state; }
 FxStartupService *fx_port_core_startup(FxPortState *s) { return &startup; }
@@ -46,6 +56,27 @@ int main(void) {
     const FxNamedBinding bind={.name="camera.card.seek64",.kind=FX_BIND_FUNCTION,
         .abi=FX_CALL_U64_8,.address=(uintptr_t)seek_file};
     fs.platform.bindings=&bind; fs.platform.count=1; fs.gate.master_on=1;
+    FxBootPkg pkg={.asset_bytes=sizeof(image)};
+    for(mode=0;mode<=3;++mode) {
+        fx_z63_font_init(&fs); assets=startup.shutdown_epoch=0;
+        fx_z63_font_stage_asset(&state,&pkg);
+        assert(!fs.font.font_active && assets==1 && !opens);
+        if (mode) {
+            assert(!allocations && !fs.font.autoload_handle && fs.font.last_error!=FX_OK);
+            fx_z63_font_autoload(&state);
+            assert(!opens && !fs.font.font_active);
+            continue;
+        }
+        fx_z63_font_autoload(&state);
+        assert(fs.font.font_active && fs.boot_log.font_bytes==sizeof(image) && !opens);
+        fx_z63_font_detach(&state); fs.font.autoload_done=0;
+        assert(!fs.boot_log.font_cached);
+        memset(&fs.boot_log,0,sizeof(fs.boot_log));
+        fx_z63_font_stage_asset(&state,&pkg);
+        fx_z63_font_autoload(&state);
+        assert(fs.font.font_active && assets==1 && allocations==1 && !opens && fs.boot_log.font_cached);
+        fx_z63_font_detach(&state); fx_port_release(fs.font.blocks[0].raw);
+    }
     for(mode=0;mode<=7;++mode) {
         if (mode==7) fs.platform.count=0;
         opens=reads=closes=fx_port_media_lost=startup.shutdown_epoch=0;
@@ -57,6 +88,7 @@ int main(void) {
             assert(!memcmp(image,fs.font.blocks[0].hif,sizeof(image)));
             if (!mode) assert(reads==9);
             fx_z63_font_detach(&state); fs.font.autoload_done=0;
+            memset(&fs.boot_log,0,sizeof(fs.boot_log));
             fx_z63_font_autoload(&state);
             assert(fs.font.font_active && opens==1 && fs.boot_log.font_cached);
             fx_z63_font_detach(&state); fx_port_release(fs.font.blocks[0].raw);

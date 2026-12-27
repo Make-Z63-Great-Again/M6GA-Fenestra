@@ -38,13 +38,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\make-card-pkg.ps1 `
     BOOT.BIN
     PORTS\P_236BBD.BIN
     15 个 *.wlm 和对应 *.manifest.json
-    FONTS\ZH_CN.HIF
+    BOOTPKG.BIN             # 依次包含插件、可选菜单缓存、中文 HIF 和字库 SHA-256
     LUTS\...              # 仅传入 -Luts 时
   FEATURES.txt             # 30 个条目，状态为 default-on / default-off / hidden
   SHA256SUMS.txt           # 相对路径、SHA-256，标准 sha256sum 格式
 ```
 
 `FEATURES.txt` 直接从 `<Worktree>\core\extension_gate\z63_feature_catalog.c` 解析；带 `Z63_EXT_FLAG_HIDDEN` 记为 `hidden`（隐藏），否则带 `Z63_EXT_FLAG_DEFAULT_OFF` 记为 `default-off`（默认关），其余按 extension gate 注册逻辑记为 `default-on`（默认开）。
+
+生成启动包时无需另放字库。C2.01 在 APP_READY 后优先打开当前卷的 `\FENESTRA\BOOTPKG.BIN`，按包内索引顺序读取插件和字库。更新时请配套替换 Port 和启动包。使用 `-NoBootPkg` 或未打包插件时保留 `FONTS\ZH_CN.HIF`。带字库的包校验失败时跳过该字库，避免混用卡上旧文件。
 
 ## 增量编译
 

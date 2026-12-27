@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--plugins-dir", type=Path, default=None, help="Optional M6GA-Plugins checkout directory")
     ap.add_argument("--plugins", nargs="*", default=[], help="Plugin IDs to build and include when --plugins-dir is set")
     ap.add_argument("--sounds-dir", type=Path, default=None, help="Optional directory containing .wav files")
-    ap.add_argument("--font", type=Path, default=None, help="Optional local HIF font file to copy as ZH_CN.HIF")
+    ap.add_argument("--font", type=Path, default=None, help="Optional HIF font to embed in the Z63 boot package")
     ap.add_argument("--hook-manifests", default=None, help="Optional FENESTRA_Z63_HOOK_MANIFESTS override")
     ap.add_argument("--no-bootpkg", action="store_true", help="Skip generating FENESTRA/BOOTPKG.BIN")
     ap.add_argument("--skip-plugins", action="store_true", help="Ignore plugins-dir for thin smoke packages")
@@ -254,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
     shutil.copy2(port_bin, staged_port)
 
     plugin_ids = parse_plugin_list(args.plugins)
+    embed_font = (args.font is not None and args.target == "z63-c201" and not args.no_bootpkg
+                  and args.plugins_dir is not None and bool(plugin_ids))
     if args.plugins_dir is not None and plugin_ids:
         plugins_dir = args.plugins_dir.resolve()
         builder = plugins_dir / "scripts" / "build_plugin.py"
@@ -282,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
                         sys.executable, "-B", str(ROOT / "tools" / "make-boot-package.py"),
                         "--dir", str(bp_dir),
                         "--port", str(staged_port),
+                        *(["--font", str(args.font.resolve())] if embed_font else []),
                         "--out", str(fen_stage / "BOOTPKG.BIN"),
                     ],
                     cwd=ROOT,
@@ -307,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
             shutil.copy2(default_wav, target)
             os.chmod(target, 0o644)
 
-    if args.font is not None:
+    if args.font is not None and not embed_font:
         font_path = args.font.resolve()
         if not font_path.is_file():
             raise FileNotFoundError(f"Font file not found: {font_path}")

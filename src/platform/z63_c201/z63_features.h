@@ -294,6 +294,7 @@ void fx_z63_sync_text_styles(FxPortState *s);
 /* --- z63_font_runtime.c --- */
 void fx_z63_font_init(FxZ63FeatureState *fs);
 void fx_z63_font_autoload(FxPortState *s);
+void fx_z63_font_stage_asset(FxPortState *s, struct FxBootPkg *pkg);
 void fx_z63_font_detach(FxPortState *s);
 FxResult fx_z63_font_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
