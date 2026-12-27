@@ -95,6 +95,40 @@ class StaticGatePackTests(unittest.TestCase):
             offset += len(padded)
         self.assertEqual(len(raw), offset)
 
+    def test_only_explicit_static_on_demand_encodes_triggers(self):
+        self.module("a", "a")
+        for stem, pid, trigger in (("pixshift", "pixel_shift", "native_menu"),
+                                   ("dbgbrdg", "debug_bridge", "dev_usb")):
+            path, doc = self.module(stem, pid)
+            doc["lifecycle"] = {"mode": "on_demand", "triggers": [trigger]}
+            path.write_text(json.dumps(doc), encoding="utf-8")
+        for args in ((), ("--static-gates",), ("--static-gates", "--on-demand")):
+            raw = self.pack(*args)
+            start, size = struct.unpack_from("<II", raw, 116)
+            rows = raw[start+24:start+size]
+            self.assertEqual(struct.unpack_from("<I", raw, start+20)[0], zlib.crc32(rows))
+            codes = {name.rstrip(bytes(1)): code for name, code in struct.iter_unpack("<16s364xI", rows)}
+            enabled = "--on-demand" in args
+            self.assertEqual(codes, {b"a": 0, b"dbgbrdg": 2 if enabled else 0, b"pixshift": 1 if enabled else 0})
+            if args:
+                self.assertEqual(raw[72:104], hashlib.sha256(raw[128:start+size]).digest())
+
+    def test_reject_invalid_lifecycle_before_replacing_output(self):
+        self.out.write_bytes(b"previous")
+        self.pack("--on-demand", fail=True)
+        valid = {"mode": "on_demand", "triggers": ["native_menu"]}
+        path, doc = self.module("pixshift", "pixel_shift")
+        self.pack("--static-gates", "--on-demand", fail=True)
+        for value in (None, {}, dict(valid, mode="once"), dict(valid, idle=0),
+                      dict(valid, triggers=["dev_usb"]), dict(valid, triggers="native_menu"),
+                      dict(valid, triggers=["native_menu", "native_menu"])):
+            with self.subTest(value=value):
+                path.write_text(json.dumps(dict(doc, lifecycle=value)), encoding="utf-8")
+                self.pack("--static-gates", "--on-demand", fail=True)
+        path, doc = self.module("pixshift", "other")
+        path.write_text(json.dumps(dict(doc, lifecycle=valid)), encoding="utf-8")
+        self.pack("--static-gates", "--on-demand", fail=True)
+
     def test_reject_mismatches_and_invalid_toggles_before_replacing_output(self):
         self.out.write_bytes(b"previous")
         path, doc = self.module("zed", "long_plugin")

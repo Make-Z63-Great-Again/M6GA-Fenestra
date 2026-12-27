@@ -372,6 +372,8 @@ int fx_z63_gate_set_master(FxPortState *s, int on) {
         fs->gate.failed_rollback_mask = 0u;
         atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
         atomic_store_explicit(&fs->gate.master_on, 0u, memory_order_release);
+        fx_z63_cancel_pixel(fs);
+        atomic_fetch_add(&fs->debug_ticket, 1u);
         /* Protection remains independent of the extension master switch. */
         fx_z63_module_services_stop_all();
         atomic_store_explicit(&fs->native_reset, 1u, memory_order_release);
@@ -402,6 +404,7 @@ int fx_z63_gate_set_dev_mode(FxPortState *s, int on) {
         return Z63_GATE_ERR_GATED;
     atomic_store_explicit(&fs->gate.dev_mode, on ? 1u : 0u, memory_order_release);
     if (!on) {
+        atomic_fetch_add(&fs->debug_ticket, 1u);
         fx_ptp_enable(fx_port_core_ptp(s), 0);
         fx_linux_revoke();
     }
@@ -494,18 +497,15 @@ FxResult fx_z63_gate_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
     if (!fs) return FX_STATE;
     uint32_t cmd = (uint32_t)q->arg[2];
     if (cmd == FX_Z63_GATE_GET && q->bytes == sizeof(FxZ63GateRequest)) {
-        FxZ63GateRequest req;
-        memcpy(&req, q->data, sizeof(req));
+        FxZ63GateRequest req; memcpy(&req, q->data, sizeof(req));
         int master = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
         a->value[0] = req.id_code == Z63_FEATURE_SAFE_FORMAT
-            ? (uint64_t)fx_z63_gate_safe_format(s, 0)
-            : (uint64_t)(master && fx_z63_gate_get_feature(fs, req.id_code));
+            ? (uint64_t)fx_z63_gate_safe_format(s, 0) : (uint64_t)(master && fx_z63_gate_get_feature(fs, req.id_code));
         a->value[1] = (uint64_t)master;
         return FX_OK;
     }
     if (cmd == FX_Z63_GATE_SET && q->bytes == sizeof(FxZ63GateRequest)) {
-        FxZ63GateRequest req;
-        memcpy(&req, q->data, sizeof(req));
+        FxZ63GateRequest req; memcpy(&req, q->data, sizeof(req));
         if (req.value > 1u) return FX_ARGUMENT;
         int rc = fx_z63_gate_set_feature(s, req.id_code, req.value != 0u);
         return rc == Z63_GATE_OK ? FX_OK : (rc == Z63_GATE_ERR_GATED ? FX_INTERRUPTED : FX_ARGUMENT);
@@ -519,18 +519,14 @@ FxResult fx_z63_gate_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
     if (cmd == FX_Z63_GATE_EVENT_POLL && q->bytes == 0u) {
         FxZ63GateEvent ev;
         if (!gate_take_event(fs, &ev)) return FX_EMPTY;
-        memcpy(a->data, &ev, sizeof(ev));
-        a->bytes = (uint32_t)sizeof(ev);
+        memcpy(a->data, &ev, sizeof(ev)); a->bytes = (uint32_t)sizeof(ev);
         return FX_OK;
     }
     if (cmd == FX_Z63_GATE_LOOKUP && q->bytes == FX_Z63_MENU2_ID_BYTES) {
-        char id[FX_Z63_MENU2_ID_BYTES];
-        memcpy(id, q->data, sizeof(id));
-        id[sizeof(id) - 1u] = '\0';
+        char id[FX_Z63_MENU2_ID_BYTES]; memcpy(id, q->data, sizeof(id)); id[sizeof(id) - 1u] = '\0';
         uint32_t code = fx_z63_gate_lookup_code(fs, id);
         if (!code) return FX_EMPTY;
-        a->value[0] = code;
-        return FX_OK;
+        a->value[0] = code; return FX_OK;
     }
     return FX_ARGUMENT;
 }

@@ -157,6 +157,26 @@ static void sparse_reads(void) {
     short_read = 0; alloc_limit = UINT32_MAX;
 }
 
+static void reopen_static(void) {
+    FxBootPkg p;
+    FxFileObserver obs = {0};
+    uint8_t saved[128];
+    make_static(701);
+    put32(file_data+ROWS+380,1); put32(file_data+ROWS+384+380,2); seal_directory();
+    memcpy(saved,file_data,128);
+    assert(fx_port_bootpkg_reopen(&p,identity,obs,saved)==FX_OK);
+    assert(transferred==PREFIX && !p.raw);
+    read_start=p.entries[2].offset; read_end=read_start+p.entries[2].size;
+    assert(fx_port_bootpkg_advance(&p,2)==FX_OK && transferred==PREFIX+701);
+    fx_port_bootpkg_release(&p);
+    read_start=0; read_end=128; transferred=0;
+    file_data[ROWS+92]='B'; seal_directory();
+    assert(fx_port_bootpkg_reopen(&p,identity,obs,saved)==FX_STALE && transferred==128);
+    memcpy(file_data,saved,128); read_end=PREFIX;
+    assert(fx_port_bootpkg_reopen(&p,identity,obs,saved)==FX_INTEGRITY);
+    assert(!allocs && open_count==closes);
+}
+
 static void rejected(FxResult expected) {
     FxBootPkg p;
     assert(fx_port_bootpkg_load(&p,identity,(FxFileObserver){0}) == expected);
@@ -221,7 +241,7 @@ static void invalid_directory(void) {
     const unsigned fields[] = {0,8,12,16,20,24,28,32,36,40,104,112,116,120,124,
         128+32,128+40,128+44,128+48,128+56,128+96,256+32,384+36,
         MENU, MENU+6, MENU+8, MENU+12, MENU+16, ROWS, ROWS+15, ROWS+23, ROWS+80,
-        ROWS+88, ROWS+139, ROWS+144, ROWS+283, ROWS+288, ROWS+380};
+        ROWS+88, ROWS+139, ROWS+144, ROWS+283, ROWS+288, ROWS+381};
     for (unsigned i=0; i<sizeof(fields)/sizeof(*fields); ++i) {
         unsigned off = fields[i];
         file_data[off] ^= 1; seal_directory();
@@ -229,6 +249,8 @@ static void invalid_directory(void) {
         assert(p.static_gates && !p.menu_rows && !p.count);
         file_data[off] ^= 1;
     }
+    put32(file_data+ROWS+380,3); seal_directory(); rejected(FX_INTEGRITY);
+    put32(file_data+ROWS+380,0);
     seal_directory(); file_data[72] ^= 1; rejected(FX_INTEGRITY);
     file_data[MENU+20] ^= 1; fx_sha256(file_data+128,PREFIX-128,file_data+72); rejected(FX_INTEGRITY);
     seal_directory();
@@ -371,6 +393,7 @@ int main(void) {
     fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
     legacy = close_error = 0; cancel_at = UINT32_MAX;
     sparse_reads();
+    reopen_static();
     static_font();
     invalid_directory();
     static_failures();

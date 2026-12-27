@@ -14,6 +14,9 @@
 #define FX_BOOTPKG_FLAG_FONT         8u
 #define FX_BOOTPKG_MENU_HEADER_BYTES 24u
 #define FX_BOOTPKG_MENU_ROW_BYTES    384u
+#define FX_BOOTPKG_TRIGGER_OFFSET    380u
+#define FX_BOOTPKG_NATIVE_MENU       1u
+#define FX_BOOTPKG_DEV_USB           2u
 
 typedef struct {
     char stem[FX_BOOTPKG_NAME_BYTES];
@@ -77,6 +80,10 @@ void fx_port_bootpkg_mem_io(const FxBootPkg *pkg, FxModuleDirectory *io);
  * V2 load validates only the directory. No entry is staged until advance. */
 FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
                               FxFileObserver observer);
+
+/* Reopen the same static package without initiating a new boot or loose discovery. */
+FxResult fx_port_bootpkg_reopen(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer,
+                                const uint8_t expected[FX_BOOTPKG_HEADER_BYTES]);
 
 /* Do not advance while any worker still reads the current window. Finish closes
  * the reader without invalidating the last window, including on cancellation. */

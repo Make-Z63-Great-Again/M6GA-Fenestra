@@ -60,6 +60,7 @@ static int g_fd_map[16];
 static uint32_t g_read_calls = 0u;
 static uint32_t g_last_read_len = 0u;
 static uint32_t g_time_ms = 100u;
+static int disconnect_on_read;
 static int g_preimage_ok = 1;
 static uint32_t g_last_key_mask = 0u;
 static uint32_t g_last_nav_page = 0u;
@@ -146,6 +147,12 @@ int fx_z63_test_raw_seek(int32_t fd, int64_t off, uint32_t whence, uint64_t *pos
 int fx_z63_test_raw_read(int32_t fd, uint8_t *out, uint32_t len, uint32_t *got) {
     if (fd <= 0 || fd >= 16 || g_fd_map[fd] < 0) return -1;
     ++g_read_calls;
+    if (disconnect_on_read) {
+        assert(atomic_load(&g_fs.debug->owner_users) == 1u);
+        fx_z63_debug_ctrl_on_disconnect(&g_port);
+        assert(!fx_z63_debug_session() && !fx_z63_debug_ctrl_quiesced(&g_port));
+        assert(g_fd_map[fd] >= 0);
+    }
     g_last_read_len = len;
     FakeFile *ff = &g_files[g_fd_map[fd]];
     uint32_t rem = ff->pos < ff->size ? ff->size - ff->pos : 0u;
@@ -196,6 +203,7 @@ int fx_z63_test_raw_dir(const char *dir, uint32_t idx, char *name, uint32_t cap,
     return -1;
 }
 
+int fx_port_menu_ptp_active(void) { return 1; }
 FxPortState *fx_port_state(void) { return &g_port; }
 FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
 void *fx_port_allocate(uint32_t bytes) { return calloc(1u, bytes ? bytes : 1u); }
@@ -250,6 +258,32 @@ int main(void) {
     g_port.feature_state = &g_fs;
     assert(fx_z63_debug_ctrl_init(&g_fs) == 1);
 
+    uint8_t hello[64];
+    atomic_store(&g_fs.gate.dev_mode, 1u);
+    assert(!fx_z63_debug_session());
+    assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK);
+    uint64_t first_session = fx_z63_debug_session();
+    assert(first_session && first_session == fx_ptp_get64(hello + 8));
+    g_fs.debug_slot = 2u;
+    g_fs.gate.next_mask = 0u;
+    assert(!fx_z63_debug_session());
+    g_fs.gate.next_mask = UINT64_C(1) << 41;
+    assert(fx_z63_debug_session() == first_session);
+    g_fs.debug_slot = 0u;
+    g_fs.gate.next_mask = 0u;
+    fx_ptp_disconnect(&g_ptp);
+    assert(atomic_load(&g_ptp.backend_session) && !fx_z63_debug_session());
+    fx_ptp_enable(&g_ptp, 1);
+    assert(!fx_z63_debug_session());
+    assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK);
+    assert(fx_z63_debug_session() == fx_ptp_get64(hello + 8));
+    assert(fx_z63_debug_session() != first_session);
+    atomic_store(&g_fs.gate.master_on, 0u);
+    assert(!fx_z63_debug_session());
+    atomic_store(&g_fs.gate.master_on, 1u);
+    atomic_store(&g_fs.gate.dev_mode, 0u);
+    assert(!fx_z63_debug_session());
+
     /* 1. No owner attached: op 10 returns UNSUPPORTED cleanly. */
     int handled = 0; uint32_t out_n = 99u;
     assert(fx_z63_debug_ctrl_backend_extra(&g_port, FX_PTP_Z63_DEBUG, 0, 0, 0, &out_n, &handled) == FX_PTP_UNSUPPORTED);
@@ -263,15 +297,24 @@ int main(void) {
     FxZ63DebugPortFacts facts; memcpy(&facts, rep.data, sizeof(facts));
     assert(facts.attached == 1u && facts.dev_mode == 0u && facts.master_on == 1u);
 
+    FxServiceRequest probe = {0};
+    probe.arg[2] = FX_Z63_DBG_IO_PTP_NEXT;
+    assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_CALL, 0, 0, token, &cookie, &probe, &rep) == FX_STATE);
+    atomic_store(&g_fs.gate.dev_mode, 1u);
+    assert(call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0).value[0] == FX_PTP_EMPTY);
+
     /* 3. GATE_SET enforces feature_id < 24 in Port. */
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 24u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 31u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 7u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
     assert(g_last_gate_set_fid == 7 && g_last_gate_set_on == 1);
 
-    /* 4. Raw FS mutations denied when dev_mode=0; path traversal & GATE.CFG always denied. */
-    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "X.TXT", 5u, &rep) == FX_Z63_DEBUG_DENIED);
+    /* 4. Revoke even for an already attached owner. */
+    atomic_store(&g_fs.gate.dev_mode, 0u);
+    probe.arg[2] = FX_Z63_DBG_IO_FS_OPEN;
+    assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_CALL, 0, 0, token, &cookie, &probe, &rep) == FX_STATE);
     atomic_store(&g_fs.gate.dev_mode, 1u);
+    assert(call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0).value[0] == FX_PTP_EMPTY);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "../X.TXT", 8u, &rep) == FX_Z63_DEBUG_DENIED);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "GATE.CFG", 8u, &rep) == FX_Z63_DEBUG_DENIED);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_UNLINK, 0, 0, 0, "S_236BBD.0", 10u, &rep) == FX_Z63_DEBUG_DENIED);
@@ -299,7 +342,7 @@ int main(void) {
 
     /* 7. Negotiate 32 KiB bulk buffers while idle, then op-10 async mailbox + zero-copy bulk FD bridge. */
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_PTP_CAPS, 32768u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
-    uint8_t hello[64]; assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK);
+
     uint64_t sess = fx_ptp_get64(hello + 8);
     uint8_t req[FX_PTP_HEADER + 32]; memset(req, 0, sizeof(req));
     memcpy(req, "FXP2", 4u);
@@ -398,6 +441,34 @@ int main(void) {
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_CLOSE, bh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_NOT_READY);
     assert(g_fs.debug->raw_fds[bh - 1u] < 0 && g_fd_map[stale_fd] == bi);
     assert(g_read_calls == 2u && rep.bytes == 0u && find_file("NEW") < 0);
+
+    atomic_store(&g_ptp.locked, 1u);
+    fx_z63_debug_ctrl_on_disconnect(&g_port);
+    assert(!fx_z63_debug_session());
+    assert(atomic_load(&g_fs.debug->cleanup_pending));
+    atomic_store(&g_ptp.locked, 0u);
+    fx_ptp_disconnect(&g_ptp);
+    fx_z63_debug_ctrl_on_tick(&g_port, sess, atomic_load(&g_ptp.generation), 1);
+    assert(fx_z63_debug_ctrl_quiesced(&g_port));
+    assert(!atomic_load(&g_fs.debug->cleanup_pending));
+    assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK && fx_z63_debug_session());
+    assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_CALL, 0, 0, token, &cookie, &probe, &rep) == FX_STATE);
+    fx_port_media_lost = 0u;
+    assert(call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0).value[0] == FX_PTP_EMPTY);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_READ, 0, 0, "BIG.BIN", 7u, &rep) == FX_Z63_DEBUG_OK);
+    FxZ63DebugControlCall digest = {0};
+    digest.command = FX_Z63_DBG_IO_FS_DIGEST_FD;
+    digest.arg0 = rep.data[0];
+    probe.arg[2] = digest.command;
+    probe.bytes = sizeof(digest);
+    memcpy(probe.data, &digest, sizeof(digest));
+    disconnect_on_read = 1;
+    g_read_calls = 0u;
+    assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_CALL, 0, 0, token, &cookie, &probe, &rep) == FX_STATE);
+    assert(g_read_calls == 1u && fx_z63_debug_ctrl_quiesced(&g_port));
+    assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK && fx_z63_debug_session());
+    fx_z63_debug_ctrl_on_revoke(&g_port);
+    assert(!fx_z63_debug_session());
 
     /* 8. Detach closes all open raw handles and releases bulk buffers. */
     assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_DETACH, 0, 0, token, &cookie, 0, 0) == FX_OK);

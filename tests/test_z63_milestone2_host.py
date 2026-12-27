@@ -70,6 +70,7 @@ static uint32_t mock_unlink(const char *p) { (void)p; return 0u; }
 static uint32_t mock_rename(const char *a, const char *b) { (void)a; (void)b; return 0u; }
 
 FxPortState *fx_port_state(void) { return &g_port; }
+const FxPortHal *fx_port_hal(void) { abort(); }
 void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
 void fx_port_release(void *p) { free(p); }
 FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
@@ -122,6 +123,7 @@ uint32_t test_card_dir_close(int32_t fd);
 #define FX_PORT_MENU_NAV_TABLE 0u
 #define FX_PORT_MENU_STAY_SELECTOR 0u
 #define FX_PORT_GUI_MUTEX 0u
+#define FX_PORT_MENU_NAVIGATE_GROUP 0u
 #define FX_PORT_GUI_LOCK_FN 0u
 #define FX_PORT_GUI_UNLOCK_FN 0u
 #define FX_PORT_GUI_FIND_ROW 0u
@@ -140,6 +142,11 @@ uint32_t test_card_dir_close(int32_t fd);
 '''
 
 MAIN_TEST = r'''
+FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return 0; }
+void fx_port_worker_park(FxPortModuleWorker *w, int paused) { (void)w; (void)paused; }
+FxResult fx_port_start_deferred(FxPortState *s, uint32_t i, uint32_t t, FxDemandCheck v) {
+    (void)s; (void)i; (void)t; (void)v; return FX_CAPABILITY;
+}
 int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open(p, f, a); }
 uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
 uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
@@ -808,7 +815,7 @@ int main(void) {
     memset(&o0, 0, sizeof(o0)); memset(&o1, 0, sizeof(o1));
     atomic_store(&o0.phase, FX_OWNER_RUNNING);
     atomic_store(&o1.phase, FX_OWNER_FINISHED);
-    FxPlatformOwner *owners[2] = {&o0, &o1};
+    _Atomic(FxPlatformOwner *) owners[2] = {&o0, &o1};
     g_port.owners = owners;
     atomic_store(&g_port.modules, 2u);
     for (uint32_t i = 0u; i < 5u; ++i) g_fs.menu2.slots[i].in_use = 1u;

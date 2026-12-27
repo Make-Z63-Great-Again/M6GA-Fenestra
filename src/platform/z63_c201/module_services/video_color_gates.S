@@ -1,6 +1,6 @@
 /* PIE-safe AArch64 entry gates for video_color_lut services on Z6III C2.01:
  *   - camera.video.color v2 (M1, ProRes kc/copy/next, menu labels 0/1, VA hooks)
- *   - camera.video.log_display v2 (menu labels 2/3)
+ *   - camera.video.log_display v2 (menu labels 2/3 and live view icons)
  *   - NCTG RAM descriptor stock trampolines
  *
  * Every exit/call into NOR stock firmware uses a 64-bit literal indirect jump
@@ -187,6 +187,77 @@ fx_z63_log_display_label_gate:
 fx_z63_log_display_stock_label:
     PIE_JUMP Z63_VC_STOCK_TEXT_STORE
 .size fx_z63_log_display_stock_label, .-fx_z63_log_display_stock_label
+
+/* Adapted from local/astra-log-hud 8eb13a3 (J-X-C-Z, 2026-12-19). */
+.p2align 2
+.global fx_log_lv
+fx_log_lv:
+    /* Mid-function branch target (link=0): all caller-saved registers and
+     * NZCV are live at the stock rejoin, so preserve them across the C call.
+     * x19..x29 stay callee-saved; x18 is not assumed preserved by the C ABI. */
+    stp x0, x1, [sp, #-0xb0]!
+    stp x2, x3, [sp, #0x10]
+    stp x4, x5, [sp, #0x20]
+    stp x6, x7, [sp, #0x30]
+    stp x8, x9, [sp, #0x40]
+    stp x10, x11, [sp, #0x50]
+    stp x12, x13, [sp, #0x60]
+    stp x14, x15, [sp, #0x70]
+    stp x16, x17, [sp, #0x80]
+    stp x18, x30, [sp, #0x90]
+    mrs x16, nzcv
+    str x16, [sp, #0xa0]
+    bl fx_log_fill
+    cbz w0, 1f
+    mov w3, w0
+    add w4, w0, #1
+    str x3, [sp, #0x18]
+    str x4, [sp, #0x20]
+1:  ldr x16, [sp, #0xa0]
+    msr nzcv, x16
+    ldp x18, x30, [sp, #0x90]
+    ldp x16, x17, [sp, #0x80]
+    ldp x14, x15, [sp, #0x70]
+    ldp x12, x13, [sp, #0x60]
+    ldp x10, x11, [sp, #0x50]
+    ldp x8, x9, [sp, #0x40]
+    ldp x6, x7, [sp, #0x30]
+    ldp x4, x5, [sp, #0x20]
+    ldp x2, x3, [sp, #0x10]
+    ldp x0, x1, [sp], #0xb0
+    PIE_JUMP Z63_VC_HUD_LV_RESUME
+
+/* F1 passes the PNG descriptor in x0, F2 in x2. Both keep the object in x19. */
+.macro value_gate n, target
+.global fx_log_value\n
+fx_log_value\n:
+    stp x0,x30,[sp,#-80]!
+    stp x1,x2,[sp,#16]
+    stp x3,x4,[sp,#32]
+    stp x5,x6,[sp,#48]
+    stp x7,x8,[sp,#64]
+.if \n == 1
+    mov w1,w21
+    mov x2,x0
+.else
+    ldr w1,[x21,#4]
+.endif
+    mov x0,x19
+    bl fx_log_value
+    ldp x7,x8,[sp,#64]
+    ldp x5,x6,[sp,#48]
+    ldp x3,x4,[sp,#32]
+    ldp x1,x2,[sp,#16]
+    ldp x0,x30,[sp],#80
+    PIE_JUMP \target
+.endm
+value_gate 1, Z63_VC_HUD_VALUE1_FN
+value_gate 2, Z63_VC_HUD_VALUE2_FN
+
+.p2align 2
+.global fx_log_stock_index
+fx_log_stock_index:
+    PIE_JUMP Z63_VC_HUD_INDEX_FN
 
 .p2align 2
 .global fx_z63_log_stock_nctg_tag

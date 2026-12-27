@@ -6,64 +6,7 @@
 #include "fenestra_platform_native.h"
 #include "fenestra_native_scene.h"
 #include "fenestra_resources.h"
-
-typedef struct {
-    FxPortCardDir *dir;
-    const char *file;
-    int32_t fd;
-    FxCapacityClaim claim;
-    uint8_t hdr[FX_MODULE_HEADER_MAX];
-    uint32_t hdr_bytes;
-} SingleOpenCtx;
-
-/* R20-01: propagate native CARD_CLOSE failure (FX_CLOSE) instead of silently swallowing it. */
-static FxResult single_open_close(SingleOpenCtx *sc) {
-    if (sc->fd >= 0) {
-        uint32_t closed = FX_PORT_CLOSE_FILE(sc->fd);
-        fx_file_observe_close(sc->dir->observer, &sc->claim, closed);
-        sc->fd = -1;
-        if (closed) return FX_CLOSE;
-    }
-    return FX_OK;
-}
-
-static FxResult single_open_preflight(SingleOpenCtx *sc, FxPortCardDir *dir, FxDiscoveredModule *entry,
-                                      const uint8_t firmware[32], uint64_t capabilities) {
-    *sc = (SingleOpenCtx){.dir = dir, .file = entry->file, .fd = -1};
-    if (!fx_service_name(entry->file, FX_MODULE_FILE_BYTES, 1) ||
-        entry->bytes <= FX_MODULE_HEADER || entry->bytes > FX_NATIVE_MODULE_PACKAGE_LIMIT)
-        return FX_ARGUMENT;
-    char path[96];
-    fx_port_module_file_path(path, (uint32_t)sizeof(path), entry->file);
-    sc->fd = fx_port_card_open(path, 0, 0);
-    sc->claim = fx_file_observe_open(dir->observer, sc->fd);
-    if (sc->fd < 0) return FX_IO;
-    uint32_t want = entry->bytes < FX_MODULE_HEADER_MAX ? entry->bytes : FX_MODULE_HEADER_MAX;
-    uint32_t error = fx_port_card_read_loop(sc->fd, sc->hdr, want, &sc->hdr_bytes,
-                                            FX_READ_CALL_LIMIT, dir->bounce, dir->bounce_cap);
-    FxResult chk = error ? FX_IO : sc->hdr_bytes < FX_MODULE_HEADER ? FX_BOUNDS :
-        fx_port_preflight_header(sc->hdr, sc->hdr_bytes, entry->bytes, firmware, capabilities, entry);
-    if (chk != FX_OK) {
-        FxResult cr = single_open_close(sc);
-        return cr != FX_OK ? cr : chk;
-    }
-    entry->preflight_only = 1u;
-    return FX_OK;
-}
-
-static FxResult single_open_read(void *context, const char *file, uint8_t *out,
-                                 uint32_t capacity, uint32_t *bytes) {
-    SingleOpenCtx *sc = context;
-    *bytes = 0u;
-    if (sc->fd < 0 || !fx_port_same_file_name(file, sc->file) || capacity < sc->hdr_bytes)
-        return fx_port_card_module_read(sc->dir, file, out, capacity, bytes);
-    memcpy(out, sc->hdr, sc->hdr_bytes);
-    *bytes = sc->hdr_bytes;
-    uint32_t error = fx_port_card_read_loop(sc->fd, out, capacity, bytes, FX_READ_CALL_LIMIT * 64u,
-                                            sc->dir->bounce, sc->dir->bounce_cap);
-    FxResult cr = single_open_close(sc);
-    return cr != FX_OK ? cr : (error ? FX_IO : FX_OK);
-}
+#include "port_loader_single_open.h"
 
 typedef struct {
     FxPortState *state;
@@ -131,6 +74,11 @@ static void record_load(FxPortState *s, uint32_t i, const char *id, FxResult res
     s->boot_rows[i].result = result;
 }
 
+static void publish_slot(FxPortState *s, uint32_t i) {
+    /* The loader is the only writer. Never hide higher active slots during a late start. */
+    if (i >= atomic_load(&s->modules)) atomic_store_explicit(&s->modules, i + 1u, memory_order_release);
+}
+
 static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModule *entry,
                                 const uint8_t *pkg_data, uint32_t pkg_bytes) {
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
@@ -138,18 +86,19 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     if (!pkg_data && i && !(i % 4u)) (void)wait_workers_ready(s, i);
     if (fx_startup_service_shutting_down(fx_port_core_startup(s))) return FX_INTERRUPTED;
 #endif
+    const int late = atomic_load(&s->phase) == 2u;
     uint32_t gen = s->warm_count + 1u;
     if (s->workers[i]) {
         FxResult r = fx_port_worker_restart(s->workers[i], entry, gen, pkg_data);
-        if (r != FX_OK) atomic_store(&s->error, (uint32_t)r);
-        atomic_store_explicit(&s->modules, i + 1u, memory_order_release);
+        if (!late && r != FX_OK) atomic_store(&s->error, (uint32_t)r);
+        publish_slot(s, i);
         return r;
     }
     FxExecLayout layout;
     FxResult mod_r = fx_port_session_layout_stacks(entry->bytes, entry->image_bytes, entry->stacks, &layout);
     if (mod_r != FX_OK) {
-        atomic_store(&s->error, (uint32_t)mod_r);
-        atomic_store_explicit(&s->modules, i + 1u, memory_order_release);
+        if (!late) atomic_store(&s->error, (uint32_t)mod_r);
+        publish_slot(s, i);
         return mod_r;
     }
     uint32_t bytes = fx_port_worker_bytes(), session_bytes = layout.bytes + 4096u;
@@ -159,8 +108,8 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     if (!w || !session || !services) {
         if (w) fx_port_release(w);
         if (services) fx_port_release(services);
-        atomic_store(&s->error, FX_BUDGET);
-        atomic_store_explicit(&s->modules, i + 1u, memory_order_release);
+        if (!late) atomic_store(&s->error, FX_BUDGET);
+        publish_slot(s, i);
         return FX_BUDGET;
     }
     memset(w, 0, bytes);
@@ -168,7 +117,6 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     memset(session, 0, (size_t)(sbase - (uintptr_t)session) + (size_t)layout.image);
     memset(services, 0, sizeof(*services));
     uint32_t caps = (entry->required | entry->optional) & FX_SDK_CAPS;
-    s->owners[i] = &services->platform;
     s->services[i] = services;
     FxIndexMemory mem = {0, fx_port_map_allocate, fx_port_map_release};
     mod_r = fx_runtime_accounts_init(&services->accounting, i + 1u, gen, mem);
@@ -180,21 +128,24 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     if (mod_r == FX_OK) services->platform.capacity = fx_port_core_capacity(s);
     if (mod_r == FX_OK) fx_account_owner_bind(&services->platform);
     if (mod_r == FX_OK) mod_r = fx_ui_dispatch_register(fx_port_core_ui_dispatch(s), &services->platform);
+    s->owners[i] = &services->platform;
     if (mod_r != FX_OK) {
-        atomic_store_explicit(&s->modules, i + 1u, memory_order_release);
+        publish_slot(s, i);
         fx_native_module_fault(&services->platform, mod_r);
         return mod_r;
     }
     FxLoadTiming *lt = fx_port_core_load_timing(s);
     FxServiceBackend be = {services, fx_port_service_call, fx_port_service_stop};
     uint64_t t_st = fx_load_ticks_now();
+    FxPortModuleWorker *worker = 0;
     mod_r = pkg_data
         ? fx_port_worker_start_wait_mem(w, bytes, session, session_bytes, entry, i + 1u, gen, caps,
-                                        be, fx_port_core_loader_wait(s), pkg_data, pkg_bytes, &s->workers[i])
+                                        be, fx_port_core_loader_wait(s), pkg_data, pkg_bytes, &worker)
         : fx_port_worker_start_wait(w, bytes, session, session_bytes, entry, i + 1u, gen, caps,
-                                    be, fx_port_core_loader_wait(s), &s->workers[i]);
-    lt->start_ticks += fx_load_ticks_now() - t_st;
-    atomic_store_explicit(&s->modules, i + 1u, memory_order_release);
+                                    be, fx_port_core_loader_wait(s), &worker);
+    s->workers[i] = worker;
+    if (!late) lt->start_ticks += fx_load_ticks_now() - t_st;
+    publish_slot(s, i);
     if (mod_r != FX_OK) fx_native_module_fault(&services->platform, mod_r);
     return mod_r;
 }
@@ -304,6 +255,8 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
             lt->bootpkg_bytes = pkg->position;
         }
     }
+    /* Establish the same protections during normal startup even with zero eager workers. */
+    if (r == FX_OK && s->deferred_slots) r = (FxResult)latch_guard(s);
     if (r != FX_OK) { set_load_error(s, r); fx_port_bootpkg_release(pkg); return; }
     uint32_t started = 0u;
     pkg->reads = pkg->seeks = 0u;
@@ -356,7 +309,50 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
     fx_port_bootpkg_release(pkg);
 }
 
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+static int demand_live(FxPortState *s, uint32_t epoch) {
+    FxStartupService *st = fx_port_core_startup(s);
+    return atomic_load(&s->phase) == 2u && atomic_load(&s->boot_settled) &&
+        atomic_load(&st->phase) == FX_STARTUP_RUNNING && !atomic_load(&st->abnormal_flag) &&
+        atomic_load(&st->shutdown_epoch) == epoch && !fx_startup_service_shutting_down(st) &&
+        atomic_load(&s->nvm_guard_latched) == 1u && !fx_port_media_removed() && fx_card_port_card_mounted();
+}
+
+/* Loader task only. A delayed start never runs the startup backend a second time. */
+FxResult fx_port_start_deferred(FxPortState *s, uint32_t i, uint32_t ticket, FxDemandCheck valid) {
+    if (!s->static_gates || i >= s->capacity || i >= 64u || !(s->deferred_slots & (UINT64_C(1) << i)) ||
+        !valid || s->pending_bootpkg || s->residents[i] || (s->owners[i] && !s->workers[i])) return FX_STATE;
+    if (s->workers[i] && fx_port_worker_phase(s->workers[i]) != FX_PORT_WORKER_QUIESCED) return FX_STATE;
+    uint32_t epoch = atomic_load(&fx_port_core_startup(s)->shutdown_epoch);
+    if (!demand_live(s, epoch) || !valid(s, i, ticket)) return FX_INTERRUPTED;
+    const FxPlatform *platform = fx_port_platform();
+    FxBootPkg pkg;
+    FxResult r = fx_port_bootpkg_reopen(&pkg, platform->identity,
+        fx_capacity_file_observer(fx_port_core_capacity(s)), s->retained_header);
+    if (r != FX_OK) return r;
+    if (pkg.count != s->capacity || memcmp(pkg.entries[i].stem, s->boot_rows[i].id, FX_MODULE_ID_BYTES))
+        r = FX_STALE;
+    if (r == FX_OK && (!demand_live(s, epoch) || !valid(s, i, ticket))) r = FX_INTERRUPTED;
+    if (r == FX_OK) r = fx_port_bootpkg_advance(&pkg, i);
+    if (fx_port_bootpkg_finish(&pkg) != FX_OK) r = FX_CLOSE;
+    FxDiscoveredModule entry;
+    if (r == FX_OK) r = fx_port_bootpkg_preflight(&pkg, i, platform->module_identity, FX_SDK_CAPS, &entry);
+    if (r == FX_OK && entry.entry_abi != FX_MODULE_ENTRY_SERVICES) r = FX_CAPABILITY;
+    if (r == FX_OK && (!demand_live(s, epoch) || !valid(s, i, ticket))) r = FX_INTERRUPTED;
+    if (r == FX_OK) {
+        /* No replay after committing a task. health/stop owns the staging buffer until it is safe. */
+        s->deferred_slots &= ~(UINT64_C(1) << i);
+        r = start_worker_module(s, i, &entry, pkg.raw, pkg.raw_bytes);
+        record_load(s, i, 0, r);
+        if (r == FX_OK) { s->pending_bootpkg = pkg.raw; pkg.raw = 0; }
+    }
+    fx_port_bootpkg_release(&pkg);
+    return r;
+}
+#endif
+
 void fx_port_load_once(FxPortState *s) {
+    s->deferred_slots = 0u;
     fx_port_seed_accounting(s);
     FxSharedAccounts *acc = fx_port_core_accounts(s);
     FxLoadTiming *lt = fx_port_core_load_timing(s);

@@ -58,11 +58,12 @@ struct FxPortState {
         uint8_t scratch[16385];
         FxPortBootRow boot_rows[FX_PORT_BOOT_ROWS];
     };
-    FxPortModuleWorker **workers;
+    /* A later load may fill an empty slot below the published high-water mark. */
+    _Atomic(FxPortModuleWorker *) *workers;
     FxPortServices **services;
     uint32_t capacity;
     FxResident **residents;
-    FxPlatformOwner **owners;
+    _Atomic(FxPlatformOwner *) *owners;
     FxNativeUi **ui;
     uint32_t ui_count, ui_capacity;
     _Atomic(FxNativeApps *) apps;
@@ -85,6 +86,7 @@ struct FxPortState {
     FxResult bootpkg_result;
     uint32_t static_gates;
     uint32_t wlm_reads, wlm_seeks;
+    uint64_t deferred_slots; /* Boot-authorized, loader-owned, one start per slot. */
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     struct {
         uint64_t loader_enter, loader_card_ready, nvm_scan_ticks;
@@ -166,6 +168,8 @@ void fx_port_ptp_poll(void);
 
 /* --- Module loader & startup backend (port_loader.c) --- */
 void fx_port_load_once(FxPortState *s);
+typedef int (*FxDemandCheck)(FxPortState *, uint32_t, uint32_t);
+FxResult fx_port_start_deferred(FxPortState *s, uint32_t index, uint32_t ticket, FxDemandCheck valid);
 FxResult fx_port_start_modules(void *context);
 FxResult fx_port_startup_health(void *context);
 FxResult fx_port_startup_stop(void *context, uint32_t ep);

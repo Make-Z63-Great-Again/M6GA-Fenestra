@@ -66,6 +66,12 @@ static int g_master_on = 1;
 static int g_ready = 1, g_color_gate = 1;
 static uint8_t g_va_index;
 static uint32_t g_va_variant;
+static uint64_t g_index_slot;
+static uint32_t g_stock_id;
+void fx_log_stock_index(const uint32_t *id, VcLogIndex *out) {
+    (void)out;
+    g_stock_id = *id;
+}
 int fx_z63_app_ready(void) { return g_ready; }
 FxPortState *fx_port_state(void) { static FxPortState s; s.feature_state = &s; return &s; }
 int fx_z63_gate_get_feature(struct FxZ63FeatureState *fs, uint32_t id) {
@@ -82,6 +88,7 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     (void)bytes;
     static const uint32_t k_ready = 0x14000000u;
     if (at == Z63_VC_VA_INDEX_BYTE) return &g_va_index;
+    if (at == Z63_VC_HUD_INDEX_SLOT) return (const volatile uint8_t *)&g_index_slot;
     if (at == Z63_VC_VA_VARIANT_WORD) return (const volatile uint8_t *)&g_va_variant;
     if (g_fail_site && at == g_fail_site)
         return (const volatile uint8_t *)&g_route_word;
@@ -305,9 +312,55 @@ static void test_log_display(void) {
     FxZ63LogDisplayStatus st; memcpy(&st, a.data, sizeof(st));
     assert(st.generation == 2u && st.flags == 1u);
 
+    assert(!fx_log_fill());
+    g_kv_vals[2] = FX_Z63_VIDEO_COLOR_TONE_LOG;
+    for (uint32_t type = 1u; type <= 2u; ++type) {
+        cfg.selected = type;
+        memcpy(q.data, &cfg, sizeof(cfg)); q.bytes = sizeof(cfg);
+        assert(fx_z63_video_log_display_service.call(&own, FX_Z63_VIDEO_LOG_DISPLAY_CONFIG, &q, &a) == FX_OK);
+        q.bytes = 0u;
+        assert(fx_z63_video_log_display_service.call(&own, FX_Z63_VIDEO_LOG_DISPLAY_COMMIT, &q, &a) == FX_OK);
+        assert(!fx_log_fill()); /* previous curve does not match */
+        FxZ63VideoColorCurve curve = {0};
+        curve.type = type;
+        vc_i_live_log_publish(&curve);
+        uint32_t fill = type == 1u ? 0x7015u : 0x7017u;
+        for (uint32_t i = 0; i < 2; ++i) {
+            g_kv_vals[3] = i;
+            assert(fx_log_fill() == fill);
+            uint32_t id = fill + i;
+            VcLogIndex idx = {0};
+            fx_log_index(&id, &idx);
+            assert(idx.flags == 0x100 && idx.bytes > 24 && !memcmp(idx.data, "\x89PNG", 4));
+            assert(idx.data[19] == 64 + 4 * i && idx.data[23] == 32 + 4 * i);
+            uint32_t obj[48] = {0};
+            obj[37] = 1; obj[38] = id;
+            VcLogValue val = {0};
+            g_index_slot = 0;
+            fx_log_value(obj, 0xe700, &val);
+            assert(!val.data);
+            g_index_slot = Z63_VC_HUD_INDEX_READY;
+            fx_log_value(obj, 0xe700, &val);
+            assert(val.data == idx.data && val.bytes == idx.bytes);
+        }
+        g_color_gate = 0; assert(!fx_log_fill()); g_color_gate = 1;
+        g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_PRORES; assert(!fx_log_fill());
+        g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_H265_10;
+        g_kv_vals[2] = 0; assert(!fx_log_fill());
+        g_kv_vals[2] = 1; assert(!fx_log_fill());
+        g_kv_vals[2] = FX_Z63_VIDEO_COLOR_TONE_LOG;
+    }
+    uint32_t stock = 0x7014;
+    VcLogIndex idx = {0};
+    fx_log_index(&stock, &idx);
+    assert(g_stock_id == stock && !idx.data);
+
     /* stop() clears active config */
     fx_z63_video_log_display_service.stop();
     assert(fx_z63_log_display_config(NULL) == NULL);
+    assert(!fx_log_fill());
+    vc_i_live_log_publish(NULL);
+    g_kv_vals[2] = 0;
     assert(fx_z63_log_display_label("N-Log", 2u, 70u) == 0x1234u);
     assert(strcmp(g_last_disp_label, "N-Log") == 0);
 }
@@ -620,7 +673,7 @@ class VideoColorModuleServiceTests(unittest.TestCase):
     def test_unique_route_sites_and_plugin_sdk_alignment(self) -> None:
         addrs_h = (MS / 'video_color_addrs.h').read_text(encoding='utf-8')
         sites = re.findall(r'^#define\s+(Z63_VC_(?!REF_)\w+_SITE\d?)\s+VC_U64\((0x[0-9a-fA-F]+)\)', addrs_h, re.M)
-        self.assertEqual(len(sites), 14, f'expected 14 active sites, got {sites}')
+        self.assertEqual(len(sites), 21, f'expected 21 active sites, got {sites}')
         vals = [int(a, 16) for _, a in sites]
         self.assertEqual(len(vals), len(set(vals)), 'duplicate route site address')
 

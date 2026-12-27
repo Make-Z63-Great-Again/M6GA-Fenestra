@@ -1,29 +1,29 @@
 /* camera.video.log_display v2 PIE-safe module service for Nikon Z6III C2.01.
  * Ported from origin/dev-all-features-20261224 (log_display.c and the
  * camera.video.log_display section of sdk_services/z63_video_color.c). */
-#include "services.h"
-#include "firmware.h"
-#include "video_color_addrs.h"
-#include "port_video_color.h"
-#include "fenestra_memory.h"
-#include <stdatomic.h>
+#include "video_color_internal.h"
+#include "log_png.h"
 
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
 extern uint64_t fx_z63_log_display_stock_label(const char *s, uint32_t slot, uint32_t group);
-#else
-extern uint64_t fx_z63_log_display_stock_label(const char *s, uint32_t slot, uint32_t group);
-#endif
+extern void fx_log_stock_index(const uint32_t *id, VcLogIndex *out);
 
 static _Atomic uint32_t s_lock;
 static FxZ63LogDisplayConfig s_staged;
 static FxZ63LogDisplayConfig s_active;
 static uint32_t s_staged_valid;
-static _Atomic uint32_t s_active_valid;
+static _Atomic uint32_t s_display_state; /* bit 0 valid, bits 1..2 selected Log */
 static _Atomic uint32_t s_generation = 1u;
 
 static const struct { uint64_t at; uint32_t stock; } k_log_display_sites[] = {
     {Z63_VC_LOG_DISP_LABEL0_SITE, Z63_VC_LOG_DISP_LABEL0_STOCK},
     {Z63_VC_LOG_DISP_LABEL1_SITE, Z63_VC_LOG_DISP_LABEL1_STOCK},
+    {Z63_VC_HUD_VALUE1_SITE, Z63_VC_HUD_VALUE1_STOCK},
+    {Z63_VC_HUD_VALUE2_SITE, Z63_VC_HUD_VALUE2_STOCK},
+    {Z63_VC_HUD_INDEX0_SITE, Z63_VC_HUD_INDEX0_STOCK},
+    {Z63_VC_HUD_INDEX1_SITE, Z63_VC_HUD_INDEX1_STOCK},
+    {Z63_VC_HUD_INDEX2_SITE, Z63_VC_HUD_INDEX2_STOCK},
+    {Z63_VC_HUD_INDEX3_SITE, Z63_VC_HUD_INDEX3_STOCK},
+    {Z63_VC_HUD_LV_SITE, Z63_VC_HUD_LV_STOCK},
 };
 
 static int lock_acquire(void)
@@ -53,7 +53,7 @@ static void clear_locked(uint32_t bump_generation)
         atomic_load_explicit(&s_generation, memory_order_acquire) != UINT32_MAX) {
         atomic_fetch_add_explicit(&s_generation, 1u, memory_order_release);
     }
-    atomic_store_explicit(&s_active_valid, 0u, memory_order_release);
+    atomic_store_explicit(&s_display_state, 0u, memory_order_release);
     s_staged_valid = 0u;
 }
 
@@ -78,7 +78,7 @@ const FxZ63LogDisplayConfig *fx_z63_log_display_config(uint32_t *generation)
         *generation = atomic_load_explicit(&s_generation, memory_order_acquire);
     if (!fx_z63_service_master_allowed())
         return 0;
-    return atomic_load_explicit(&s_active_valid, memory_order_acquire) ? &s_active : 0;
+    return atomic_load_explicit(&s_display_state, memory_order_acquire) ? &s_active : 0;
 }
 
 uint64_t fx_z63_log_display_label(const char *s, uint32_t slot, uint32_t group)
@@ -92,6 +92,55 @@ uint64_t fx_z63_log_display_label(const char *s, uint32_t slot, uint32_t group)
             s = (const char *)cfg->label[slot == 2u ? 0u : 1u];
     }
     return fx_z63_log_display_stock_label(s, slot, group);
+}
+
+/* Read the committed selection without retaining a mutable config pointer.
+ * View Assist affects the image, not the recording format indicator. */
+uint32_t fx_log_fill(void)
+{
+    uint32_t type = atomic_load_explicit(&s_display_state, memory_order_acquire) >> 1;
+    if (!type || type != fx_z63_log_pipeline_active_type() ||
+        !vc_i_log_format_active(FX_Z63_VIDEO_COLOR_FILE_H265_10))
+        return 0u;
+    return 0x7013u + 2u * type;
+}
+
+/* Cached IDs can outlive the selection. Always resolve all four. */
+static const unsigned char *png(uint32_t id, uint32_t *bytes)
+{
+#define ICON(n, data) case n: *bytes = sizeof(data); return data
+    switch (id) {
+    ICON(0x7015, slog3_fill);
+    ICON(0x7016, slog3_outline);
+    ICON(0x7017, log3g10_fill);
+    ICON(0x7018, log3g10_outline);
+    default: return 0;
+    }
+#undef ICON
+}
+
+void fx_log_index(const uint32_t *id, VcLogIndex *out)
+{
+    const unsigned char *data = png(*id, &out->bytes);
+    if (!data)
+        return fx_log_stock_index(id, out);
+    out->flags = 0x100u;
+    out->data = data;
+}
+
+void fx_log_value(const uint32_t *obj, uint32_t kind, VcLogValue *out)
+{
+    if (!obj || !out || kind - 0xe700u > 2u)
+        return;
+    const uint32_t *field = obj + 0x94u / 4u + 3u * (kind - 0xe700u);
+    if (field[0] != 1u || field[1] - 0x7015u > 3u)
+        return;
+    if (FW_AT(uint64_t, Z63_VC_HUD_INDEX_SLOT) != Z63_VC_HUD_INDEX_READY)
+        return;
+    uint32_t fill = fx_log_fill();
+    if (!fill || (field[1] != fill && field[1] != fill + 1u))
+        return;
+    out->data = png(field[1], &out->bytes);
 }
 
 static FxResult log_display_call(FxPlatformOwner *owner, uint32_t op,
@@ -115,7 +164,7 @@ static FxResult log_display_call(FxPlatformOwner *owner, uint32_t op,
         }
         FxZ63LogDisplayStatus status;
         status.generation = atomic_load_explicit(&s_generation, memory_order_acquire);
-        status.flags = (atomic_load_explicit(&s_active_valid, memory_order_acquire) ? 1u : 0u) |
+        status.flags = (atomic_load_explicit(&s_display_state, memory_order_acquire) ? 1u : 0u) |
                        (s_staged_valid ? 2u : 0u);
         memcpy(a->data, &status, sizeof(status));
         a->bytes = (uint32_t)sizeof(status);
@@ -161,7 +210,7 @@ static FxResult log_display_call(FxPlatformOwner *owner, uint32_t op,
         s_active = s_staged;
         s_staged_valid = 0u;
         atomic_store_explicit(&s_generation, gen, memory_order_release);
-        atomic_store_explicit(&s_active_valid, 1u, memory_order_release);
+        atomic_store_explicit(&s_display_state, 1u | (s_active.selected << 1), memory_order_release);
         a->value[0] = gen;
     } else {
         /* FX_Z63_VIDEO_LOG_DISPLAY_CLEAR */
@@ -192,11 +241,10 @@ void fx_z63_log_display_reset(void)
     memset(&s_staged, 0, sizeof(s_staged));
     memset(&s_active, 0, sizeof(s_active));
     s_staged_valid = 0u;
-    atomic_store_explicit(&s_active_valid, 0u, memory_order_release);
+    atomic_store_explicit(&s_display_state, 0u, memory_order_release);
     atomic_store_explicit(&s_generation, 1u, memory_order_release);
 }
 
-#include "video_color_internal.h"
 #include "../native_menus/video_native_pages.h"
 #include "../native_menus/menu3_registry.h"
 

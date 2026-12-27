@@ -263,6 +263,8 @@ void stop(void) { fx_z63_fn3_service.stop(); }
                    ROOT / "tests/fn3_stack.c", ROOT / "tests/fn3_menu_fixture.c", work / "bridge.c", work / "blob.S",
                    ROOT / "src/native_menu.c", MS.parent / "native_menus/native_page_override.c",
                    MS.parent / "native_menus/menu2_projection.c",
+                   MS.parent / "native_menus/menu3_registry.c", MS.parent / "native_menus/menu3_ops.c",
+                   MS.parent / "native_menus/menu3_query.c",
                    ROOT / "src/memory.c", ROOT / "src/card_payload.c", MS.parent / "z63_core_svcs.c", MS / "fn3_svc.c",
                    MS.parent / "z63_ext_gate.c", MS.parent / "z63_menu_svc.c", MS.parent / "z63_menu_ui.c",
                    MS.parent / "z63_plugin_catalog.c",

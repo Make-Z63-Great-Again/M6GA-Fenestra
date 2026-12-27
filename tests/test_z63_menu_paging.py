@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 GUI_STUBS = r'''
 uint64_t test_navigate_group(uint32_t, uint32_t);
+#undef FX_PORT_MENU_NAVIGATE_GROUP
 #define FX_PORT_MENU_NAVIGATE_GROUP test_navigate_group
 #define FX_PORT_MENU_BACK_SELECTOR 0x713u
 #undef FX_PORT_MENU_STAY_SELECTOR

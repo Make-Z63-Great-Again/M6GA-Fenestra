@@ -267,8 +267,27 @@ typedef struct FxZ63FeatureState {
     FxZ63DebugControlState *debug;
     FxZ63BootLog boot_log;
     FxZ63MenuProjection projection;
+    /* One-based catalog slots, published only for the boot-authorized pilots. */
+    _Atomic uint32_t pixel_slot, debug_slot, pixel_ticket, debug_ticket;
+    _Atomic uintptr_t pixel_origin;
+    _Atomic uint32_t pixel_timeout;
+    uint32_t debug_attempt;
+    uint64_t debug_session;
 } FxZ63FeatureState;
 
+enum { PX_IDLE, PX_REQUEST, PX_STARTED, PX_FAILED };
+static inline void fx_z63_cancel_pixel(FxZ63FeatureState *fs) {
+    uint32_t old = atomic_load(&fs->pixel_ticket);
+    while ((old & 3u) != PX_STARTED && !atomic_compare_exchange_weak(&fs->pixel_ticket, &old,
+           (old & ~3u) + 4u)) {}
+}
+int fx_z63_pixel_pending(void);
+void fx_z63_pixel_request(int open);
+uint64_t fx_z63_debug_session(void);
+typedef FxResult (*FxZ63DemandStart)(FxPortState *, uint32_t, uint32_t, FxDemandCheck);
+void fx_z63_demand_tick(FxPortState *s, FxZ63DemandStart start);
+void fx_z63_demand_loader_tick(FxPortState *s, FxZ63FeatureState *fs);
+void fx_z63_demand_shutdown(FxPortState *s, FxZ63FeatureState *fs);
 void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs);
 
 /* Accessor helper */
