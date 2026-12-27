@@ -72,6 +72,8 @@ static int native_map_index(uint32_t id) {
 #pragma weak fx_z63_m3_proj_is_row
 #pragma weak fx_z63_m3_proj_is_mutex_row
 #pragma weak fx_z63_m3_proj_apply_mutex_marks
+#pragma weak fx_z63_m3_proj_has_stock_decor
+#pragma weak fx_z63_m3_proj_take_dirty
 #pragma weak fx_z63_m3_proj_enabled
 #pragma weak fx_z63_m3_proj_action
 #pragma weak fx_z63_m3_proj_notify_page
@@ -233,10 +235,14 @@ static uint64_t native_open(FxNativePage *page) {
         atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
         prepare_extra_rows(fs, page, np, 1);
     } else {
-        if (fx_z63_m3_proj_apply_mutex_marks)
-            fx_z63_m3_proj_apply_mutex_marks(page, page->identity & 0xffffu, page->identity >> 16, 1);
-        fs->projection.pending_ticks = 30u;
-        atomic_store_explicit(&fs->projection.pending_open, (uintptr_t)page, memory_order_release);
+        uint32_t g = page->identity & 0xffffu, pid = page->identity >> 16;
+        if (fx_z63_m3_proj_apply_mutex_marks) fx_z63_m3_proj_apply_mutex_marks(page, g, pid, 1);
+        int need_delay = p->descriptor.count > p->base_count || page->identity == ((FX_PORT_SETUP_ID << 16) | 2u) ||
+                         (fx_z63_m3_proj_has_stock_decor && fx_z63_m3_proj_has_stock_decor(page, g, pid));
+        fs->projection.pending_ticks = need_delay ? 30u : 0u;
+        if (need_delay) atomic_store_explicit(&fs->projection.pending_open, (uintptr_t)page, memory_order_release);
+        else if ((FxNativePage *)atomic_load_explicit(&fs->projection.pending_open, memory_order_acquire) == page)
+            atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
     }
     return result;
 }
@@ -274,7 +280,11 @@ void fx_z63_refresh_projection(FxPortState *s, FxNativePage *page) {
     FX_PORT_FN(FX_PORT_GUI_LOCK_FN, void (*)(void *))(mutex);
     if (hal->ui.current_page() == page && atomic_load_explicit(&s->menu_attached, memory_order_acquire) &&
         !fx_startup_service_shutting_down(fx_port_core_startup(s))) {
-        if (np >= 0) prepare_extra_rows(fs, page, np, 0);
+        if (np >= 0) {
+            Z63ProjectedPage *p = projected(fs, np);
+            if (p && p->descriptor.count == p->base_count && p->original_refresh) (void)((uint64_t (*)(FxNativePage *))p->original_refresh)(page);
+            prepare_extra_rows(fs, page, np, 0);
+        }
         if (fx_z63_photo_sdr_target(page) && fx_z63_photo_sdr_refresh) fx_z63_photo_sdr_refresh(page);
         if (fx_native_menu_draw(&hal->ui.menu_draw, page) == FX_OK)
             FX_PORT_FN(FX_PORT_GUI_COMPOSITOR_SUBMIT, void (*)(void *, uint32_t, uint32_t))(
@@ -330,8 +340,11 @@ static uint64_t native_refresh(FxNativePage *page) {
     if (np < 0) return 0u;
     Z63ProjectedPage *p = projected(fs, np);
     uint64_t result = p->original_refresh ? ((uint64_t (*)(FxNativePage *))p->original_refresh)(page) : 0u;
-    if (fx_z63_m3_proj_apply_stock_state)
-        fx_z63_m3_proj_apply_stock_state(page, page->identity & 0xffffu, page->identity >> 16);
+    if (fx_z63_m3_proj_apply_stock_state) fx_z63_m3_proj_apply_stock_state(page, page->identity & 0xffffu, page->identity >> 16);
+    if (p->descriptor.count == p->base_count) {
+        if ((FxNativePage *)atomic_load_explicit(&fs->projection.pending_open, memory_order_acquire) == page) atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
+        if (fx_z63_m3_proj_take_dirty) (void)fx_z63_m3_proj_take_dirty();
+    }
     return result;
 }
 
