@@ -73,8 +73,10 @@
 #define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + Z63_TEXT_M2_OFFSET) /* 128 * 6 = 768 IDs: 64..831 */
 #define Z63_TEXT_LIST_OFFSET  (Z63_TEXT_M2_OFFSET + Z63_MENU2_SLOTS * Z63_TEXT_M2_STRIDE) /* 832 */
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + Z63_TEXT_LIST_OFFSET) /* 65 item labels: 832..896 */
+#define Z63_TEXT_VN_OFFSET    (Z63_TEXT_LIST_OFFSET + FX_Z63_MENU2_LIST_MAX) /* 897 */
+#define Z63_TEXT_VN_BASE      (Z63_TEXT_BASE + Z63_TEXT_VN_OFFSET) /* 3 labels: S-Log3, Log3G10, help */
 _Static_assert(Z63_TEXT_LIST_BASE <= UINT16_MAX, "Menu2 title IDs must fit own_title_id");
-_Static_assert(Z63_TEXT_LIST_OFFSET + FX_Z63_MENU2_LIST_MAX <= Z63_MENU_TEXT_SLOTS,
+_Static_assert(Z63_TEXT_VN_OFFSET + 3u <= Z63_MENU_TEXT_SLOTS,
                "Z63 feature text slot table overflow");
 _Static_assert(Z63_ROW_M2_BASE + Z63_MENU2_SLOTS <= Z63_ROW_LIST_BASE,
                "Z63 menu2 row IDs collide with list row IDs");

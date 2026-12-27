@@ -359,6 +359,19 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
     uint32_t off = (uint32_t)id - Z63_TEXT_BASE;
     if (off < Z63_TEXT_M2_OFFSET) return resolve_sys_label(s, fs, off, li, text, bytes);
     if (off < Z63_TEXT_LIST_OFFSET) return resolve_m2_label(fs, off, li, text, bytes);
+    if (off >= Z63_TEXT_VN_OFFSET && off < Z63_TEXT_VN_OFFSET + 3u) {
+        static const uint16_t *const k_vn_zh[3] = {
+            u"S-Log3",
+            u"Log3G10",
+            u"选择 Log 曲线；右键设置 LUT",
+        };
+        static const uint16_t *const k_vn_en[3] = {
+            u"S-Log3",
+            u"Log3G10",
+            u"Pick Log curve; Right for LUT",
+        };
+        return (int)set_out((li ? k_vn_en : k_vn_zh)[off - Z63_TEXT_VN_OFFSET], text, bytes);
+    }
     uint32_t item = off - Z63_TEXT_LIST_OFFSET;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[fs->menu2.list_slot_idx];
     if (sl->in_use && sl->list_labels && item < sl->list_total)

@@ -456,23 +456,6 @@ static FxNativePage *build_about_page(FxPortState *s, FxZ63FeatureState *fs) {
 }
 
 /* The old Tone right-arrow bypasses menu2. A page lookup alone is not a click. */
-static int tone_own_link(const FxNativePage *cur) {
-    if (!cur || cur->identity != Z63_VN_IDENT_TONE) return 0;
-    const FxNativeDescriptor *d = (const FxNativeDescriptor *)cur->descriptor;
-    uint32_t row = fx_native_page_row_index(cur);
-    if (!d || !d->events || row >= d->count) return 0;
-    const FxNativeEvent *ev = (const FxNativeEvent *)((const uintptr_t *)d->events)[row];
-    if (!ev) return 0;
-    uint32_t terminal = fx_port_hal()->menu.nav_terminal;
-    for (uint32_t i = 0; i < Z63_VN_EVENT_COUNT; ++i) {
-        uint32_t event = ev[i].event & 65535u;
-        if (event == terminal) break;
-        if ((event == Z63_VN_EV_RIGHT_0 || event == Z63_VN_EV_RIGHT_1) && ev[i].next == Z63_PAGE_OWN)
-            return 1;
-    }
-    return 0;
-}
-
 FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, int *handled) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return 0;
@@ -490,7 +473,8 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
     if (id == Z63_PAGE_OWN) {
         *handled = 1;
         const FxNativePage *cur = fx_port_hal()->ui.current_page();
-        if (tone_own_link(cur)) fs->menu2.own_origin = cur->identity;
+        extern int fx_z63_bind_tone_lut_own_page(FxZ63FeatureState *fs, const FxNativePage *cur);
+        if (fx_z63_bind_tone_lut_own_page(fs, cur)) fs->menu_page[OWN_INDEX] = 0u;
         if (!fs->own_built && !build_category_page(s, fs, OWN_INDEX)) return 0;
         bind_own_title(fs);
         return bind_child_back(s, &fs->own_menu, fs->menu2.own_origin);

@@ -456,6 +456,37 @@ static FxNativePage *build_native_projected_page(FxPortState *s, FxZ63FeatureSta
     return &p->page;
 }
 
+int fx_z63_bind_tone_lut_own_page(FxZ63FeatureState *fs, const FxNativePage *cur) {
+    if (!fs || !cur || cur->identity != Z63_VN_IDENT_TONE) return 0;
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)cur->descriptor;
+    uint32_t row = fx_native_page_row_index(cur);
+    if (!d || !d->events || row >= d->count) return 0;
+    const FxNativeEvent *ev = (const FxNativeEvent *)((const uintptr_t *)d->events)[row];
+    if (!ev) return 0;
+    uint32_t terminal = fx_port_hal()->menu.nav_terminal;
+    int linked = 0;
+    for (uint32_t i = 0u; i < Z63_VN_EVENT_COUNT; ++i) {
+        uint32_t event = ev[i].event & 65535u;
+        if (event == terminal) break;
+        if ((event == Z63_VN_EV_RIGHT_0 || event == Z63_VN_EV_RIGHT_1) && ev[i].next == Z63_PAGE_OWN) {
+            linked = 1;
+            break;
+        }
+    }
+    if (!linked) return 0;
+    fs->menu2.own_origin = cur->identity;
+    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
+        const FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
+        if (sl->in_use && sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE &&
+            memcmp(sl->id, "videocol.lut", 13u) == 0) {
+            fs->menu2.own_page_owner = sl->owner;
+            fs->menu2.own_title_id = Z63_TEXT_M2_BASE + i * Z63_TEXT_M2_STRIDE;
+            break;
+        }
+    }
+    return 1;
+}
+
 FxNativePage *fx_z63_project_menu_page(FxPortState *s, uint32_t group, uint32_t id) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || !group || group > 15u || !id || id > 65535u) return 0;
