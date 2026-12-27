@@ -84,6 +84,7 @@ int og_i_policy_restore(void);
 /* Selection & service dispatch (opengate_ops.c) */
 void og_i_clear_selection(void);
 int og_i_select_for_file(uint32_t file_type, uint32_t kind, uint32_t rate);
+int og_i_nraw_lookup_accepted(uint32_t row);
 int og_i_choose_row(uint32_t file_type, uint32_t row);
 uint32_t og_i_frame_text(uint32_t kind, uint32_t rate);
 int og_i_chosen(uint32_t file_type, uint32_t *kind, uint32_t *rate);

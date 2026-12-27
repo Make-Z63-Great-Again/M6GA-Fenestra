@@ -120,6 +120,8 @@ void check_page(int installed) {
     stock.descriptor = (uintptr_t)&desc;
     desc.rows = (uintptr_t)rows;
     desc.events = (uintptr_t)events;
+    rows[82].word[6] = 0x3199u;
+    rows[87].word[6] = 0x3208u;
     rows[70].word[6] = 0x3192u;
     rows[75].word[5] = 42u;
     assert(!frame_page()); /* wrong twin */
@@ -170,6 +172,7 @@ static int g_h265_cb = 0;
 static uint32_t g_menu_ft_cb = FX_Z63_OG_FILE_NRAW;
 static int g_notify_calls = 0;
 static uint64_t g_notify_num = 0u, g_notify_den = 0u;
+static uint32_t g_lookup_index = 2u;
 static uint32_t g_cursor_id = 0u, g_mark_id = 0u, g_select_row = 0u, g_row_state_a2 = 99u;
 static uint64_t g_plan_ret = 0u;
 static uint32_t g_classify_ret = 11u;
@@ -216,6 +219,7 @@ uint64_t fx_z63_og_stock_lookup(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a1; (void)a2; (void)a4; (void)a5; (void)a6; (void)a7;
     g_select_row = (uint32_t)a3;
+    if (a1 == 127u && a2 == 24u) return g_lookup_index;
     return a3;
 }
 uint64_t fx_z63_og_stock_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -774,7 +778,8 @@ int main(void) {
     install_glue();
     *span32(Z63_OG_SLOT_FILE_TYPE) = 6u;
     set.expected_revision = fx_z63_opengate_policy_revision();
-    set.p.frame_map_count = 1u;
+    set.p.frame_map_count = 2u;
+    set.p.frame_maps[1] = (FxZ63OpenGateRowMap){82u,87u,0x3199u,0x3208u,3322u,0u};
     set.p.frame_maps[0] = (FxZ63OpenGateRowMap){70u,75u,0x3192u,0x3203u,3319u,0u};
     assert(!fx_z63_opengate_can_toggle() && !strip.menu_file_type());
     assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_POLICY, &set, sizeof(set), &a) == FX_BUSY);
@@ -791,7 +796,12 @@ int main(void) {
     FxNativePage *fp = frame_page();
     assert(fx_z63_frame_row_state((uintptr_t)fp,70u,1u,0,0,0,0,0) == 0u);
     assert(fx_z63_frame_row_state((uintptr_t)fp,75u,1u,0,0,0,0,0) == 1u);
-    assert(fx_z63_frame_select(0,0,0,0x3192u,0,0,0,0) == 0x3192u);
+    g_lookup_index = UINT32_MAX;
+    assert(fx_z63_frame_select(0,127u,24u,0x3192u,0,0,0,0) == UINT32_MAX);
+    uint32_t chosen_rate = 0;
+    assert(strip.opengate_current(6u, 0, &chosen_rate) && chosen_rate == 8u);
+    g_lookup_index = 2u;
+    assert(fx_z63_frame_select(0,127u,24u,0x3192u,0,0,0,0) == 2u);
     assert(fx_z63_frame_mark((uintptr_t)fp,0x3203u,0,0,0,0,0,0) == 0x3192u);
     assert(fx_z63_frame_cursor((uintptr_t)fp,0x3203u,0,0,0,0,0,0) == 0x3192u);
     *span32(Z63_OG_MOVIE_WORD) = 1u;
@@ -801,7 +811,7 @@ int main(void) {
     assert(fx_z63_opengate_plan_kind() == 6u && *span16(Z63_OG_SYNC_6_ADDR) == 4032u);
     assert(fx_z63_opengate_plan(0, 0, (uintptr_t)spec6, 0,0,0,0,0) == Z63_OG_REC6);
     assert(*span16(Z63_OG_REC6 + 2u) == 4040u);
-    assert(fx_z63_frame_select(0,0,0,0x3203u,0,0,0,0) == 0x3203u);
+    assert(fx_z63_frame_select(0,127u,24u,0x3203u,0,0,0,0) == 2u);
     (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
     assert(*span16(Z63_OG_REC6 + 2u) == 3432u);
     assert(*span16(Z63_OG_REC6 + OG_RECORD_BLOCK_OFF) == 100u);
@@ -818,6 +828,11 @@ int main(void) {
     assert(fx_z63_opengate_plan(0, 0, (uintptr_t)spec6, 0,0,0,0,0) == Z63_OG_REC6);
     assert(*span16(Z63_OG_REC6 + 2u) == 4040u);
     budget = 0;
+    /* A still-open projected page can submit its OG row after the lease is lost. */
+    assert(fx_z63_frame_select(0,127u,24u,0x3199u,0,0,0,0) == UINT32_MAX);
+    assert(fx_z63_frame_select(0,127u,24u,0x3208u,0,0,0,0) == 2u);
+    assert(fx_z63_frame_select(0,127u,24u,0x3192u,0,0,0,0) == UINT32_MAX);
+    assert(fx_z63_frame_select(0,127u,24u,0x3203u,0,0,0,0) == 2u);
     fx_z63_opengate_tick();
     assert(*span16(Z63_OG_REC6 + 2u) == 3432u);
     assert(*span16(Z63_OG_REC6 + OG_RECORD_BLOCK_OFF) == 100u);

@@ -95,6 +95,19 @@ int og_i_choose_row(uint32_t file_type, uint32_t row) {
     return og_i_select_for_file(file_type, k, r);
 }
 
+/* A menu can still submit a projected row after its budget was revoked. */
+int og_i_nraw_lookup_accepted(uint32_t row) {
+    if (og_i_choose_row(FX_Z63_OG_FILE_NRAW, row)) return 1;
+    uint32_t text = og_i_frame_text(og_row_kind(row), og_row_rate(row));
+    if (text && s_og_frame_page && s_og_frame_page->page.descriptor) {
+        for (uint32_t i = 0; i < FX_Z63_OG_FRAME_ROWS; ++i) {
+            const FxNativeRow *r = &s_og_frame_page->rows[i];
+            if (r->word[6] == row && r->word[0] == text) return 0;
+        }
+    }
+    return 1;
+}
+
 /* --- Native frame size page override (optional callbacks) --- */
 static FxResult og_remap_rows(FxNativeRow *rows, uint32_t row_count,
                               const FxZ63OpenGateRowMap *maps, uint32_t map_count) {

@@ -110,6 +110,13 @@ uint64_t fx_z63_frame_select(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint32_t type = og_i_menu_file_type(), row = (uint32_t)a3;
     FxZ63OpenGatePolicy p;
+    if (type == FX_Z63_OG_FILE_NRAW) {
+        uint64_t index = stock_lookup(a0, a1, a2, a3, a4, a5, a6, a7);
+        /* The stock lookup returns an index into its a1 records, or -1 on a miss. */
+        if (a2 == 24u && (uint32_t)index < (uint32_t)a1 && !og_i_nraw_lookup_accepted(row))
+            return UINT32_MAX;
+        return index;
+    }
     if (og_i_choose_row(type, row) && og_i_policy_load(&p) &&
         ((type == p.file_h265_8 && row >= p.frame8_first && row <= p.frame8_last) ||
          (type == p.file_h265_10 && row >= p.frame10_first && row <= p.frame10_last)))

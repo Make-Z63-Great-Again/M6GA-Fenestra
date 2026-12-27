@@ -28,6 +28,7 @@ typedef struct {
 
 static FxZ63ImenuStripCallbacks s_im_cbs;
 static FxImenuStripState s_im;
+#define IM_CANCELLED_TARGET (UINT32_MAX - 1u)
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 typedef uint64_t (*ImStockFn)(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -157,7 +158,10 @@ void fx_z63_imenu_stop(void) {
     atomic_store_explicit(&s_im.ready, 0u, memory_order_release);
     atomic_store_explicit(&s_im.count, 0u, memory_order_release);
     atomic_store_explicit(&s_im.cur, UINT32_MAX, memory_order_release);
-    atomic_store_explicit(&s_im.next, UINT32_MAX, memory_order_release);
+    /* A projected dial move may already have handed its 16:9 twin to stock. */
+    uint32_t target = atomic_load_explicit(&s_im.next, memory_order_acquire);
+    atomic_store_explicit(&s_im.next, target >= Z63_IMENU_STOCK_COUNT && target != UINT32_MAX
+                                    ? IM_CANCELLED_TARGET : UINT32_MAX, memory_order_release);
 }
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
@@ -233,7 +237,7 @@ uint64_t fx_z63_imenu_strip(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
             if (s_im_cbs.opengate_current &&
                 s_im_cbs.opengate_current(im_file_type(), &kind, &rate))
                 slot = fxi_im_og_slot(kind, rate);
-            if (slot < Z63_IMENU_OG_EXTRA_COUNT)
+            if (slot < Z63_IMENU_OG_EXTRA_COUNT && fxi_im_twin_id(slot) == current)
                 current = Z63_IMENU_STOCK_COUNT + slot;
             if (current >= count)
                 current = 0u;
@@ -280,6 +284,7 @@ static uint64_t im_step(int previous, uint64_t a0, uint64_t a1, uint64_t a2, uin
                         uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     if (!im_enabled() || !im_strip_ours() ||
         (uint32_t)a1 != Z63_IMENU_STOCK_COUNT || a2 != Z63_IM_STOCK_CONDITIONS) {
+        atomic_store_explicit(&s_im.next, UINT32_MAX, memory_order_release);
         return previous ? im_stock_prev(a0, a1, a2, a3, a4, a5, a6, a7)
                         : im_stock_next(a0, a1, a2, a3, a4, a5, a6, a7);
     }
@@ -328,21 +333,31 @@ uint64_t fx_z63_imenu_next(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     return im_step(0, a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
+/* C2.01 dial apply receives the size, rate and quality property keys in this order. */
+static int im_twin_matches(uintptr_t keys, uintptr_t values, uint64_t n, uint32_t kind, uint32_t rate) {
+    return keys && values && n == 3u &&
+           im_ld32(keys) == 0x05000f4eu && im_ld32(keys + 4u) == 0x05000f50u &&
+           im_ld32(keys + 8u) == 0x05000f55u &&
+           im_ld32(values) == kind && im_ld32(values + 4u) == rate;
+}
+
 uint64_t fx_z63_imenu_apply(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                             uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint32_t target = atomic_load_explicit(&s_im.next, memory_order_acquire);
-    uint32_t count = im_count();
-    if (im_enabled() && im_strip_ours() && target != UINT32_MAX && !im_record_busy()) {
-        if (target >= Z63_IMENU_STOCK_COUNT && target < count) {
-            uint32_t kind = 0u, rate = 0u;
-            if (fxi_im_og_from_slot(target - Z63_IMENU_STOCK_COUNT, &kind, &rate) &&
-                s_im_cbs.opengate_select)
-                (void)s_im_cbs.opengate_select(FX_Z63_OG_FILE_NRAW, kind, rate);
-            if (fx_z63_menu3_dispatch_imenu)
-                (void)fx_z63_menu3_dispatch_imenu(FX_Z63_M3_IMENU_VIDEO, target);
-        } else if (s_im_cbs.opengate_clear) {
-            s_im_cbs.opengate_clear();
+    if (target >= Z63_IMENU_STOCK_COUNT && target != UINT32_MAX) {
+        uint32_t kind = 0u, rate = 0u;
+        if (target >= im_count() || !im_strip_ours() || im_record_busy() ||
+            !fxi_im_og_from_slot(target - Z63_IMENU_STOCK_COUNT, &kind, &rate) ||
+            !im_twin_matches(a0, a1, a2, kind, rate) ||
+            !s_im_cbs.opengate_select || !s_im_cbs.opengate_select(FX_Z63_OG_FILE_NRAW, kind, rate)) {
+            atomic_store_explicit(&s_im.next, UINT32_MAX, memory_order_release);
+            return 0u;
         }
+        if (fx_z63_menu3_dispatch_imenu)
+            (void)fx_z63_menu3_dispatch_imenu(FX_Z63_M3_IMENU_VIDEO, target);
+    } else if (target < Z63_IMENU_STOCK_COUNT && im_strip_ours() &&
+               !im_record_busy() && s_im_cbs.opengate_clear) {
+        s_im_cbs.opengate_clear();
     }
     return im_stock_apply(a0, a1, a2, a3, a4, a5, a6, a7);
 }

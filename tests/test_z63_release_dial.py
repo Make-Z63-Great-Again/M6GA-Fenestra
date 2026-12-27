@@ -15,7 +15,8 @@ class ReleaseTitles(rec.RecorderReplay):
             out, 'strip', [menus / 'imenu_strip.c', menus / 'imenu_strip_tables.c', rec.ROOT / 'src/memory.c'],
             includes=(rec.MS, rec.MS / 'port_abi'))
         return objects, ['fx_z63_imenu_bind0', 'fx_z63_imenu_bind1',
-                         'fx_z63_imenu_set_callbacks', 'fx_z63_imenu_init']
+                         'fx_z63_imenu_set_callbacks', 'fx_z63_imenu_init', 'fx_z63_imenu_strip',
+                         'fx_z63_imenu_next', 'fx_z63_imenu_apply', 'fx_z63_imenu_stop']
 
     def setUp(self):
         super().setUp()
@@ -80,3 +81,61 @@ class ReleaseTitles(rec.RecorderReplay):
             self.run_to(rec.PIE + self.symbols[name][0], rec.STACK + 0x500, count=5000)
         self.assertEqual(self.calls.count(0x404066c8), 8)  # OG text slots prepared
         self.check_titles(0xa028bee04, 2434, 2, 1525, [self.bind])
+
+    def test_og_dial_apply_checks_current_lease_and_twin(self):
+        import unicorn
+        cpu = self.cpu
+        cpu.mem_map(0xa028c0000, 0x1000)
+        cpu.mem_map(0x43ac8000, 0x1000)
+        cpu.mem_map(0x404c5000, 0x1000)
+        cpu.mem_map(0x403ff000, 0x1000)
+        cpu.mem_write(0xa028c00f0, struct.pack('<17I', *range(2238, 2255)))
+        obj, record = 0xa034826f8, 0xa03482d18
+        cpu.mem_write(obj + 0x20, struct.pack('<Q', record))
+        callbacks, select = rec.STACK + 0x200, rec.STACK + 0x420
+        stock, strip = 0x403ffcec, 0x404c5e28
+        allowed = False
+        current = rec.STACK + 0x430
+
+        def callback(vm, pc, size, data):
+            self.calls.append(pc)
+            if pc == current:
+                vm.mem_write(vm.reg_read(rec.X0 + 1), struct.pack('<I', 6))
+                vm.mem_write(vm.reg_read(rec.X0 + 2), struct.pack('<I', 6))
+            vm.reg_write(rec.X0, int(allowed) if pc == select else 1)
+            vm.reg_write(rec.PC, vm.reg_read(rec.LR))
+
+        for addr in (current, select, stock, strip):
+            cpu.hook_add(unicorn.UC_HOOK_CODE, callback, begin=addr, end=addr)
+
+        def call(name, *args):
+            for i, arg in enumerate(args):
+                cpu.reg_write(rec.X0 + i, arg)
+            cpu.reg_write(rec.LR, rec.STACK + 0x500)
+            self.run_to(rec.PIE + self.symbols['fx_z63_imenu_' + name][0], rec.STACK + 0x500, count=5000)
+            return cpu.reg_read(rec.X0)
+
+        cpu.mem_write(callbacks, struct.pack('<10Q', self.available, 0, self.file_type,
+                                              self.available, current, select, 0, 0, 0, 0))
+        call('set_callbacks', callbacks)
+        call('init')
+        cpu.mem_write(record, struct.pack('<3I', 17, 1, 16))
+        cpu.mem_write(record + 0x18, struct.pack('<Q', 0xa028c00ac))
+        call('strip', obj)
+        self.assertEqual(struct.unpack('<I', cpu.mem_read(record + 8, 4))[0], 16)
+        keys, values = rec.STACK + 0x300, rec.STACK + 0x320
+        cpu.mem_write(keys, struct.pack('<3I', 0x05000f4e, 0x05000f50, 0x05000f55))
+        for case in ('refused', 'wrong_size', 'wrong_rate', 'wrong_keys', 'accepted', 'stopped'):
+            with self.subTest(case=case):
+                self.assertEqual(call('next', 0, 17, 0x43ac81b8, 16, 1), 2)
+                allowed = case != 'refused'
+                cpu.mem_write(values, struct.pack('<3I', 4 if case == 'wrong_size' else 6,
+                                                  7 if case == 'wrong_rate' else 6, 0))
+                if case == 'stopped':
+                    call('stop')
+                self.calls.clear()
+                self.assertEqual(call('apply', values if case == 'wrong_keys' else keys, values, 3),
+                                 int(case == 'accepted'))
+                self.assertEqual(self.calls.count(stock), int(case == 'accepted'))
+                self.assertEqual(self.calls.count(select), int(case in ('accepted', 'refused')))
+        self.assertEqual(call('apply', keys, values, 3), 1)  # ordinary stock call
