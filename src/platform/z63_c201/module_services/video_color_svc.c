@@ -28,7 +28,7 @@ static int vc_log_custom_supported(uint32_t file_type, uint32_t log_type)
             log_type == FX_Z63_LOG_CURVE_LOG3G10);
 }
 
-int vc_i_log_format_active(uint32_t file_type)
+static int log_format_selected(uint32_t file_type)
 {
     uint32_t current, tone;
     return video_feature_on(Z63_FEATURE_VIDEO_COLOR_LUT) &&
@@ -36,6 +36,16 @@ int vc_i_log_format_active(uint32_t file_type)
            current == file_type &&
            fx_z63_tone_state(vc_log_tone_key(current), &tone, 0) == FX_OK &&
            tone == FX_Z63_VIDEO_COLOR_TONE_LOG;
+}
+
+/* The video menu can be configured in stills mode. Only a live video
+ * pipeline may replace the shared image tables or viewfinder icon. */
+int vc_i_log_format_active(uint32_t file_type)
+{
+    uint32_t context;
+    return log_format_selected(file_type) &&
+           fx_z63_tone_state(FX_Z63_TONE_KEY_PHOTO_CONTEXT, &context, 0) == FX_OK &&
+           context == 1u;
 }
 
 /* ------------------------------------------------------------------ */
@@ -295,7 +305,7 @@ static FxResult color_commit_apply(const FxZ63VideoColorCommit *commit, uint32_t
     const int tone_ok = fx_z63_tone_state(tone_key, &obs_tone, &obs_gen) == FX_OK &&
                         obs_tone == FX_Z63_VIDEO_COLOR_TONE_LOG &&
                         obs_gen == tone_gen;
-    if (!slots_ok || !tone_ok || !vc_i_log_format_active(commit->file_type)) {
+    if (!slots_ok || !tone_ok || !log_format_selected(commit->file_type)) {
         (void)rollback_color_after_tone(tone_gen);
         return FX_INTEGRITY;
     }

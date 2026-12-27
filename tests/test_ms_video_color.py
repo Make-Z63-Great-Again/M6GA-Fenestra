@@ -118,7 +118,7 @@ static uint32_t g_kv_keys[8] = {
     FX_Z63_TONE_KEY_PHOTO_CONTEXT,
     FX_Z63_TONE_KEY_PHOTO_TONE,
 };
-static uint32_t g_kv_vals[8] = { 3u, 0u, 0u, 1u, 5u, 0u, 0u, 0u };
+static uint32_t g_kv_vals[8] = { 3u, 0u, 0u, 1u, 5u, 0u, 1u, 0u };
 static int g_force_set_mismatch = 0;
 
 uint32_t fx_z63_vc_native_get(uint32_t key, uint32_t *value) {
@@ -343,6 +343,7 @@ static void test_log_display(void) {
             fx_log_value(obj, 0xe700, &val);
             assert(val.data == idx.data && val.bytes == idx.bytes);
         }
+        g_kv_vals[6] = 0u; assert(!fx_log_fill()); g_kv_vals[6] = 1u;
         g_color_gate = 0; assert(!fx_log_fill()); g_color_gate = 1;
         g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_PRORES; assert(!fx_log_fill());
         g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_H265_10;
@@ -453,6 +454,9 @@ static void test_video_color(void) {
         assert((g_slot_words[i] >> 26) == 0x25u);
 
     /* View Assist table hook returns published slot pointer */
+    g_kv_vals[6] = 0u;
+    for (unsigned table = 0; table < 3; ++table) assert(!fx_z63_view_assist_table(table));
+    g_kv_vals[6] = 1u;
     uint64_t slot_ptr = fx_z63_view_assist_table(0u);
     assert(slot_ptr != 0u);
     const uint8_t *rec = (const uint8_t *)(uintptr_t)(*(const uint64_t *)(uintptr_t)slot_ptr);
@@ -578,6 +582,15 @@ static void test_copy_hooks(void) {
     g_veneer[0] ^= 1u;
     assert(g_kv_vals[2] == 0u && !vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_OK);
+    g_kv_vals[6] = 0u;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLG_ROW1, 458u, 1u));
+    g_kv_vals[6] = 2u;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    g_kv_vals[6] = 1u;
+    g_kv_keys[6] = 0u;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    g_kv_keys[6] = FX_Z63_TONE_KEY_PHOTO_CONTEXT;
     const uint16_t *rgb = vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u);
     const uint16_t *nlg = vc_i_log_copy_row(Z63_VC_LOG_NLG_ROW1, 458u, 1u);
     assert(rgb && nlg && !fx_z63_view_assist_table(0u));
