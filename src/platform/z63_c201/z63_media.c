@@ -18,6 +18,25 @@ uint64_t fx_z63_media_error_gate(uint64_t drive) {
 
 static _Atomic uintptr_t scan_stack;
 
+/* Only this call site in the stock parent loop can borrow a sector. The
+ * directory parser's nested lookups continue to use stock-owned buffers. */
+uint32_t fx_z63_root_view_gate(uint32_t volume, uint64_t sector, const uint8_t **out) {
+    typedef uint32_t (*GetSector)(uint32_t, uint64_t, const uint8_t **);
+    uintptr_t stack = atomic_load_explicit(&scan_stack, memory_order_acquire);
+    if (volume <= 1u && fx_boot_loader_stack(stack, (uintptr_t)out) &&
+        fx_boot_loader_stack(stack, (uintptr_t)&stack)) {
+        FxPortState *s = fx_port_published_state();
+        FxZ63FeatureState *fs = fx_z63_fs(s);
+        if (fs && fs->boot_log.root_scan.volume == volume) {
+            if (fx_port_media_removed() || fx_startup_service_shutting_down(fx_port_core_startup(s)))
+                return UINT32_C(0x80005011);
+            const uint8_t *view = fx_z63_scan_view(&fs->boot_log.root_scan, sector);
+            if (view) { *out = view; return 0u; }
+        }
+    }
+    return ((GetSector)(uintptr_t)Z63_C201_FS_GET_SECTOR)(volume, sector, out);
+}
+
 /* This call site fills one stock cache line. Scope read-ahead to the synchronous
  * parent lookup on the loader stack, under the original filesystem lock. */
 uint32_t fx_z63_root_sector_gate(uint32_t volume, uint64_t sector, uint32_t count, void *dst) {

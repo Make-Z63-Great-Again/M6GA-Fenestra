@@ -3,6 +3,12 @@
   "target": "z63-c201",
   "routes": [
     {
+      "site": "0x408ff524",
+      "before": "0x94000713",
+      "link": true,
+      "symbol": "fx_z63_root_view_gate"
+    },
+    {
       "site": "0x409011c8",
       "before": "0x940030d6",
       "link": true,

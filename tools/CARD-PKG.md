@@ -56,7 +56,7 @@ C2.01 的 `LOADTIME.TXT` 中，`install_uptime_ms` 是进入 Port 安装时的�
 
 `root_window_sectors` 是本次分配的窗口容量，单位为扇区。即便记录了容量，小目录也可能只用原厂缓存。`root_io_ms` 统计原厂扇区读取调用和 DMA 缓存同步时间，`root_other_ms` 为父目录查找的剩余时间，包含目录解析、数据复制和未经过该读取路径的工作。两项均已计入 `gate_parent_ms`。
 
-`root_reads` 统计该查找向原厂扇区读取函数提交的请求数，`root_sectors` 是请求扇区总数（含预读），`root_hits` 是由预读缓冲区满足的后续请求数。三项均不包括 Core 加载 Port、叶子文件或插件数据读取。
+`root_reads` 统计该查找向原厂扇区读取函数提交的请求数，`root_sectors` 是请求扇区总数（含预读），`root_hits` 是由预读缓冲区满足的后续请求数。其中 `root_views` 记录原厂父目录循环直接读取预读缓冲区的次数，每次省去 512 字节复制。含有效文件主条目或目录结束标记的扇区仍交给原厂缓存处理。这些计数均不包括 Core 加载 Port、叶子文件或插件数据读取。
 
 `load_finish_after_loader_ms` 记录装载结束时刻，`font_ready_after_loader_ms` 记录字体就绪时刻，均从 Loader 启动起算。`report_after_load_ms` 包含装载结束至报告取时之间的其他工作和延迟。不能将 `report_after_loader_ms` 当成插件就绪耗时。
 

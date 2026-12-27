@@ -64,7 +64,7 @@ int main(void) {
     state.loader_start=2400; state.load_start=2600; state.load_finish=2800;
     state.boot_timing.loader_enter=2420; state.boot_timing.loader_card_ready=2450;
     fs.boot_log.gate_ticks=50;
-    fs.boot_log.root_scan=(FxZ63RootScan){.ticks=32,.reads=2,.sectors=33,.hits=30,.capacity=256,.io_ticks=24};
+    fs.boot_log.root_scan=(FxZ63RootScan){.ticks=32,.reads=2,.sectors=33,.hits=30,.capacity=256,.io_ticks=24,.views=23};
     fs.boot_log.gate_open=38; state.boot_timing.package_open=14; state.boot_timing.nvm_open=12;
     state.boot_timing.slot_open[0]=8; state.boot_timing.slot_open[1]=34;
     state.boot_timing.slot_ticks[0]=20; state.boot_timing.slot_reads[0]=1;
@@ -83,7 +83,7 @@ int main(void) {
                          "pre_slot1_attempts=2 pre_other_ms=20\r\n"));
     assert(strstr(logs[0],"gate_open_ms=19 slot0_open_ms=4 slot1_open_ms=17 pkg_open_ms=7 nvm_dir_open_ms=6"));
     assert(strstr(logs[0],"gate_parent_ms=16 gate_other_open_ms=3 root_reads=2 root_sectors=33 root_hits=30"));
-    assert(strstr(logs[0],"root_window_sectors=256 root_io_ms=12 root_other_ms=4"));
+    assert(strstr(logs[0],"root_window_sectors=256 root_io_ms=12 root_other_ms=4 root_views=23"));
     assert(strstr(logs[0],"load_finish_after_loader_ms=200 report_after_load_ms=100"));
     assert(strstr(logs[0],"nvm_guard_ms=12 replay_pairs=0 finish_ms=0"));
     assert(strstr(logs[0],"nvm_dir_scan_ms=9 nvm_other_ms=3"));

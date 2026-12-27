@@ -55,6 +55,20 @@ static void scan_root(void) {
     assert(fx_z63_scan_sector(&scan,read_sectors,292,dst,100,4096,64)==0x80005011u && !scan.count);
     eject=0; fx_port_media_lost=0; scan.buffer=0;
     assert(!fx_z63_scan_sector(&scan,read_sectors,293,dst,100,4096,64) && length==1);
+    scan=(FxZ63RootScan){.buffer=window,.first=100,.count=3};
+    memset(window,0x05,3*512);
+    assert(!fx_z63_scan_view(&scan,99) && !fx_z63_scan_view(&scan,103));
+    assert(fx_z63_scan_view(&scan,101)==window+512);
+    for(unsigned off=512;off<1024;off+=32) {
+        window[off]=0x85;
+        assert(!fx_z63_scan_view(&scan,101));
+        window[off]=0;
+        assert(!fx_z63_scan_view(&scan,101));
+        window[off]=0x05;
+    }
+    assert(scan.views==1 && scan.hits==1 && !scan.reads);
+    scan.count=0;
+    assert(!fx_z63_scan_view(&scan,101));
     for (unsigned small=0;small<2;++small) {
         scan=(FxZ63RootScan){.buffer=window,.volume=1,.capacity=small?Z63_SCAN_SMALL:Z63_SCAN_SECTORS};
         for (unsigned i=0;i<6084;++i) {

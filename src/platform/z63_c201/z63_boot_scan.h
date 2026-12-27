@@ -8,9 +8,22 @@ enum { Z63_SCAN_SMALL = 32u, Z63_SCAN_SECTORS = 256u, Z63_SCAN_BYTES = Z63_SCAN_
 typedef struct {
     uint8_t *buffer;
     uint64_t first, ticks, io_ticks;
-    uint32_t volume, count, reads, hits, sectors, capacity;
+    uint32_t volume, count, reads, hits, sectors, capacity, views;
 } FxZ63RootScan;
 typedef uint32_t (*FxZ63SectorRead)(uint32_t, uint64_t, uint32_t, void *);
+
+/* The read-only parent loop consumes these entries before requesting another
+ * sector. Primary entries and end markers stay on the stock cache path. */
+static inline const uint8_t *fx_z63_scan_view(FxZ63RootScan *scan, uint64_t sector) {
+    uint64_t offset = sector - scan->first;
+    if (!scan->buffer || offset >= scan->count) return 0;
+    const uint8_t *data = scan->buffer + offset * 512u;
+    for (unsigned i = 0; i < 512u; i += 32u)
+        if (!data[i] || data[i] == 0x85u) return 0;
+    ++scan->hits;
+    ++scan->views;
+    return data;
+}
 
 /* Only the stock resolver follows the FAT. Never predict the next cluster. */
 static inline uint32_t fx_z63_scan_sector(FxZ63RootScan *scan, FxZ63SectorRead read_sectors,
