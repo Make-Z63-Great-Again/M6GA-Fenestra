@@ -230,7 +230,7 @@ static int af_scene(FxPlatformOwner *owner, uint64_t token, int submit) {
     q.arg[2] = submit ? FX_SCENE_SUBMIT : FX_SCENE_HIDE;
     return fx_z63_af_overlay_display(FX_RESOURCE_CALL, owner, token, &token, &q, &a) == FX_OK;
 }
-static uint32_t af_release, af_route = 0x14000000u, af_get = Z63_AF_OVL_SETTING_WORD;
+static uint32_t af_drive, af_release, af_route = 0x14000000u, af_get = Z63_AF_OVL_SETTING_WORD;
 static uint8_t af_movie, af_enabled = 1u, missing_mode;
 static uint16_t digital[12], adc[18];
 static uint64_t levels[8];
@@ -278,7 +278,7 @@ uint32_t test_card_dir_open(const char *p, int32_t *fd) { (void)p; (void)fd; ass
 uint32_t test_card_dir_close(int32_t fd) { (void)fd; assert(0); return 1; }
 uint32_t fx_test_z63_af_overlay_stock_setting_get(uint32_t key) {
     ++af_reads;
-    if (key == Z63_PHOTO_KEY_DRIVE) return 1u;
+    if (key == Z63_PHOTO_KEY_DRIVE) return af_drive;
     if (key == Z63_PHOTO_KEY_RELEASE) return af_release;
     if (key == UINT32_C(0x0600056c)) return af_focus;
     if (key == UINT32_C(0x0600056d)) return af_area;
@@ -977,9 +977,18 @@ static void test_af_overlay(void) {
     }
     af_movie = 1;
     assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
-    af_movie = 0; af_release = 1;
+    af_movie = 0;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_OK);
+    af_drive = 1; /* Continuous L is submode zero, not single frame. */
+    for (af_release = 0; af_release <= 6; ++af_release)
+        assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
+    af_release = 3; af_drive = 4; /* Self-timer */
     assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
-    af_release = 0; fx_z63_recording_begin();
+    af_drive = UINT32_MAX;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
+    af_drive = 0; /* The previous burst submode is still set. */
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_OK);
+    fx_z63_recording_begin();
     assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
     fx_z63_recording_stopped(); af_route = Z63_REC_START_STOCK;
     assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);

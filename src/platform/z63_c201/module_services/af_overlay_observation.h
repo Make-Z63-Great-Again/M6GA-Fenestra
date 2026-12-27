@@ -99,8 +99,8 @@ static int af_observe(FxZ63AfObservation *o)
     return o->observation_generation && af_idle_photo() && af_settings_ready() &&
            (s_af.focus_mode == 1u || s_af.focus_mode == 2u) && s_af.af_area == 1u &&
            s_af.subject >= 1u && s_af.subject <= 6u &&
-           af_stock_setting_get(Z63_PHOTO_KEY_DRIVE) == 1u &&
-           af_stock_setting_get(Z63_PHOTO_KEY_RELEASE) == 0u &&
+           /* Single frame ignores the stored burst submode (zero means continuous L). */
+           af_stock_setting_get(Z63_PHOTO_KEY_DRIVE) == 0u &&
            af_stock_setting_get(Z63_AF_OVL_FOCUS_KEY) == s_af.focus_mode &&
            af_stock_setting_get(Z63_AF_OVL_AREA_KEY) == s_af.af_area &&
            af_stock_setting_get(Z63_AF_OVL_SUBJECT_KEY) == s_af.subject &&

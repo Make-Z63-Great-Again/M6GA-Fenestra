@@ -46,8 +46,8 @@ uint32_t fx_test_z63_af_overlay_stock_setting_get(uint32_t key) {
     case Z63_AF_OVL_FOCUS_KEY: return 2;
     case Z63_AF_OVL_AREA_KEY: return area;
     case Z63_AF_OVL_SUBJECT_KEY: return category;
-    case Z63_PHOTO_KEY_DRIVE: return 1;
-    case Z63_PHOTO_KEY_RELEASE: return 0;
+    case Z63_PHOTO_KEY_DRIVE: return 0;   /* Single frame */
+    case Z63_PHOTO_KEY_RELEASE: return 3; /* C30 retained after switching back */
     default: assert(0); return 0;
     }
 }
@@ -110,6 +110,7 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     VIEW(TABLE, subjects) VIEW(Z63_AF_READY_ADDR, one) VIEW(AF_CURRENT, live) VIEW(AF_CURRENT + 4, id)
     VIEW(Z63_AF_REQUEST_ADDR + 0x188, zero) VIEW(Z63_AF_REQUEST_ADDR + 0x190, zero)
     VIEW(Z63_DS_SHOOTING_SCREEN, one) VIEW(Z63_DS_PIPE_STATE, live)
+    VIEW(Z63_DS_EVF_SELECTED, zero) VIEW(Z63_DS_LCD_GRID, one)
     VIEW(Z63_DS_DRAM_MIN, colour) VIEW(Z63_DS_DRAM_MIN + sizeof colour, alpha)
     if (at >= TABLE + 0x848 && at + bytes <= TABLE + sizeof subjects) return subjects + (at - TABLE);
     if (at >= Z63_DS_REAR && at + bytes <= Z63_DS_REAR + sizeof rear)
