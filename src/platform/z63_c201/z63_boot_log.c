@@ -49,6 +49,8 @@ static void pre_load_timings(Text *t, const FxPortState *s, const FxZ63BootLog *
     field(t, " slot1_open_ms=", ms(s->boot_timing.slot_open[1], hz));
     field(t, " pkg_open_ms=", ms(s->boot_timing.package_open, hz));
     field(t, " nvm_dir_open_ms=", ms(s->boot_timing.nvm_open, hz));
+    field(t, " parent_scans=", s->boot_timing.parent.lookups);
+    field(t, " parent_hits=", s->boot_timing.parent.hits);
 }
 #endif
 static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz) {

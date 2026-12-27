@@ -322,6 +322,20 @@ static inline int fx_z63_gate_builtin_row(uint32_t code) {
 #endif
 }
 int fx_z63_gate_toggle_safe_format(FxPortState *s);
+static inline int32_t fx_z63_boot_gate_open(FxPortState *s, const char *path) {
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    FxBootParent *parent = fx_port_boot_parent(s, FX_PARENT_GATE);
+    uint64_t start = fx_load_ticks_now();
+#endif
+    int32_t fd = fx_port_card_open(path, 0u, 0u);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    fx_boot_parent_end(parent);
+    if (!s->load_start) fx_z63_fs(s)->boot_log.gate_open += fx_load_ticks_now() - start;
+#else
+    (void)s;
+#endif
+    return fd;
+}
 void fx_z63_gate_boot_from_card(FxPortState *s);
 int fx_z63_gate_save_to_card(FxPortState *s);
 int fx_z63_gate_safe_format(FxPortState *s, int toggle);

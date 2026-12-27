@@ -54,16 +54,24 @@ uint32_t fx_port_noop(void *p) {
     return 1u;
 }
 
-FxPortState *fx_port_state(void) {
-    uint32_t magic = fx_port_hal()->menu.state_magic;
 #ifdef FX_CARD_PORT_INPUTS
+FxPortState *fx_port_published_state(void) {
     uintptr_t early = fx_card_port_state_get();
     if (early && !(early & 7u) && early >= FX_PORT_DDR_MIN && early <= FX_PORT_DDR_MAX - sizeof(FxPortState)) {
         FxPortState *s = (FxPortState *)early;
-        if (s->magic == magic && atomic_load_explicit(&s->installed, memory_order_acquire))
+        if (atomic_load_explicit(&s->installed, memory_order_acquire) && s->magic == fx_port_hal()->menu.state_magic)
             return s;
     }
+    return 0;
+}
 #endif
+
+FxPortState *fx_port_state(void) {
+#ifdef FX_CARD_PORT_INPUTS
+    FxPortState *published = fx_port_published_state();
+    if (published) return published;
+#endif
+    uint32_t magic = fx_port_hal()->menu.state_magic;
     FxNativePage *p = fx_port_stock_page(2u, FX_PORT_SETUP_ID);
     if (!p || (uintptr_t)p < FX_PORT_DDR_MIN || (uintptr_t)p > FX_PORT_DDR_MAX - sizeof(FxNativePage) ||
         p->descriptor == FX_PORT_SETUP_DESCRIPTOR)

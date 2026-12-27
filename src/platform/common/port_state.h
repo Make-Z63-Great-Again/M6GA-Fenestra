@@ -2,6 +2,9 @@
 #define FENESTRA_PORT_STATE_H
 #include "port_hal.h"
 #include "port_media.h"
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+#include "port_boot_parent.h"
+#endif
 #include "port_worker.h"
 #include "fenestra_core_port.h"
 #include "fenestra_core_runtime.h"
@@ -93,12 +96,20 @@ struct FxPortState {
         uint64_t slot_ticks[2], slot_open[2];
         uint64_t package_open, nvm_open;
         uint32_t slot_reads[2];
+        FxBootParent parent;
     } boot_timing;
     FxResult (*startup_read_record)(void *, uint32_t, uint8_t *, uint32_t, uint32_t *);
     uint8_t retained_header[128];
 #endif
 };
 _Static_assert(offsetof(FxPortState, setup) == 0, "Setup descriptor prefix at offset 0");
+
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+static inline FxBootParent *fx_port_boot_parent(FxPortState *s, uint32_t request) {
+    if (!s || fx_port_media_removed()) return 0;
+    return fx_boot_parent_begin(&s->boot_timing.parent, (uintptr_t)atomic_load(&s->task_stack), request);
+}
+#endif
 
 /* --- Dynamic text-ID layout helpers (port_state.c) --- */
 uint32_t fx_port_ui_text_base(void);
@@ -108,6 +119,9 @@ uint32_t fx_port_text_count(void);
 
 /* --- State & heap primitives (port_state.c) --- */
 FxPortState *fx_port_state(void);
+#ifdef FX_CARD_PORT_INPUTS
+FxPortState *fx_port_published_state(void);
+#endif
 int fx_port_menu_ui_ready(void);
 FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id);
 void *fx_port_allocate(uint32_t bytes);

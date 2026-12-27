@@ -3,6 +3,12 @@
   "target": "z63-c201",
   "routes": [
     {
+      "site": "0x408fe690",
+      "before": "0x940002f3",
+      "link": true,
+      "symbol": "fx_z63_boot_parent_gate"
+    },
+    {
       "site": "0x402e2df0",
       "before": "0x94000765",
       "link": true,

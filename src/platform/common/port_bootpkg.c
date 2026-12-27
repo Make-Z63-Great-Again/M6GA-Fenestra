@@ -422,11 +422,13 @@ static FxResult read_package(FxBootPkg *out, const uint8_t identity[32], FxFileO
     out->observer = observer;
     out->fd = -1;
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
+    FxPortState *s = fx_port_state();
+    FxBootParent *parent = expected ? 0 : fx_port_boot_parent(s, FX_PARENT_PACKAGE);
     uint64_t open_start = fx_load_ticks_now();
 #endif
     FxResult r = pkg_open(out);
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
-    FxPortState *s = fx_port_state();
+    fx_boot_parent_end(parent);
     if (s && !expected) s->boot_timing.package_open = fx_load_ticks_now() - open_start;
 #endif
     uint8_t prefix[FX_BOOTPKG_HEADER_BYTES + FX_BOOTPKG_MAX_ENTRIES * FX_BOOTPKG_ENTRY_BYTES];

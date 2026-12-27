@@ -255,9 +255,7 @@ void fx_z63_gate_boot_from_card(FxPortState *s) {
     if (!fs || atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) return;
     char path[32];
     build_gate_path(path, "GATE.CFG");
-    uint64_t start = fx_load_ticks_now();
-    int32_t fd = fx_port_card_open(path, 0u, 0u);
-    if (!s->load_start) fs->boot_log.gate_open += fx_load_ticks_now() - start;
+    int32_t fd = fx_z63_boot_gate_open(s, path);
     int master_on = 1;
     uint64_t mask = Z63_GATE_DEFAULT_MASK;
     if (fd >= 0 && !fx_port_media_removed()) {

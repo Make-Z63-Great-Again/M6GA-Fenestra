@@ -9,17 +9,19 @@ static int32_t startup_card_open(const char *path, uint32_t flags, uint32_t attr
     local[i] = '\0';
     if (i >= 2u && local[1] == ':') local[0] = fx_port_active_drive();
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
+    FxPortState *s = fx_port_state();
+    uint32_t slot = 2u;
+    if (s && !s->load_start && !flags) {
+        for (slot = 0u; slot < 2u; ++slot)
+            if (path == fx_port_startup_file_profile.paths[FX_STARTUP_CFG0 + slot]) break;
+    }
+    FxBootParent *parent = slot < 2u ? fx_port_boot_parent(s, FX_PARENT_CFG0 + slot) : 0;
     uint64_t start = fx_load_ticks_now();
 #endif
     int32_t fd = fx_port_card_open(local, flags, attr);
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
-    uint64_t elapsed = fx_load_ticks_now() - start;
-    FxPortState *s = fx_port_state();
-    if (s && !s->load_start && !flags) {
-        for (unsigned slot = 0u; slot < 2u; ++slot)
-            if (path == fx_port_startup_file_profile.paths[FX_STARTUP_CFG0 + slot])
-                s->boot_timing.slot_open[slot] += elapsed;
-    }
+    fx_boot_parent_end(parent);
+    if (slot < 2u) s->boot_timing.slot_open[slot] += fx_load_ticks_now() - start;
 #endif
     return fd;
 }

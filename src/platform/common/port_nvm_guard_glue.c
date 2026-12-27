@@ -95,8 +95,10 @@ int fx_card_port_nvm_on_latch(void) {
     io.drive = fx_port_active_drive();
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     FxPortState *state = fx_port_state();
+    FxBootParent *parent = fx_port_boot_parent(state, FX_PARENT_NVM);
     uint64_t scan_start = fx_load_ticks_now();
     FxResult scan = fx_port_shadow_dir(io.drive, io.tag6, state ? &state->boot_timing.nvm_open : 0);
+    fx_boot_parent_end(parent);
     if (state) state->boot_timing.nvm_scan_ticks += fx_load_ticks_now() - scan_start;
     if (scan == FX_CLOSE || scan == FX_INTERRUPTED) return (int)scan;
     if (scan == FX_EMPTY) {
