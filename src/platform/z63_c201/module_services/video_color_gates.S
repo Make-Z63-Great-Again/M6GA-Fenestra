@@ -195,36 +195,36 @@ fx_log_lv:
     /* Mid-function branch target (link=0): all caller-saved registers and
      * NZCV are live at the stock rejoin, so preserve them across the C call.
      * x19..x29 stay callee-saved; x18 is not assumed preserved by the C ABI. */
-    stp x0,x1,[sp,#-176]!
-    stp x2,x3,[sp,#16]
-    stp x4,x5,[sp,#32]
-    stp x6,x7,[sp,#48]
-    stp x8,x9,[sp,#64]
-    stp x10,x11,[sp,#80]
-    stp x12,x13,[sp,#96]
-    stp x14,x15,[sp,#112]
-    stp x16,x17,[sp,#128]
-    stp x18,x30,[sp,#144]
-    mrs x16,nzcv
-    str x16,[sp,#160]
+    stp x0, x1, [sp, #-0xb0]!
+    stp x2, x3, [sp, #0x10]
+    stp x4, x5, [sp, #0x20]
+    stp x6, x7, [sp, #0x30]
+    stp x8, x9, [sp, #0x40]
+    stp x10, x11, [sp, #0x50]
+    stp x12, x13, [sp, #0x60]
+    stp x14, x15, [sp, #0x70]
+    stp x16, x17, [sp, #0x80]
+    stp x18, x30, [sp, #0x90]
+    mrs x16, nzcv
+    str x16, [sp, #0xa0]
     bl fx_log_fill
-    cbz w0,1f
-    mov w3,w0
-    add w4,w0,#1
-    str x3,[sp,#24]
-    str x4,[sp,#32]
-1:  ldr x16,[sp,#160]
-    msr nzcv,x16
-    ldp x18,x30,[sp,#144]
-    ldp x16,x17,[sp,#128]
-    ldp x14,x15,[sp,#112]
-    ldp x12,x13,[sp,#96]
-    ldp x10,x11,[sp,#80]
-    ldp x8,x9,[sp,#64]
-    ldp x6,x7,[sp,#48]
-    ldp x4,x5,[sp,#32]
-    ldp x2,x3,[sp,#16]
-    ldp x0,x1,[sp],#176
+    cbz w0, 1f
+    mov w3, w0
+    add w4, w0, #1
+    str x3, [sp, #0x18]
+    str x4, [sp, #0x20]
+1:  ldr x16, [sp, #0xa0]
+    msr nzcv, x16
+    ldp x18, x30, [sp, #0x90]
+    ldp x16, x17, [sp, #0x80]
+    ldp x14, x15, [sp, #0x70]
+    ldp x12, x13, [sp, #0x60]
+    ldp x10, x11, [sp, #0x50]
+    ldp x8, x9, [sp, #0x40]
+    ldp x6, x7, [sp, #0x30]
+    ldp x4, x5, [sp, #0x20]
+    ldp x2, x3, [sp, #0x10]
+    ldp x0, x1, [sp], #0xb0
     PIE_JUMP Z63_VC_HUD_LV_RESUME
 
 /* F1 passes the PNG descriptor in x0, F2 in x2. Both keep the object in x19. */
