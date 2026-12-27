@@ -186,7 +186,8 @@ void fx_port_refresh_page(FxPortState *s, FxNativePage *page) {
     g_last_refresh_page = page;
     if (s && page && g_current == page) {
         check_page_content(page);
-        assert(fx_z63_prepare_menu_page(s, page) == 1);
+        /* The list is already built. Only category and owned pages are paged here. */
+        assert(fx_z63_prepare_menu_page(s, page) == (page != &g_fs.list_menu.page));
         check_page_content(page);
     }
 }

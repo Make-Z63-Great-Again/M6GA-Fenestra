@@ -62,6 +62,44 @@ int fx_z63_fn3_callback_owned(const FxPlatformOwner *owner) {
     return fn3_callback_owned(owner);
 }
 
+/* Take a confirmation from a live stock-page list belonging to this
+ * callback owner. Never hold the menu lock across settings or file I/O. */
+FxResult fx_z63_fn3_choice(const FxPlatformOwner *owner, const FxServiceRequest *q,
+                           uint32_t *slot, uint32_t *index) {
+    static const uint16_t pages[] = {0x1e5u, 0x1eeu, 0x211u};
+    static const char names[][7] = {"fn3.f2", "fn3.f3", "fn3.g2"};
+    uint32_t handles[3];
+    if (q->bytes != sizeof(handles)) return FX_ARGUMENT;
+    memcpy(handles, q->data, sizeof(handles));
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    if (!fs) return FX_STATE;
+    FxZ63Menu2State *menu = &fs->menu2;
+    if (atomic_exchange_explicit(&menu->lock, 1u, memory_order_acquire)) return FX_BUSY;
+    FxResult rc = FX_EMPTY;
+    for (uint32_t i = 0; i < 3; ++i) {
+        if (!handles[i]) continue;
+        if (handles[i] > Z63_MENU2_SLOTS) { rc = FX_ARGUMENT; break; }
+        FxZ63Menu2Slot *row = &menu->slots[handles[i] - 1u];
+        if (!row->in_use || row->owner != owner->owner || row->generation != owner->generation ||
+            row->place != FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, pages[i]) ||
+            row->control != FX_Z63_MENU2_CONTROL_LIST || memcmp(row->id, names[i], sizeof(names[i]))) {
+            rc = FX_STALE;
+            break;
+        }
+        if (!row->event_count) continue;
+        /* Only the latest confirmed item on this row is relevant. */
+        uint32_t last = (row->event_head + row->event_count - 1u) % Z63_MENU2_EVENTS;
+        row->event_count = row->event_head = 0u;
+        *slot = i;
+        *index = row->events[last].value;
+        rc = row->visible && row->enabled && row->list_labels && row->events[last].event == 1u &&
+             *index < row->list_total ? FX_OK : FX_ARGUMENT;
+        break;
+    }
+    atomic_store_explicit(&menu->lock, 0u, memory_order_release);
+    return rc;
+}
+
 static FxZ63CallbackSlot *cb_slot(FxZ63FeatureState *fs, uint32_t feature) {
     return (fs && feature >= 1u && feature <= Z63_CALLBACK_SLOTS)
         ? &fs->callbacks[feature - 1u] : 0;
@@ -71,6 +109,25 @@ static int cb_owner_eq(const FxZ63CallbackSlot *sl, const FxPlatformOwner *owner
     return sl && owner &&
         atomic_load_explicit(&sl->owner, memory_order_acquire) == owner->owner &&
         atomic_load_explicit(&sl->generation, memory_order_acquire) == owner->generation;
+}
+
+static FxResult cb_attach(FxZ63FeatureState *fs, const FxPlatformOwner *owner,
+                          const FxServiceRequest *q) {
+    FxZ63CallbackFeature req;
+    memcpy(&req, q->data, sizeof(req));
+    FxZ63CallbackSlot *sl = cb_slot(fs, req.feature);
+    if (!sl || req.reserved) return FX_ARGUMENT;
+    int fn3 = req.feature == FX_Z63_CB_FN3;
+    if (fn3 && (!owner || !owner->owner)) return FX_ARGUMENT;
+    uint32_t zero = 0u;
+    if (!atomic_compare_exchange_strong_explicit(&sl->attached, &zero, fn3 ? 2u : 1u,
+            memory_order_acq_rel, memory_order_acquire))
+        return zero == 1u && cb_owner_eq(sl, owner) ? FX_OK : FX_BUSY;
+    if (fn3) fn3_new_attachment(sl);
+    atomic_store_explicit(&sl->owner, owner ? owner->owner : 0u, memory_order_release);
+    atomic_store_explicit(&sl->generation, owner ? owner->generation : 0u, memory_order_release);
+    if (fn3) atomic_store_explicit(&sl->attached, 1u, memory_order_release);
+    return FX_OK;
 }
 
 FxResult fx_z63_callback_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
@@ -91,23 +148,8 @@ FxResult fx_z63_callback_resource(void *ctx, uint32_t op, const FxNamedBinding *
     }
     if (op != FX_RESOURCE_CALL || !q || !a || !*cookie || !fs) return FX_STATE;
     uint32_t cmd = (uint32_t)q->arg[2];
-    if (cmd == FX_Z63_CB_ATTACH && q->bytes == sizeof(FxZ63CallbackFeature)) {
-        FxZ63CallbackFeature req;
-        memcpy(&req, q->data, sizeof(req));
-        FxZ63CallbackSlot *sl = cb_slot(fs, req.feature);
-        if (!sl || req.reserved) return FX_ARGUMENT;
-        int fn3 = req.feature == FX_Z63_CB_FN3;
-        if (fn3 && (!owner || !owner->owner)) return FX_ARGUMENT;
-        uint32_t zero = 0u;
-        if (!atomic_compare_exchange_strong_explicit(&sl->attached, &zero, fn3 ? 2u : 1u,
-                memory_order_acq_rel, memory_order_acquire))
-            return zero == 1u && cb_owner_eq(sl, owner) ? FX_OK : FX_BUSY;
-        if (fn3) fn3_new_attachment(sl);
-        atomic_store_explicit(&sl->owner, owner ? owner->owner : 0u, memory_order_release);
-        atomic_store_explicit(&sl->generation, owner ? owner->generation : 0u, memory_order_release);
-        if (fn3) atomic_store_explicit(&sl->attached, 1u, memory_order_release);
-        return FX_OK;
-    }
+    if (cmd == FX_Z63_CB_ATTACH && q->bytes == sizeof(FxZ63CallbackFeature))
+        return cb_attach(fs, owner, q);
     if (cmd == FX_Z63_CB_DETACH && q->bytes == sizeof(FxZ63CallbackFeature)) {
         FxZ63CallbackFeature req;
         memcpy(&req, q->data, sizeof(req));

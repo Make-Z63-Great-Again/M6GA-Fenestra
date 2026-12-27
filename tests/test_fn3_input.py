@@ -153,6 +153,24 @@ class InputRoute(unittest.TestCase):
         cls.eg = Path(os.environ["FENESTRA_Z63_ORIGINAL"]).read_bytes()
         layout.input_route(cls.eg)
 
+    def test_native_assignment_roles(self):
+        # Each native role table maps a mode-specific role to a value and label.
+        tables = (
+            (0x42BC18DC, [(131, 0x3390, 0, "无"), (32, 0x336C, 4, "AE/AF锁定"),
+                          (18, 0x3365, 9, "AF-ON"), (74, 0x337B, 18, "虚拟水平"),
+                          (112, 0x36F7, 34, "白平衡"), (113, 0x3385, 39, "设定优化校准")]),
+            (0x42BC2B64, [(34, 0x33E2, 0, "无"), (1, 0x33E3, 24, "保护")]),
+            (0x42BC31A8, [(101, 0x33BA, 0, "无"), (45, 0x33A2, 18, "虚拟水平"),
+                          (91, 0x36D1, 34, "白平衡")]),
+        )
+        for start, roles in tables:
+            for index, role, value, label in roles:
+                rid, code, text = struct.unpack_from("<3I", self.eg, start - BASE + 16 * index)
+                self.assertEqual((rid, code), (role, value))
+                a, b = struct.unpack_from("<II", self.eg, 0x43366D20 - BASE + 4 * text)
+                base = 0x435A80E0 - BASE
+                self.assertEqual(self.eg[base + a:base + b].decode("utf-16-le"), label)
+
     def test_pinned_route(self):
         import build_card_fenestra as builder
         route = layout.input_route(self.eg)
@@ -247,7 +265,7 @@ void stop(void) { fx_z63_fn3_service.stop(); }
                    MS.parent / "native_menus/menu2_projection.c",
                    ROOT / "src/memory.c", ROOT / "src/card_payload.c", MS.parent / "z63_core_svcs.c", MS / "fn3_svc.c",
                    MS.parent / "z63_ext_gate.c", MS.parent / "z63_menu_svc.c", MS.parent / "z63_menu_ui.c",
-                   MS / "fn3_ops.c", plugin / "src/module.c", plugin / "src/fn3_policy.c", "-o", exe]
+                   MS / "fn3_ops.c", MS / "fn3_settings.c", plugin / "src/module.c", plugin / "src/fn3_policy.c", "-o", exe]
             if not with_sites:
                 cmd.append("-DFN3_TEST_NO_SITES")
             subprocess.run(cmd, check=True)

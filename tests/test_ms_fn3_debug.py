@@ -373,6 +373,8 @@ class Fn3AndDebugControlTests(unittest.TestCase):
         for rel in (
             'fn3_svc.c',
             'fn3_ops.c',
+            'fn3_settings.c',
+            'fn3_legacy.h',
             'fn3_internal.h',
             'fn3_gates.S',
             'port_abi/port_fn3.h',
@@ -396,6 +398,7 @@ class Fn3AndDebugControlTests(unittest.TestCase):
             for rel, is_c in (
                 ('fn3_svc.c', True),
                 ('fn3_ops.c', True),
+                ('fn3_settings.c', True),
                 ('fn3_gates.S', False),
             ):
                 out = Path(tmp) / f'{Path(rel).name}.o'
@@ -444,6 +447,7 @@ class Fn3AndDebugControlTests(unittest.TestCase):
                 str(ROOT / 'src/sha256.c'),
                 str(MS / 'fn3_svc.c'),
                 str(MS / 'fn3_ops.c'),
+                str(MS / 'fn3_settings.c'),
                 '-o', str(exe),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)
@@ -486,6 +490,7 @@ class Fn3AndDebugControlTests(unittest.TestCase):
                 str(ROOT / 'src/sha256.c'),
                 str(MS / 'fn3_svc.c'),
                 str(MS / 'fn3_ops.c'),
+                str(MS / 'fn3_settings.c'),
                 '-o', str(exe),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)
