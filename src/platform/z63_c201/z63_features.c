@@ -255,6 +255,10 @@ void fx_z63_sync_text_styles(FxPortState *s) {
             bank->fonts[Z63_TEXT_VN_BASE + 0u] = row;
             bank->fonts[Z63_TEXT_VN_BASE + 1u] = row;
         }
+        for (uint32_t i = 0u; i < Z63_M3_RENDER_SLOTS; ++i) {
+            uint32_t tid = Z63_TEXT_M3_BASE + i * Z63_TEXT_M3_STRIDE;
+            if (tid < bank->capacity) bank->fonts[tid] = row;
+        }
         atomic_thread_fence(memory_order_release);
     }
     atomic_store_explicit(&s->text_lock, 0u, memory_order_release);
@@ -303,6 +307,12 @@ static int init_monitor_menu(void) {
 
 __attribute__((weak)) extern void fx_z63_video_color_bind_native(
     uint32_t text_slog3, uint32_t text_log3g10, uint32_t text_help);
+__attribute__((weak)) extern void fx_z63_ai_model_bind_native(void);
+
+static int init_ai_menu(void) {
+    if (fx_z63_ai_model_bind_native) fx_z63_ai_model_bind_native();
+    return fx_z63_ai_native_init();
+}
 
 static int init_video_menu(void) {
     if (!fx_z63_video_native_init()) return 0;
@@ -315,7 +325,7 @@ static int init_video_menu(void) {
 
 static void native_menu_tick(FxZ63FeatureState *fs) {
     static int (*const init[])(void) = {init_video_menu, fx_z63_imenu_init,
-                                        init_photo_menu, init_monitor_menu, fx_z63_ai_native_init};
+                                        init_photo_menu, init_monitor_menu, init_ai_menu};
     const uint32_t count = sizeof(init) / sizeof(init[0]);
     if (atomic_exchange_explicit(&fs->native_reset, 0u, memory_order_acq_rel))
         fs->native_ready = fs->native_ticks = 0u;

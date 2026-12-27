@@ -37,6 +37,8 @@
 #define Z63_ROW_LIST_NEXT   0x7f11u
 #define Z63_ROW_LIST_BACK   0x7f12u
 #define Z63_ROW_EMPTY       0x7f13u
+#define Z63_ROW_M3_BASE     0x7f20u
+#define Z63_M3_RENDER_SLOTS 30u
 #define Z63_LIST_PAGE_ITEMS 10u
 
 /* Feature text ID allocation inside [FX_PORT_TEXT_BASE + 26u .. + 26u + 960u). */
@@ -75,9 +77,14 @@
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + Z63_TEXT_LIST_OFFSET) /* 65 item labels: 832..896 */
 #define Z63_TEXT_VN_OFFSET    (Z63_TEXT_LIST_OFFSET + FX_Z63_MENU2_LIST_MAX) /* 897 */
 #define Z63_TEXT_VN_BASE      (Z63_TEXT_BASE + Z63_TEXT_VN_OFFSET) /* 3 labels: S-Log3, Log3G10, help */
+#define Z63_TEXT_M3_STRIDE    2u
+#define Z63_TEXT_M3_OFFSET    (Z63_TEXT_VN_OFFSET + 3u) /* 900..959: 30 * (title+value, help) */
+#define Z63_TEXT_M3_BASE      (Z63_TEXT_BASE + Z63_TEXT_M3_OFFSET)
 _Static_assert(Z63_TEXT_LIST_BASE <= UINT16_MAX, "Menu2 title IDs must fit own_title_id");
-_Static_assert(Z63_TEXT_VN_OFFSET + 3u <= Z63_MENU_TEXT_SLOTS,
+_Static_assert(Z63_TEXT_M3_OFFSET + Z63_M3_RENDER_SLOTS * Z63_TEXT_M3_STRIDE <= Z63_MENU_TEXT_SLOTS,
                "Z63 feature text slot table overflow");
+_Static_assert(Z63_ROW_M3_BASE + Z63_M3_RENDER_SLOTS <= 0x7ff4u,
+               "Z63 menu3 row IDs collide with built-in rows");
 _Static_assert(Z63_ROW_M2_BASE + Z63_MENU2_SLOTS <= Z63_ROW_LIST_BASE,
                "Z63 menu2 row IDs collide with list row IDs");
 _Static_assert(Z63_ROW_LIST_BASE + FX_Z63_MENU2_LIST_MAX <= Z63_ROW_LIST_PREV,
@@ -166,7 +173,7 @@ typedef struct {
     _Atomic uint16_t own_title_id;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     /* Navigation survives slot removal, which clears list_parent to reject stale selections. */
-    uint32_t own_origin, list_origin;
+    uint32_t own_origin, list_origin, own_parent_row;
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
 

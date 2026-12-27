@@ -221,10 +221,11 @@ FXI_VN_HIDDEN int fxi_vn_admit(uint32_t parent, unsigned row, int logs, int grad
 }
 
 FXI_VN_HIDDEN int fxi_vn_custom_page(uint32_t page, int master, int ready, int fault,
-                                   int grades, int logs, int single_row) {
+                                   int grades, int logs, int single_row, int m3_active) {
     if (!master || !ready || fault ||
         (page != Z63_VN_PAGE_FILE && page != Z63_VN_PAGE_TONE))
         return 0;
+    if (m3_active) return 1;
     return page == Z63_VN_PAGE_FILE ? (grades != 0 || single_row != 0)
                                     : (grades != 0 || logs != 0 || single_row != 0);
 }

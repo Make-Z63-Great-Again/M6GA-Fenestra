@@ -189,7 +189,46 @@ int main(void) {
     assert(call_m3(B, FX_Z63_MENU3_BATCH_ABORT, 0, 0u, &rep) == FX_OK);
     assert(fx_z63_menu3_lookup_row_state(2u, 0x116u, 0x31bbu, &vis, &en) == 0);
 
-    /* 10. DETACH cleans up everything owned by A */
+    /* 10. INSERT_ROW options + parent-scoped co-attachment + row dispatch + dirty */
+    FxZ63Menu3Insert opt_row = {
+        .size = sizeof(FxZ63Menu3Insert), .version = FX_Z63_MENU3_VERSION,
+        .group = 2u, .page_id = 0x117u, .anchor_row_id = 0x30fcu,
+        .position = FX_Z63_M3_POS_AFTER, .control = 2u, .order = 15,
+        .option_count = 3u, .value = 0u, .id = "nlog.nr",
+        .title_zh = { 'N','R',0 }, .options = { { 'O','F','F',0 }, { 'L','O',0 }, { 'H','I',0 } },
+        .cond = {
+            {FX_Z63_M3_COND_PARENT_ROW_EQ, 0u, 0u, 0x30fcu},
+            {FX_Z63_M3_COND_PARENT_ROW_EQ, FX_Z63_M3_COND_OR, 0u, 0x30ffu},
+        },
+    };
+    assert(call_m3(B, FX_Z63_MENU3_INSERT_ROW, &opt_row, sizeof(opt_row), &rep) == FX_OK);
+    uint32_t nr_h = (uint32_t)rep.value[0];
+    /* Re-register with same (token, id) deduplicates handle */
+    assert(call_m3(B, FX_Z63_MENU3_INSERT_ROW, &opt_row, sizeof(opt_row), &rep) == FX_OK);
+    assert((uint32_t)rep.value[0] == nr_h);
+    assert(fx_z63_menu3_has_child_for_row(2u, 0x117u, 0x30fcu) == 2u);
+    assert(fx_z63_menu3_has_child_for_row(2u, 0x117u, 0x30ffu) == 2u);
+    assert(fx_z63_menu3_has_child_for_row(2u, 0x117u, 0x30fbu) == 0u);
+    FxZ63Menu3RenderRow rr[4];
+    assert(fx_z63_menu3_collect_for_parent(2u, 0x117u, 0x30fcu, rr, 4u) == 1u);
+    assert(rr[0].option_count == 3u && rr[0].options[2][0] == 'H');
+    assert(fx_z63_menu3_dispatch_row_action(nr_h) == 1);
+    assert(call_m3(B, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_M3_EV_CHOICE && ev.value == 1u);
+    fx_z63_menu3_set_parent_row(0x30fbu);
+    int rvis = 1, ren = 1;
+    assert(fx_z63_menu3_is_row_active(nr_h, &rvis, &ren) == 0 && rvis == 0);
+    fx_z63_menu3_set_parent_row(0x30ffu);
+    assert(fx_z63_menu3_is_row_active(nr_h, &rvis, &ren) == 1 && rvis == 1 && ren == 1);
+    fx_z63_menu3_set_parent_row(0u);
+    assert(fx_z63_menu3_lookup_imenu(FX_Z63_M3_IMENU_VIDEO, 2u, &tk, &th, &tok) == 1);
+    assert(fx_z63_menu3_dispatch_imenu(FX_Z63_M3_IMENU_VIDEO, 2u) == 1);
+    assert(call_m3(A, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    assert(fx_z63_menu3_take_dirty() == 1u);
+    assert(fx_z63_menu3_take_dirty() == 0u);
+
+    /* 11. DETACH cleans up everything owned by A */
     fx_z63_menu3_detach_token(A);
     assert(fx_z63_menu3_lookup_subpage(2u, 0x117u, 0x31bau, &tk, &th, &tok) == 0);
     assert(fx_z63_menu3_lookup_badge(2u, 0x117u, 0x31bau, blab) == 0);

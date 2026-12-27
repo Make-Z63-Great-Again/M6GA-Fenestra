@@ -48,9 +48,50 @@ int fx_z63_menu3_dispatch_list_pick(uint32_t target_kind, uint32_t group, uint32
                                     uint32_t stock_row_id, uint32_t value);
 void fx_z63_menu3_notify_page(uint32_t group, uint32_t page_id, int enter);
 uint32_t fx_z63_menu3_active_mutex(uint32_t group, uint32_t page_id, uint32_t group_key);
+typedef struct {
+    uint32_t handle, kind, owner, generation;
+    uint64_t token;
+    uint32_t group, page_id, anchor_row_id, position, control;
+    int32_t order, value, min_val, max_val, step;
+    uint32_t option_count, visible, enabled, flags, active;
+    char id[FX_Z63_MENU3_ID_BYTES];
+    char badge[FX_Z63_MENU3_BADGE_BYTES];
+    uint16_t title[2][FX_Z63_MENU3_TITLE_UTF16];
+    uint16_t help[2][FX_Z63_MENU3_HELP_UTF16];
+    uint16_t options[FX_Z63_MENU3_OPTIONS][FX_Z63_MENU3_OPT_UTF16];
+    uint16_t unit[FX_Z63_MENU3_UNIT_UTF16];
+} FxZ63Menu3RenderRow;
+
 uint32_t fx_z63_menu3_list_items(uint32_t target_kind, uint32_t group, uint32_t page_id,
                                  uint32_t stock_row_id, uint32_t *out_values,
                                  uint16_t out_labels[][FX_Z63_MENU3_LIST_LABEL_UTF16],
                                  uint32_t cap);
+
+/* Extended query/dispatch helpers (menu3_query.c) consumed by native page hooks. */
+uint32_t fx_z63_menu3_collect_inserted(uint32_t group, uint32_t page_id,
+                                       FxZ63Menu3RenderRow *out, uint32_t cap);
+uint32_t fx_z63_menu3_collect_page_slots(uint32_t group, uint32_t page_id,
+                                         FxZ63Menu3RenderRow *out, uint32_t cap);
+uint32_t fx_z63_menu3_collect_for_parent(uint32_t group, uint32_t page_id,
+                                         uint32_t parent_row_id,
+                                         FxZ63Menu3RenderRow *out, uint32_t cap);
+uint32_t fx_z63_menu3_collect_mutex(uint32_t group, uint32_t page_id, uint32_t group_key,
+                                    FxZ63Menu3RenderRow *out, uint32_t cap);
+int fx_z63_menu3_lookup_mutex_by_option(uint32_t group, uint32_t page_id,
+                                        uint32_t group_key, uint32_t option_id,
+                                        FxZ63Menu3RenderRow *out);
+int fx_z63_menu3_get_row(uint32_t handle, FxZ63Menu3RenderRow *out);
+int fx_z63_menu3_is_row_active(uint32_t handle, int *visible, int *enabled);
+int fx_z63_menu3_dispatch_row_action(uint32_t handle);
+int fx_z63_menu3_has_page_content(uint32_t group, uint32_t page_id);
+uint32_t fx_z63_menu3_has_child_for_row(uint32_t group, uint32_t page_id,
+                                        uint32_t stock_row_id);
+int fx_z63_menu3_lookup_imenu(uint32_t imenu_page, uint32_t slot_index,
+                              uint32_t *target_kind, uint32_t *target_handle,
+                              uint64_t *owner_token);
+int fx_z63_menu3_dispatch_imenu(uint32_t imenu_page, uint32_t slot_index);
+void fx_z63_menu3_set_parent_row(uint32_t row_id);
+uint32_t fx_z63_menu3_get_parent_row(void);
+uint32_t fx_z63_menu3_take_dirty(void);
 
 #endif /* FENESTRA_Z63_MENU3_REGISTRY_H */

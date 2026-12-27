@@ -1,6 +1,7 @@
 /* Z6III C2.01 Chinese UI text resolver (Simplified & Traditional) + About + menu2.
  * Zero .data/.bss: all dynamic buffers live in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "native_menus/menu3_projection.h"
 #include "fenestra_card_payload.h"
 #include "fenestra_startup_ui.h"
 
@@ -14,6 +15,7 @@ extern uint32_t fx_core_loader_version(void);
 
 __attribute__((weak)) extern int fx_z63_af_overlay_menu_text_project(
     int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes);
+#pragma weak fx_z63_m3_proj_resolve_text
 
 static uint32_t u16_len(const uint16_t *s) {
     uint32_t n = 0u;
@@ -372,6 +374,11 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
         };
         return (int)set_out((li ? k_vn_en : k_vn_zh)[off - Z63_TEXT_VN_OFFSET], text, bytes);
     }
+    if (off >= Z63_TEXT_M3_OFFSET &&
+        off < Z63_TEXT_M3_OFFSET + Z63_M3_RENDER_SLOTS * Z63_TEXT_M3_STRIDE &&
+        fx_z63_m3_proj_resolve_text &&
+        fx_z63_m3_proj_resolve_text(off, li, text, bytes))
+        return 1;
     uint32_t item = off - Z63_TEXT_LIST_OFFSET;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[fs->menu2.list_slot_idx];
     if (sl->in_use && sl->list_labels && item < sl->list_total)

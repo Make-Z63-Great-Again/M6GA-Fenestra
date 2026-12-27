@@ -33,6 +33,7 @@ static FxResult reg_subpage(FxPlatformOwner *own, uint64_t tok, const FxServiceR
     if (!sl) return err;
     sl->value = (int32_t)r.target_kind; sl->order = (int32_t)r.target_handle;
     memcpy(sl->cond, r.cond, sizeof(sl->cond));
+    fxi_m3_tab.dirty = 1u;
     a->value[0] = sl->handle;
     return FX_OK;
 }
@@ -51,6 +52,7 @@ static FxResult reg_mutex(FxPlatformOwner *own, uint64_t tok, const FxServiceReq
     memcpy(sl->title[0], r.title_zh, sizeof(r.title_zh)); memcpy(sl->title[1], r.title_en, sizeof(r.title_en));
     memcpy(sl->help[0], r.help_zh, sizeof(r.help_zh)); memcpy(sl->help[1], r.help_en, sizeof(r.help_en));
     memcpy(sl->cond, r.cond, sizeof(sl->cond));
+    fxi_m3_tab.dirty = 1u;
     a->value[0] = sl->handle;
     return FX_OK;
 }
@@ -62,15 +64,37 @@ static FxResult reg_insert(FxPlatformOwner *own, uint64_t tok, const FxServiceRe
     if (!ok_hdr(&r, q->bytes, sizeof(r), r.group, r.page_id, 1, r.cond) ||
         r.position > FX_Z63_M3_POS_AFTER || r.option_count > FX_Z63_MENU3_OPTIONS)
         return FX_ARGUMENT;
-    M3Slot *sl = fxi_m3_alloc_slot(own, tok, FX_Z63_MENU3_INSERT_ROW);
-    if (!sl) return FX_BUDGET;
+    if (r.control > 7u) return FX_ARGUMENT;
+    if ((r.control == 2u || r.control == 6u) && r.option_count && r.value >= r.option_count)
+        return FX_ARGUMENT;
+    M3Slot *sl = fxi_m3_find_by_id(tok, FX_Z63_MENU3_INSERT_ROW, r.id);
+    if (!sl) {
+        sl = fxi_m3_alloc_slot(own, tok, FX_Z63_MENU3_INSERT_ROW);
+        if (!sl) return FX_BUDGET;
+    }
+    uint32_t ei = sl->extra_idx;
+    if (ei >= M3_MAX_EXTRAS) {
+        for (ei = 0u; ei < M3_MAX_EXTRAS && fxi_m3_tab.extras[ei].in_use; ++ei) {}
+        if (ei == M3_MAX_EXTRAS) {
+            if (!sl->id[0]) fxi_m3_free_slot(sl);
+            return FX_BUDGET;
+        }
+        sl->extra_idx = ei;
+    }
+    M3InsertExtra *ex = &fxi_m3_tab.extras[ei];
+    ex->in_use = 1u;
+    ex->option_count = r.option_count;
+    memcpy(ex->options, r.options, sizeof(ex->options));
     sl->group = r.group; sl->page_id = r.page_id;
     sl->key0 = r.anchor_row_id; sl->key1 = r.position;
+    sl->control = r.control;
     sl->order = r.order; sl->value = (int32_t)r.value; sl->flags = r.flags;
+    sl->visible = 1u; sl->enabled = 1u;
     memcpy(sl->id, r.id, sizeof(sl->id));
     memcpy(sl->title[0], r.title_zh, sizeof(r.title_zh)); memcpy(sl->title[1], r.title_en, sizeof(r.title_en));
     memcpy(sl->help[0], r.help_zh, sizeof(r.help_zh)); memcpy(sl->help[1], r.help_en, sizeof(r.help_en));
     memcpy(sl->cond, r.cond, sizeof(sl->cond));
+    fxi_m3_tab.dirty = 1u;
     a->value[0] = sl->handle;
     return FX_OK;
 }
@@ -118,6 +142,7 @@ static FxResult reg_badge(FxPlatformOwner *own, uint64_t tok, const FxServiceReq
     if (!sl) return err;
     memcpy(sl->title[0], r.label, sizeof(r.label));
     memcpy(sl->cond, r.cond, sizeof(sl->cond));
+    fxi_m3_tab.dirty = 1u;
     a->value[0] = sl->handle;
     return FX_OK;
 }
@@ -134,6 +159,7 @@ static FxResult reg_text(FxPlatformOwner *own, uint64_t tok, const FxServiceRequ
     memcpy(sl->title[0], r.title_zh, sizeof(r.title_zh)); memcpy(sl->title[1], r.title_en, sizeof(r.title_en));
     memcpy(sl->help[0], r.help_zh, sizeof(r.help_zh)); memcpy(sl->help[1], r.help_en, sizeof(r.help_en));
     memcpy(sl->cond, r.cond, sizeof(sl->cond));
+    fxi_m3_tab.dirty = 1u;
     a->value[0] = sl->handle;
     return FX_OK;
 }
@@ -150,6 +176,7 @@ static FxResult reg_row_state(FxPlatformOwner *own, uint64_t tok, const FxServic
     if (!sl) return err;
     sl->visible = r.visible; sl->enabled = r.enabled;
     memcpy(sl->cond, r.cond, sizeof(sl->cond));
+    fxi_m3_tab.dirty = 1u;
     a->value[0] = sl->handle;
     return FX_OK;
 }
@@ -175,14 +202,18 @@ static FxResult reg_slider(FxPlatformOwner *own, uint64_t tok, const FxServiceRe
     if (!ok_hdr(&r, q->bytes, sizeof(r), r.group, r.page_id, 1, r.cond) ||
         r.step <= 0 || r.min_val >= r.max_val || r.value < r.min_val || r.value > r.max_val)
         return FX_ARGUMENT;
-    M3Slot *sl = fxi_m3_alloc_slot(own, tok, FX_Z63_MENU3_VALUE_SLIDER);
-    if (!sl) return FX_BUDGET;
+    M3Slot *sl = fxi_m3_find_by_id(tok, FX_Z63_MENU3_VALUE_SLIDER, r.id);
+    if (!sl) {
+        sl = fxi_m3_alloc_slot(own, tok, FX_Z63_MENU3_VALUE_SLIDER);
+        if (!sl) return FX_BUDGET;
+    }
     sl->group = r.group; sl->page_id = r.page_id;
     sl->key0 = r.anchor_row_id; sl->key1 = r.position; sl->order = r.order;
     sl->min_val = r.min_val; sl->max_val = r.max_val; sl->step = r.step; sl->value = r.value;
     memcpy(sl->id, r.id, sizeof(sl->id)); memcpy(sl->unit, r.unit, sizeof(sl->unit));
     memcpy(sl->title[0], r.title_zh, sizeof(r.title_zh)); memcpy(sl->title[1], r.title_en, sizeof(r.title_en));
     memcpy(sl->cond, r.cond, sizeof(sl->cond));
+    fxi_m3_tab.dirty = 1u;
     a->value[0] = sl->handle;
     return FX_OK;
 }

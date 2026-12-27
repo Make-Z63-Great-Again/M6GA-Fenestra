@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src/platform/z63_c201/native_menus/menu3_registry.c"
 OPS_SRC = ROOT / "src/platform/z63_c201/native_menus/menu3_ops.c"
+QRY_SRC = ROOT / "src/platform/z63_c201/native_menus/menu3_query.c"
 INC_DIR = ROOT / "src/platform/z63_c201/native_menus"
 CORE_INC = ROOT / "include"
 
@@ -29,6 +30,7 @@ class Z63Menu3Tests(unittest.TestCase):
                     str(ROOT / "src/memory.c"),
                     str(SRC),
                     str(OPS_SRC),
+                    str(QRY_SRC),
                     str(ROOT / "tests/z63_menu3_fixture.c"),
                     "-o", str(exe),
                 ],
@@ -42,7 +44,7 @@ class Z63Menu3Tests(unittest.TestCase):
         if not cc:
             self.skipTest("clang required for aarch64 target")
         with tempfile.TemporaryDirectory() as tmp:
-            for src in (SRC, OPS_SRC):
+            for src in (SRC, OPS_SRC, QRY_SRC):
                 obj = Path(tmp) / (src.stem + ".o")
                 subprocess.run(
                     [

@@ -21,7 +21,7 @@ static uint32_t s_ev_head, s_ev_count;
 static FxZ63Menu3FactsFn s_facts_fn;
 static FxZ63Menu3GateFn s_gate_fn;
 
-static int m3_lock(void) {
+int fxi_m3_lock(void) {
     for (uint32_t i = 0u; i < M3_SPINS; ++i) {
         if (!atomic_exchange_explicit(&s_lock, 1u, memory_order_acquire)) return 1;
 #if defined(__aarch64__)
@@ -30,7 +30,9 @@ static int m3_lock(void) {
     }
     return 0;
 }
-static void m3_unlock(void) { atomic_store_explicit(&s_lock, 0u, memory_order_release); }
+void fxi_m3_unlock(void) { atomic_store_explicit(&s_lock, 0u, memory_order_release); }
+static int m3_lock(void) { return fxi_m3_lock(); }
+static void m3_unlock(void) { fxi_m3_unlock(); }
 
 int fxi_m3_valid_native(uint32_t group, uint32_t page_id) {
     /* Reject Extensions category pages (AGENTS.md §0: switches/status only). */
@@ -55,6 +57,7 @@ M3Slot *fxi_m3_alloc_slot(FxPlatformOwner *owner, uint64_t token, uint32_t kind)
         sl->owner = owner ? owner->owner : 0u;
         sl->generation = owner ? owner->generation : 0u;
         sl->token = token; sl->visible = sl->enabled = 1u;
+        sl->list_idx = M3_NO_INDEX; sl->extra_idx = M3_NO_INDEX;
         return sl;
     }
     return 0;
@@ -71,11 +74,26 @@ M3Slot *fxi_m3_find_excl(uint32_t kind, uint32_t group, uint32_t page_id,
     return 0;
 }
 
-static void free_slot(M3Slot *sl) {
+M3Slot *fxi_m3_find_by_id(uint64_t token, uint32_t kind, const char id[FX_Z63_MENU3_ID_BYTES]) {
+    if (!id || !id[0]) return 0;
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        M3Slot *s = &fxi_m3_tab.slots[i];
+        if (s->in_use && s->token == token && s->kind == kind &&
+            memcmp(s->id, id, FX_Z63_MENU3_ID_BYTES) == 0)
+            return s;
+    }
+    return 0;
+}
+
+void fxi_m3_free_slot(M3Slot *sl) {
     if (sl->kind == FX_Z63_MENU3_LIST_EXTEND && sl->list_idx < M3_MAX_LISTS)
         memset(&fxi_m3_tab.lists[sl->list_idx], 0, sizeof(fxi_m3_tab.lists[sl->list_idx]));
+    if (sl->kind == FX_Z63_MENU3_INSERT_ROW && sl->extra_idx < M3_MAX_EXTRAS)
+        memset(&fxi_m3_tab.extras[sl->extra_idx], 0, sizeof(fxi_m3_tab.extras[sl->extra_idx]));
     memset(sl, 0, sizeof(*sl));
+    fxi_m3_tab.dirty = 1u;
 }
+static void free_slot(M3Slot *sl) { fxi_m3_free_slot(sl); }
 
 static int eval_one(const FxZ63Menu3Cond *c, const FxZ63Menu3Facts *f) {
     int ok = 1;
@@ -85,7 +103,9 @@ static int eval_one(const FxZ63Menu3Cond *c, const FxZ63Menu3Facts *f) {
     case FX_Z63_M3_COND_FEATURE_GATE_ON: ok = s_gate_fn ? (s_gate_fn(c->target) != 0) : 0; break;
     case FX_Z63_M3_COND_RECORDING_IDLE: ok = f->recording_active == 0u; break;
     case FX_Z63_M3_COND_RECORDING_ACTIVE: ok = f->recording_active != 0u; break;
-    case FX_Z63_M3_COND_PARENT_ROW_EQ: ok = f->parent_row_id == c->value; break;
+    case FX_Z63_M3_COND_PARENT_ROW_EQ:
+        ok = (fxi_m3_tab.parent_row_id ? fxi_m3_tab.parent_row_id : f->parent_row_id) == c->value;
+        break;
     case FX_Z63_M3_COND_VIDEO_FILE_TYPE_EQ: ok = f->video_file_type == c->value; break;
     case FX_Z63_M3_COND_VIDEO_FILE_TYPE_MASK:
         ok = f->video_file_type < 32u && ((c->value & (1u << f->video_file_type)) != 0u); break;
@@ -113,7 +133,7 @@ static int eval_one(const FxZ63Menu3Cond *c, const FxZ63Menu3Facts *f) {
     return (c->flags & FX_Z63_M3_COND_NOT) ? !ok : ok;
 }
 
-static int eval_conds_locked(const FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX]) {
+int fxi_m3_eval_conds_locked(const FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX]) {
     FxZ63Menu3Facts f;
     memset(&f, 0, sizeof(f));
     if (s_facts_fn) (void)s_facts_fn(&f);
@@ -126,14 +146,21 @@ static int eval_conds_locked(const FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX]) {
     }
     return acc;
 }
+static int eval_conds_locked(const FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX]) {
+    return fxi_m3_eval_conds_locked(cond);
+}
 
-static void push_ev(uint64_t token, uint32_t handle, uint32_t kind, uint32_t group,
+void fxi_m3_push_ev(uint64_t token, uint32_t handle, uint32_t kind, uint32_t group,
                     uint32_t page_id, uint32_t row_or_opt, uint32_t value) {
     if (s_ev_count == M3_MAX_EVENTS) { s_ev_head = (s_ev_head + 1u) % M3_MAX_EVENTS; --s_ev_count; }
     uint32_t pos = (s_ev_head + s_ev_count) % M3_MAX_EVENTS;
     s_events[pos].token = token;
     s_events[pos].ev = (FxZ63Menu3Event){handle, kind, group, page_id, row_or_opt, value, 0u, 0u};
     ++s_ev_count;
+}
+static void push_ev(uint64_t token, uint32_t handle, uint32_t kind, uint32_t group,
+                    uint32_t page_id, uint32_t row_or_opt, uint32_t value) {
+    fxi_m3_push_ev(token, handle, kind, group, page_id, row_or_opt, value);
 }
 
 static FxResult pop_ev(uint64_t token, FxServiceReply *a) {
@@ -203,10 +230,10 @@ FxResult fx_z63_menu3_call(FxPlatformOwner *owner, uint64_t token, uint32_t op,
         else { s_snap = fxi_m3_tab; s_batch_token = token; s_batch_ops = 0u; }
     } else if (op == FX_Z63_MENU3_BATCH_COMMIT) {
         if (s_batch_token != token) rc = FX_STATE;
-        else { s_batch_token = 0u; s_batch_ops = 0u; }
+        else { s_batch_token = 0u; s_batch_ops = 0u; fxi_m3_tab.dirty = 1u; }
     } else if (op == FX_Z63_MENU3_BATCH_ABORT) {
         if (s_batch_token != token) rc = FX_STATE;
-        else { fxi_m3_tab = s_snap; s_batch_token = 0u; s_batch_ops = 0u; }
+        else { fxi_m3_tab = s_snap; s_batch_token = 0u; s_batch_ops = 0u; fxi_m3_tab.dirty = 1u; }
     } else if (op == FX_Z63_MENU3_UNREGISTER) {
         uint32_t h = 0u;
         if (q->bytes != 4u) rc = FX_ARGUMENT;
