@@ -34,8 +34,6 @@ typedef struct {
     FxNativeRow rows[Z63_AF_OVL_ALL_ROWS];
     uintptr_t events[Z63_AF_OVL_ALL_ROWS];
     FxNativeEvent handlers[FX_NATIVE_EVENTS];
-    FxNativeEvent navigation[FX_NATIVE_EVENTS];
-    FxNativeMenu option_menu;
     uint32_t built;
 } AfOverlayMenuState;
 
@@ -113,9 +111,10 @@ static void af_give(void)
 
 static int af_config_ok(const FxZ63AfConfig *c)
 {
+    /* Both page IDs are zero when menu3 owns the rows. A partial pair is invalid. */
     return c && c->setting_af_area_key == Z63_AF_OVL_AREA_KEY &&
            c->setting_subject_key == Z63_AF_OVL_SUBJECT_KEY &&
-           c->stock_page_id && c->option_page_id &&
+           (c->stock_page_id == 0u) == (c->option_page_id == 0u) &&
            c->row_text_base && c->menu_row_id;
 }
 
@@ -183,11 +182,8 @@ static void af_clear_all(void)
 {
     af_disarm();
     const uint32_t stock_id = s_af.config.stock_page_id;
-    const uint32_t option_id = s_af.config.option_page_id;
-    if (fx_z63_menu_register_page_override) {
-        if (stock_id) (void)fx_z63_menu_register_page_override(stock_id, 0);
-        if (option_id) (void)fx_z63_menu_register_page_override(option_id, 0);
-    }
+    if (fx_z63_menu_register_page_override && stock_id)
+        (void)fx_z63_menu_register_page_override(stock_id, 0);
     memset(&s_af.config, 0, sizeof(s_af.config));
     memset(&s_af.menu, 0, sizeof(s_af.menu));
     s_af.focus_mode = s_af.af_area = s_af.subject = 0u;
@@ -241,9 +237,11 @@ void fx_z63_af_overlay_reset(void)
 
 /* --- Native menu page projection --- */
 
-static uint32_t af_menu_handled(void *c) { (void)c; return 1u; }
-static uint32_t af_menu_choice_off(void *c) { (void)c; (void)fx_z63_af_overlay_request(0u); return 1u; }
-static uint32_t af_menu_choice_on(void *c) { (void)c; (void)fx_z63_af_overlay_request(1u); return 1u; }
+static uint32_t af_menu_toggle(void *context)
+{
+    (void)context;
+    return (uint32_t)fx_z63_af_overlay_request(!fx_z63_af_overlay_selected());
+}
 
 static int af_stock_page_valid(const FxNativePage *page, const FxZ63AfConfig *c)
 {
@@ -290,49 +288,27 @@ static int af_build_menu(const FxZ63AfConfig *c)
     const FxNativeRow *rows = (const FxNativeRow *)(uintptr_t)d->rows;
     const uintptr_t *events = (const uintptr_t *)(uintptr_t)d->events;
     const FxNativeEvent *tpl = (const FxNativeEvent *)(uintptr_t)events[0];
-    uint32_t nav = 0u;
-    while (nav < FX_NATIVE_EVENTS && ((uint32_t)tpl[nav].event & 0xffffu) != 0x3f2u)
-        ++nav;
-    if (nav >= FX_NATIVE_EVENTS)
-        return 0;
-    ++nav;
     s->page = *stock;
     s->descriptor = *d;
     memcpy(s->rows, rows, Z63_AF_OVL_STOCK_ROWS * sizeof(s->rows[0]));
     memcpy(s->events, events, Z63_AF_OVL_STOCK_ROWS * sizeof(s->events[0]));
-    memcpy(s->navigation, tpl, nav * sizeof(s->navigation[0]));
     FxNativeRow *r = &s->rows[Z63_AF_OVL_STOCK_ROWS];
     *r = s->rows[1];
     r->word[0] = c->row_text_base;
     r->word[2] = 0xffffu;
-    r->word[4] = (r->word[4] & ~UINT32_C(0x221d)) | UINT32_C(0x40);
+    r->word[4] &= ~UINT32_C(0x225d);
     r->word[5] = 0xffffu;
     r->word[6] = c->menu_row_id;
     static const uint32_t sel[4] = {0x2b3u, 0x2b8u, 0x2ccu, 0x2dbu};
-    if (fx_native_menu_link(s->handlers, s->navigation, 0x3f2u, sel,
-                            (uintptr_t)af_menu_handled, (uint64_t)c->option_page_id) != FX_OK)
+    /* The extension namespace never dispatches the old option page to overrides. */
+    if (fx_native_menu_link(s->handlers, tpl, 0x3f2u, sel,
+                            (uintptr_t)af_menu_toggle, 0x712u) != FX_OK)
         return 0;
     s->events[Z63_AF_OVL_STOCK_ROWS] = (uintptr_t)s->handlers;
     s->descriptor.rows = (uintptr_t)s->rows;
     s->descriptor.events = (uintptr_t)s->events;
     s->descriptor.count = Z63_AF_OVL_ALL_ROWS;
     s->page.descriptor = (uintptr_t)&s->descriptor;
-    const uintptr_t cbs[5] = {
-        (uintptr_t)af_menu_handled, (uintptr_t)af_menu_handled,
-        (uintptr_t)Z63_AF_OVL_STOCK_CB2,
-        (uintptr_t)af_menu_handled, (uintptr_t)af_menu_handled,
-    };
-    const FxNativeMenuProfile p = {
-        &s->page, &s->rows[1], s->navigation, 0x3f2u, 0x2abu,
-        {sel[0], sel[1], sel[2], sel[3]}, 0x712u, 0x713u,
-    };
-    const FxNativeEntry entries[2] = {
-        {c->row_text_base + 2u, 0x7f89u, 0u, 0u, (uintptr_t)af_menu_choice_off, 0x712u},
-        {c->row_text_base + 3u, 0x7f8au, 0u, 0u, (uintptr_t)af_menu_choice_on, 0x712u},
-    };
-    if (fx_native_menu_build(&s->option_menu, &p, c->option_page_id,
-                             c->row_text_base + 1u, entries, 2u, cbs) != FX_OK)
-        return 0;
     s->built = 1u;
     return 1;
 }
@@ -343,11 +319,11 @@ FxNativePage *fx_z63_af_overlay_menu_project(void *owner, uint32_t page_id)
     const FxZ63AfConfig *c = &s_af.config;
     if (!fx_z63_af_overlay_allowed() || !c->stock_page_id)
         return 0;
-    if (page_id != c->stock_page_id && page_id != c->option_page_id)
+    if (page_id != c->stock_page_id)
         return 0;
     if (!af_build_menu(c))
         return 0;
-    return page_id == c->stock_page_id ? &s_af.menu.page : &s_af.menu.option_menu.page;
+    return &s_af.menu.page;
 }
 
 int fx_z63_af_overlay_menu_text_project(int32_t language, int32_t id,
@@ -475,17 +451,14 @@ static FxResult af_call(FxPlatformOwner *owner, uint32_t op,
             return FX_BUSY;
         af_disarm();
         const uint32_t old_stock = s_af.config.stock_page_id;
-        const uint32_t old_opt = s_af.config.option_page_id;
         s_af.config = c;
         memset(&s_af.menu, 0, sizeof(s_af.menu));
         af_give();
         if (fx_z63_menu_register_page_override) {
             if (old_stock && old_stock != c.stock_page_id)
                 (void)fx_z63_menu_register_page_override(old_stock, 0);
-            if (old_opt && old_opt != c.option_page_id)
-                (void)fx_z63_menu_register_page_override(old_opt, 0);
-            (void)fx_z63_menu_register_page_override(c.stock_page_id, fx_z63_af_overlay_menu_project);
-            (void)fx_z63_menu_register_page_override(c.option_page_id, fx_z63_af_overlay_menu_project);
+            if (c.stock_page_id)
+                (void)fx_z63_menu_register_page_override(c.stock_page_id, fx_z63_af_overlay_menu_project);
         }
         atomic_fetch_add_explicit(&s_af.observation_generation, 1u, memory_order_acq_rel);
         return FX_OK;

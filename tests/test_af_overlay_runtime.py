@@ -23,7 +23,9 @@ class AfOverlayRuntimeTests(unittest.TestCase):
             flags = [cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-DFX_CARD_PORT_INPUTS=1',
                      f'-I{tmp}', *(f'-I{p}' for p in MS_INCLUDES)]
             sources = ['services.c', 'af_overlay.c', 'af_subjects.c', 'core/af_subjects.c',
-                       'display_scene.c', 'core/display_scene.c', 'recording_state.c']
+                       'display_scene.c', 'core/display_scene.c', 'recording_state.c',
+                       '../native_menus/native_page_override.c', '../native_menus/menu3_registry.c',
+                       '../native_menus/menu3_ops.c', '../native_menus/menu3_query.c']
             for name in ('services.c', 'af_overlay.c', 'af_subjects.c'):
                 subprocess.run([*flags, '--target=aarch64-none-elf', '-DFX_FREESTANDING=1',
                                 '-ffreestanding', '-fPIE', '-mgeneral-regs-only', '-fno-builtin',
