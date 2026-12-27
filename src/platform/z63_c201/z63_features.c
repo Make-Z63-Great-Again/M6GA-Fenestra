@@ -397,10 +397,6 @@ static void z63_on_loader_ready(FxPortState *s) {
     fs->boot_log.gate_ticks += fx_load_ticks_now() - start;
 }
 
-#if defined(FX_CARD_PORT_INPUTS) && defined(FX_Z63_SHUTDOWN_CLEANUP)
-#include "z63_reclaim.h"
-#endif
-
 static void z63_on_loader_tick(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || fx_port_media_removed()) return;
