@@ -38,6 +38,9 @@ static const FxPortRoute fx_card_port_routes[] = {
     {0x100u, Z63_VC_LOG_RGB_COPY_SITE, Z63_VC_LOG_RGB_COPY_STOCK, 1, 0},
     {0x200u, Z63_VC_LOG_NLG_A_SITE, Z63_VC_LOG_NLG_A_STOCK, 1, 0},
     {0x300u, Z63_VC_LOG_NLG_B_SITE, Z63_VC_LOG_NLG_B_STOCK, 1, 0},
+    {0x400u, Z63_VC_LOG_M1_SITE0, Z63_VC_LOG_M1_STOCK0, 1, 0},
+    {0x500u, Z63_VC_LOG_M1_SITE1, Z63_VC_LOG_M1_STOCK1, 1, 0},
+    {0x600u, Z63_VC_LOG_COLR_COPY_SITE, Z63_VC_LOG_COLR_COPY_STOCK, 1, 0},
 };
 ''')
     return ['-DFX_CARD_PORT_INPUTS=1', f'-I{tmp}']
@@ -93,12 +96,22 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     if (g_fail_site && at == g_fail_site)
         return (const volatile uint8_t *)&g_route_word;
     if (g_live) {
-        static const uint64_t sites[] = {Z63_VC_LOG_RGB_COPY_SITE, Z63_VC_LOG_NLG_A_SITE, Z63_VC_LOG_NLG_B_SITE};
-        static const uint32_t stock[] = {Z63_VC_LOG_RGB_COPY_STOCK, Z63_VC_LOG_NLG_A_STOCK, Z63_VC_LOG_NLG_B_STOCK};
-        static const uint32_t bl[] = {0x97fffc00u, 0x97fffbffu, 0x97fffbffu};
-        for (unsigned i = 0; i < 3; ++i) {
-            if (at == sites[i]) return (const volatile uint8_t *)(g_live == 1 ? &stock[i] : &bl[i]);
-            if (at == (sites[i] & ~7ULL) - 4096u && bytes == 24u) {
+        static const uint64_t sites[] = {
+            Z63_VC_LOG_RGB_COPY_SITE, Z63_VC_LOG_NLG_A_SITE, Z63_VC_LOG_NLG_B_SITE,
+            Z63_VC_LOG_M1_SITE0, Z63_VC_LOG_M1_SITE1, Z63_VC_LOG_COLR_COPY_SITE,
+        };
+        static const uint32_t stock[] = {
+            Z63_VC_LOG_RGB_COPY_STOCK, Z63_VC_LOG_NLG_A_STOCK, Z63_VC_LOG_NLG_B_STOCK,
+            Z63_VC_LOG_M1_STOCK0, Z63_VC_LOG_M1_STOCK1, Z63_VC_LOG_COLR_COPY_STOCK,
+        };
+        static uint32_t bl;
+        for (unsigned i = 0; i < sizeof(sites) / sizeof(sites[0]); ++i) {
+            const uint64_t veneer = (sites[i] & ~7ULL) - 4096u;
+            if (at == sites[i]) {
+                bl = 0x94000000u | ((uint32_t)((veneer - sites[i]) / 4u) & 0x03ffffffu);
+                return (const volatile uint8_t *)(g_live == 1 ? &stock[i] : &bl);
+            }
+            if (at == veneer && bytes == 24u) {
                 g_veneer[4] = (i + 1u) * 0x100u;
                 return (const volatile uint8_t *)g_veneer;
             }
@@ -155,6 +168,10 @@ uint32_t fx_z63_log_stock_nctg_name(void *src, void *dst) {
     (void)src;
     memset((uint8_t *)dst + 0x360u, 'X', 20u);
     return 1u;
+}
+
+void *fx_z63_log_stock_colr_copy(void *dst, const void *src, uint32_t bytes) {
+    return memcpy(dst, src, bytes);
 }
 
 /* --- Mock dual-cave + 3-slot memory backend for z63.log_curve --- */
@@ -485,12 +502,17 @@ static void test_video_color(void) {
     assert(fx_z63_view_assist_table(0u) == slot_ptr);
     fx_z63_recording_stopped();
 
-    /* Pipeline filters work for S-Log3 */
+    /* H.265 S-Log3 does not relabel ProRes, even after switching formats. */
     assert(strcmp(fx_z63_log_label_filter("N-Log"), "S-Log3") == 0);
     uint64_t len = 0x16u;
-    const char *k = (const char *)fx_z63_log_prores_copy_filter((const void *)(uintptr_t)Z63_VC_PRORES_NLOG_KEY, &len);
-    assert(len == 0x14u && strcmp(k, "com.sony.sgamut3cine") == 0);
-    assert(fx_z63_log_prores_next_adjust(0x20u) == 0x1eu);
+    const void *key = (const void *)(uintptr_t)Z63_VC_PRORES_NLOG_KEY;
+    assert(fx_z63_log_prores_copy_filter(key, &len) == key && len == 0x16u);
+    g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_PRORES;
+    g_kv_vals[1] = FX_Z63_VIDEO_COLOR_TONE_LOG;
+    assert(fx_z63_log_prores_copy_filter(key, &len) == key && len == 0x16u);
+    assert(fx_z63_log_prores_next_adjust(0x20u) == 0x20u);
+    g_kv_vals[1] = 0u;
+    g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_H265_10;
     uint8_t nctg[0x400] = {0};
     fx_z63_log_nctg_tone_tag(NULL, nctg);
     uint32_t tag = 0u; memcpy(&tag, nctg + 0xb0u, 4u);
@@ -532,10 +554,10 @@ static void test_video_color(void) {
     assert(fx_z63_log_pipeline_active_type() == 0u);
     assert(fx_z63_view_assist_table(0u) == 0u);
 
-    /* Route check detects stock word = FW_ROUTE_FAILED on site #11 */
+    /* Route check detects the missing View Assist matrix hook. */
     g_fail_site = Z63_VC_VA_MATRIX_SITE;
     g_route_word = Z63_VC_VA_MATRIX_STOCK;
-    assert(fx_z63_video_color_routes_check(&detail) == 2u && detail == 11);
+    assert(fx_z63_video_color_routes_check(&detail) == 2u && detail == 12);
     g_fail_site = 0u;
     g_route_word = 0x14000000u;
 
@@ -581,8 +603,59 @@ static void test_copy_hooks(void) {
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_CAPABILITY);
     g_veneer[0] ^= 1u;
     assert(g_kv_vals[2] == 0u && !vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    g_fail_site = Z63_VC_LOG_M1_SITE1;
+    g_route_word = 0x94000000u; /* Foreign BL also fails ownership validation. */
+    assert(color->call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_CAPABILITY);
+    g_fail_site = Z63_VC_LOG_COLR_COPY_SITE;
+    assert(color->call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_CAPABILITY);
+    g_fail_site = 0u;
+    g_route_word = 0x14000000u;
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_OK);
+
+    const int16_t stock_m1[9] = {512, 0, 0, 0, 512, 0, 0, 0, 512};
+    int16_t m1_expected[9];
+    int16_t m1_out[18] = {0};
+    uint32_t m1_cfg[0xbcu / sizeof(uint32_t)] = {0};
+    const void *m1_ctx[0xa8u / sizeof(void *)] = {0};
+    m1_ctx[0x40u / sizeof(void *)] = m1_cfg;
+    m1_ctx[0xa0u / sizeof(void *)] = m1_out;
+    m1_cfg[0xb8u / sizeof(uint32_t)] = 1u;
+    memcpy(m1_expected, stock_m1, sizeof(stock_m1));
+    fx_z63_log_m1_transform_3x3(m1_expected, FX_Z63_LOG_CURVE_LOG3G10);
+    assert(memcmp(m1_expected, stock_m1, sizeof(stock_m1)) != 0);
+    memcpy(m1_out + 9, stock_m1, sizeof(stock_m1));
+    fx_z63_log_m1_post(m1_ctx);
+    assert(memcmp(m1_out + 9, m1_expected, sizeof(m1_expected)) == 0);
+
+    uint32_t nctg[0x400u / sizeof(uint32_t)] = {0};
+    fx_z63_log_nctg_pc_name(NULL, nctg);
+    assert(strcmp((const char *)nctg + 0x360u, "Log3G10") == 0);
+    fx_z63_log_nctg_tone_tag(NULL, nctg);
+    assert(nctg[0xb0u / sizeof(uint32_t)] == 1u);
+
+    const uint8_t stock_nclc[] = {'n','c','l','c', 0,1, 0,1, 0,0};
+    const uint8_t stock_nclx[] = {'n','c','l','x', 0,1, 0,1, 0,0, 0x80};
+    const uint8_t log_nclc[] = {'n','c','l','c', 0,2, 0,2, 0,2};
+    const uint8_t log_nclx[] = {'n','c','l','x', 0,2, 0,2, 0,2, 0x80};
+    uint8_t colr[12] = {0};
+    assert(fx_z63_log_colr_copy_gate(colr, stock_nclc, sizeof(stock_nclc)) == colr);
+    assert(memcmp(colr, stock_nclc, sizeof(stock_nclc)) == 0);
+    fx_z63_recording_begin();
+    colr[11] = 0xa5u;
+    fx_z63_log_colr_copy_gate(colr, stock_nclc, sizeof(stock_nclc));
+    assert(memcmp(colr, log_nclc, sizeof(log_nclc)) == 0);
+    fx_z63_log_colr_copy_gate(colr, stock_nclx, sizeof(stock_nclx));
+    assert(memcmp(colr, log_nclx, sizeof(log_nclx)) == 0 && colr[11] == 0xa5u);
+    fx_z63_log_colr_copy_gate(colr, stock_nclx, sizeof(stock_nclc));
+    assert(memcmp(colr, stock_nclx, sizeof(stock_nclc)) == 0);
+    fx_z63_recording_stopped();
+
     g_kv_vals[6] = 0u;
+    memcpy(m1_out + 9, stock_m1, sizeof(stock_m1));
+    fx_z63_log_m1_post(m1_ctx);
+    assert(memcmp(m1_out + 9, stock_m1, sizeof(stock_m1)) == 0);
+    fx_z63_log_nctg_tone_tag(NULL, nctg);
+    assert(nctg[0xb0u / sizeof(uint32_t)] == 2u);
     assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
     assert(!vc_i_log_copy_row(Z63_VC_LOG_NLG_ROW1, 458u, 1u));
     g_kv_vals[6] = 2u;
@@ -612,6 +685,8 @@ static void test_copy_hooks(void) {
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_RESTORE, &q, &a) == FX_OK);
     assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u) && g_kv_vals[2] == 0u);
     assert(fx_z63_log_curve_detect(0) == 0);
+    fx_z63_log_m1_post(m1_ctx);
+    assert(memcmp(m1_out + 9, stock_m1, sizeof(stock_m1)) == 0);
 
     /* The shipped plugin sends N-Log VA with an S-Log3 carrier for a burn LUT. */
     curve.type = 1u;
@@ -627,6 +702,14 @@ static void test_copy_hooks(void) {
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_OK);
     assert(fx_z63_view_assist_table(0u) && fx_z63_video_color_pure_log_type() == 0u);
     assert(strcmp(fx_z63_log_label_filter("N-Log"), "N-Log") == 0);
+    fx_z63_log_m1_post(m1_ctx);
+    assert(memcmp(m1_out + 9, stock_m1, sizeof(stock_m1)) == 0);
+    fx_z63_log_nctg_tone_tag(NULL, nctg);
+    assert(nctg[0xb0u / sizeof(uint32_t)] == 2u);
+    fx_z63_recording_begin();
+    fx_z63_log_colr_copy_gate(colr, stock_nclc, sizeof(stock_nclc));
+    assert(memcmp(colr, stock_nclc, sizeof(stock_nclc)) == 0);
+    fx_z63_recording_stopped();
     color->stop();
     assert(!fx_z63_view_assist_table(0u) && fx_z63_log_curve_detect(0) == 0);
 
@@ -686,7 +769,7 @@ class VideoColorModuleServiceTests(unittest.TestCase):
     def test_unique_route_sites_and_plugin_sdk_alignment(self) -> None:
         addrs_h = (MS / 'video_color_addrs.h').read_text(encoding='utf-8')
         sites = re.findall(r'^#define\s+(Z63_VC_(?!REF_)\w+_SITE\d?)\s+VC_U64\((0x[0-9a-fA-F]+)\)', addrs_h, re.M)
-        self.assertEqual(len(sites), 21, f'expected 21 active sites, got {sites}')
+        self.assertEqual(len(sites), 22, f'expected 22 active sites, got {sites}')
         vals = [int(a, 16) for _, a in sites]
         self.assertEqual(len(vals), len(set(vals)), 'duplicate route site address')
 

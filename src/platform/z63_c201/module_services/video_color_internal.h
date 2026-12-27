@@ -46,6 +46,7 @@ int vc_i_log_hooks_ready(void);
 int vc_i_live_log_detect(void);
 uint32_t vc_i_live_log_type(void);
 void vc_i_live_log_publish(const FxZ63VideoColorCurve *curve);
+void *fx_z63_log_colr_copy_gate(void *dst, const void *src, uint32_t bytes);
 const uint16_t *vc_i_log_copy_row(uint64_t src, uint64_t bytes, uint32_t nlg);
 void vc_i_va_publish_staged(uint32_t file_type, const uint8_t record[FX_Z63_VIDEO_COLOR_VA_BYTES]);
 void vc_i_va_clear_active(void);

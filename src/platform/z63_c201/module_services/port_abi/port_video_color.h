@@ -271,7 +271,7 @@ int fx_z63_video_color_diag(FxZ63VideoColorDiag *out, uint32_t *out_seq);
 uint32_t fx_z63_video_color_ui_seq(void);
 
 /* Clean-room log pipeline callbacks invoked by video_color_gates.S. */
-void fx_z63_log_pipeline_sync(uint32_t type);
+void fx_z63_log_pipeline_sync(uint32_t type, uint32_t file_type);
 uint32_t fx_z63_log_pipeline_active_type(void);
 void fx_z63_log_m1_transform_3x3(int16_t mat[9], uint32_t log_type);
 void fx_z63_log_m1_post(void *ctx);
