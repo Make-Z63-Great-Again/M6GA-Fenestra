@@ -39,7 +39,7 @@ FXI_VN_HIDDEN uint32_t fxi_vn_stock_parent(void) {
         return 0u;
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)p->descriptor;
     uint32_t i = fx_native_page_row_index(p);
-    return (d && i < d->count) ? ((const FxNativeRow *)d->rows)[i].word[6] : 0u;
+    return (d && d->rows && i < d->count) ? ((const FxNativeRow *)d->rows)[i].word[6] : 0u;
 }
 
 FXI_VN_HIDDEN void fxi_vn_stock_row_state(uintptr_t page, uint32_t row, uint32_t disabled) {
@@ -109,8 +109,13 @@ FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_entry(FxNativePage *p) {
     return VN_FN(Z63_VN_STOCK_FILE_ENTRY, uint64_t (*)(FxNativePage *))(p);
 }
 
-FXI_VN_HIDDEN void fxi_vn_stock_file_confirm(FxNativePage **nav) {
-    VN_FN(Z63_VN_STOCK_FILE_CONFIRM, void (*)(FxNativePage **))(nav);
+FXI_VN_HIDDEN void fxi_vn_stock_prores(const FxNativePage *page) {
+    /* The stock picker maps an unknown row ID to H.265 8-bit. Give it HQ. */
+    FxNativePage view = *page;
+    FxNativePage *nav = &view;
+    view.selected = Z63_VN_FILE_DONOR_INDEX;
+    view.tail = 0u;
+    VN_FN(Z63_VN_STOCK_FILE_PICK, void (*)(FxNativePage **))(&nav);
 }
 
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_refresh(FxNativePage *p) {
@@ -164,7 +169,7 @@ FXI_VN_HIDDEN void fxi_vn_stock_badge_draw(FxNativePage *p, const char *badge) {
     (void)p; (void)badge;
 }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_entry(FxNativePage *p) { (void)p; return 0u; }
-FXI_VN_HIDDEN void fxi_vn_stock_file_confirm(FxNativePage **nav) { (void)nav; }
+FXI_VN_HIDDEN void fxi_vn_stock_prores(const FxNativePage *page) { (void)page; }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_refresh(FxNativePage *p) { (void)p; return 0u; }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_base(FxNativePage *p) { (void)p; return 0u; }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_active(FxNativePage *p) { (void)p; return 0u; }
@@ -281,13 +286,15 @@ FXI_VN_HIDDEN void fxi_vn_build_list(FxVideoList *v, const FxNativePage *p,
         FxNativeEvent *e = &v->actions[i];
         if (tone && e->callback == (uintptr_t)Z63_VN_STOCK_TONE_PICK)
             e->callback = pick;
-        if (!tone && (e->event == Z63_VN_EV_OK_0 || e->event == Z63_VN_EV_OK_1)) {
-            e->callback = (uintptr_t)Z63_VN_STOCK_FILE_CONFIRM;
-            e->next = Z63_VN_PAGE_TONE;
-        }
+        if (!tone && e->callback == (uintptr_t)Z63_VN_STOCK_FILE_PICK)
+            e->callback = pick;
     }
     memcpy(v->log_events, v->actions, sizeof(v->log_events));
-    if (tone) {
+    if (!tone) {
+        /* Only the separate single-format row takes OK to its tone page. */
+        for (unsigned i = 0u; i < Z63_VN_EVENT_COUNT; ++i)
+            if (v->log_events[i].callback == pick) v->log_events[i].next = Z63_VN_PAGE_TONE;
+    } else {
         for (unsigned i = 0u; i < Z63_VN_EVENT_COUNT; ++i) {
             uint32_t ev = (uint32_t)v->log_events[i].event & 0xffffu;
             if (ev == Z63_VN_EV_RIGHT_0 || ev == Z63_VN_EV_RIGHT_1) {
@@ -327,7 +334,7 @@ FXI_VN_HIDDEN void fxi_vn_build_list(FxVideoList *v, const FxNativePage *p,
         v->rows[j] = rows[donor];
         v->rows[j].word[4] = (v->rows[j].word[4] & ~UINT32_C(0x221d)) | UINT32_C(0x0d);
         v->rows[j].word[6] = Z63_VN_FILE_SINGLE_ID;
-        v->events[j] = (uintptr_t)v->actions;
+        v->events[j] = (uintptr_t)v->log_events;
     }
     v->desc.count = (uint16_t)(tone ? Z63_VN_TONE_PROJ_COUNT : Z63_VN_FILE_PROJ_COUNT);
 }
@@ -337,7 +344,7 @@ FXI_VN_HIDDEN void fxi_vn_bind_moves(FxVideoList *v, int tone, uintptr_t move) {
         memcpy(v->stock[0], (const void *)v->events[0], sizeof(v->actions));
         memcpy(v->stock[1], (const void *)v->events[9], sizeof(v->actions));
         for (unsigned i = 0u; i < v->desc.count; ++i) {
-            if (v->events[i] != (uintptr_t)v->actions)
+            if (v->events[i] != (uintptr_t)v->actions && v->events[i] != (uintptr_t)v->log_events)
                 v->events[i] = (uintptr_t)v->stock[i >= 9u ? 1u : 0u];
         }
     }
@@ -350,10 +357,8 @@ FXI_VN_HIDDEN void fxi_vn_bind_moves(FxVideoList *v, int tone, uintptr_t move) {
                 ev[i].callback = move;
         }
     }
-    if (tone) {
-        for (unsigned i = 0u; i < Z63_VN_EVENT_COUNT; ++i) {
-            if (v->log_events[i].callback == k0 || v->log_events[i].callback == k1)
-                v->log_events[i].callback = move;
-        }
+    for (unsigned i = 0u; i < Z63_VN_EVENT_COUNT; ++i) {
+        if (v->log_events[i].callback == k0 || v->log_events[i].callback == k1)
+            v->log_events[i].callback = move;
     }
 }

@@ -185,25 +185,24 @@ static FxResult op_set_val(uint64_t token, const FxServiceRequest *q) {
         M3Slot *sl = &fxi_m3_tab.slots[i];
         if (!sl->in_use || sl->handle != sv.handle) continue;
         if (sl->token != token) return FX_CAPABILITY;
-        if (sl->kind == FX_Z63_MENU3_VALUE_SLIDER) {
+        if (sl->kind == FX_Z63_MENU3_MUTEX_OPTION) {
+            /* SET_VALUE reflects the confirmed choice, including CFG restore.
+             * sl->value is the right-arrow target, not the selected state. */
+            if ((uint32_t)sv.value > 1u) return FX_ARGUMENT;
+            if (sv.value) {
+                if (!eval_conds_locked(sl->cond)) return FX_STATE;
+                for (uint32_t j = 0; j < M3_MAX_BINDINGS; ++j) {
+                    M3Slot *other = &fxi_m3_tab.slots[j];
+                    if (other->in_use && other->kind == sl->kind && other->group == sl->group &&
+                        other->page_id == sl->page_id && other->key0 == sl->key0) other->active = 0u;
+                }
+            }
+            sl->active = (uint32_t)sv.value;
+            fxi_m3_tab.dirty = 1u;
+        } else if (sl->kind == FX_Z63_MENU3_VALUE_SLIDER) {
             int32_t v = sv.value < sl->min_val ? sl->min_val : (sv.value > sl->max_val ? sl->max_val : sv.value);
             sl->value = v;
             push_ev(token, sl->handle, FX_Z63_M3_EV_SLIDER_CHANGE, sl->group, sl->page_id, 0u, (uint32_t)v);
-            fxi_m3_tab.dirty = 1u;
-        } else if (sl->kind == FX_Z63_MENU3_MUTEX_OPTION) {
-            if (sv.value) {
-                for (uint32_t j = 0u; j < M3_MAX_BINDINGS; ++j) {
-                    M3Slot *sib = &fxi_m3_tab.slots[j];
-                    if (sib->in_use && sib->kind == FX_Z63_MENU3_MUTEX_OPTION &&
-                        sib->group == sl->group && sib->page_id == sl->page_id &&
-                        sib->key0 == sl->key0)
-                        sib->active = 0u;
-                }
-                sl->active = 1u;
-            } else {
-                sl->active = 0u;
-            }
-            sl->value = sv.value ? 1 : 0;
             fxi_m3_tab.dirty = 1u;
         } else {
             sl->value = sv.value;
@@ -342,6 +341,13 @@ int fx_z63_menu3_lookup_badge(uint32_t g, uint32_t p, uint32_t row,
 int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint32_t oid, int is_stock) {
     int sent = 0;
     if (!m3_lock()) return 0;
+    if (!is_stock) {
+        M3Slot *pick = fxi_m3_find_excl(FX_Z63_MENU3_MUTEX_OPTION, g, p, gkey, oid);
+        if (!pick || !pick->visible || !pick->enabled || !eval_conds_locked(pick->cond)) {
+            m3_unlock();
+            return 0;
+        }
+    }
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         M3Slot *s = &fxi_m3_tab.slots[i];
         if (!s->in_use || s->kind != FX_Z63_MENU3_MUTEX_OPTION ||
@@ -353,7 +359,7 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
                         (s->flags & FX_Z63_M3_FLAG_KEEP_GATE) ? 1u : 0u);
                 ++sent;
             }
-        } else if (s->key1 == oid && eval_conds_locked(s->cond)) {
+        } else if (s->key1 == oid) {
             s->active = 1u;
             push_ev(s->token, s->handle, FX_Z63_M3_EV_MUTEX_SELECT, g, p, oid, 1u);
             ++sent;

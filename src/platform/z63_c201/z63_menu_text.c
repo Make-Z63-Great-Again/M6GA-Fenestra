@@ -1,6 +1,7 @@
 /* Z6III C2.01 Chinese UI text resolver (Simplified & Traditional) + About + menu2.
  * Zero .data/.bss: all dynamic buffers live in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "native_menus/photo_sdr_slot.h"
 #include "native_menus/menu3_projection.h"
 #include "fenestra_card_payload.h"
 #include "fenestra_startup_ui.h"
@@ -227,16 +228,12 @@ static int resolve_help_label(uint32_t off, uint32_t li,
     };
     if (off >= 32u && off < 42u)
         return (int)set_out((li ? help_tw : help_zh)[off - 32u], text, bytes);
-    static const uint16_t *const photo_nat_zh[8] = {
+    static const uint16_t *const photo_native[8] = {
         u"RAW（未裁切）", u"4:3 (24×18)", u"2.39:1", u"65:24",
-        u"SDR 模式", u"SDR 色调模式", u"JPEG", u"HEIF"
-    };
-    static const uint16_t *const photo_nat_tw[8] = {
-        u"RAW（未裁切）", u"4:3 (24×18)", u"2.39:1", u"65:24",
-        u"SDR 模式", u"SDR 色調模式", u"JPEG", u"HEIF"
+        u"SDR 模式", u"SDR 格式", u"JPEG", u"HEIF"
     };
     if (off >= 42u && off < 50u)
-        return (int)set_out((li ? photo_nat_tw : photo_nat_zh)[off - 42u], text, bytes);
+        return (int)set_out(photo_native[off - 42u], text, bytes);
     static const uint16_t *const builtin_zh[8] = {
         u"显示当前已加载的插件数量与运行状态。",
         u"查看并启用或停用存储卡中的各个插件。",
@@ -319,6 +316,19 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
     return resolve_help_label(off, li, text, bytes);
 }
 
+/* Some reduced builds link only the text resolver. */
+#pragma weak fx_z63_photo_tools_sdr_shown
+
+/* Keep the requested index for the next click. Render only the confirmed
+ * format, even if a busy UPDATE still has the label from before a pause. */
+static const uint16_t *choice_label(const FxZ63Menu2Slot *sl) {
+    if (!fx_z63_menu2_sdr_choice(sl)) return sl->options[sl->value];
+    const int shown = fx_z63_photo_tools_sdr_shown ? fx_z63_photo_tools_sdr_shown() : 0;
+    if (shown == 1) return u"HEIF";
+    if (shown == FX_Z63_PT_SDR_PAUSED && sl->options[1][4]) return sl->options[1];
+    return sl->options[0];
+}
+
 static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                             const uint16_t **text, uint32_t *bytes) {
     uint32_t idx = (off - Z63_TEXT_M2_OFFSET) / Z63_TEXT_M2_STRIDE;
@@ -337,7 +347,7 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                     sl->control == FX_Z63_MENU2_CONTROL_STATUS) &&
                    sl->value < sl->option_count && sl->options[sl->value][0]) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
-            (void)append_u16(sl->text_buf, 64u, pos, sl->options[sl->value]);
+            (void)append_u16(sl->text_buf, 64u, pos, choice_label(sl));
         }
         return (int)set_out(sl->text_buf, text, bytes);
     }
@@ -360,6 +370,14 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
         return 0;
     }
     uint32_t off = (uint32_t)id - Z63_TEXT_BASE;
+    if (id == (int32_t)(Z63_TEXT_PHOTO_NATIVE_BASE + 4u)) {
+        for (uint32_t i = 0; i < Z63_MENU2_SLOTS; ++i) {
+            const FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
+            if (sl->in_use && sl->visible && sl->enabled && fx_z63_menu2_sdr_choice(sl))
+                return resolve_m2_label(fs, Z63_TEXT_M2_OFFSET + i * Z63_TEXT_M2_STRIDE, li, text, bytes);
+        }
+        return (int)set_out(u"SDR", text, bytes);
+    }
     if (off < Z63_TEXT_M2_OFFSET) return resolve_sys_label(s, fs, off, li, text, bytes);
     if (off < Z63_TEXT_LIST_OFFSET) return resolve_m2_label(fs, off, li, text, bytes);
     if (off >= Z63_TEXT_VN_OFFSET && off < Z63_TEXT_VN_OFFSET + 3u) {

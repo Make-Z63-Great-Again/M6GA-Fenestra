@@ -39,7 +39,7 @@ class PixelShiftTests(unittest.TestCase):
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-Wshadow', '-Wconversion',
                 '-DFX_CARD_PORT_INPUTS=1', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
                 f'-DFX_Z63_SERVICE_BINDING="{service.binding}"', f'-DFX_Z63_SERVICE_VERSION={service.version}u',
-                f'-I{tmp}', f'-I{ROOT / "include"}', f'-I{ROOT / "src"}', f'-I{ms}',
+                f'-I{tmp}', f'-I{ROOT / "include"}', f'-I{ROOT / "src"}', f'-I{ms}', f'-I{ms / "port_abi"}',
                 f'-I{ROOT / "src/platform/common"}',
                 f'-I{service.sources[0].parent}', str(ROOT / 'tests/z63_pixel_shift_fixture.c'),
                 str(ROOT / 'src/memory.c'), '-o', str(exe),
@@ -114,3 +114,36 @@ class PixelShiftTests(unittest.TestCase):
                     base = ((0, 0), (5, 0), (5, -5), (0, -5))[(code - 1) // 4 % 4]
                     step = ((0, 0), (10, 0), (10, -10), (0, -10))[(code - 1) % 4]
                     self.assertEqual(pair, (base[0] + step[0], base[1] + step[1] - 20 * (code > 16)))
+
+    @unittest.skipUnless(os.environ.get('FENESTRA_Z63_ORIGINAL'), 'needs C2.01 image')
+    def test_stock_no_replace(self):
+        """Replay open flag translation and the existing-entry branch without disk I/O."""
+        try:
+            import unicorn as uc
+            from unicorn import arm64_const as reg
+        except ImportError:
+            self.skipTest('needs Unicorn')
+        from platform_profiles import load, BASE
+        _, image = load('z63-c201', Path(os.environ['FENESTRA_Z63_ORIGINAL']))
+        vm = uc.Uc(uc.UC_ARCH_ARM64, uc.UC_MODE_ARM)
+        for page in (0x40905000, 0x40907000, 0x408fe000):
+            vm.mem_map(page, 4096)
+            vm.mem_write(page, image[page - BASE:page - BASE + 4096])
+        record = 0x50000000
+        vm.mem_map(record, 4096)
+        vm.reg_write(reg.UC_ARM64_REG_SP, record + 1024)
+        for flags, conflict in ((0x101, True), (0x301, False)):
+            vm.reg_write(reg.UC_ARM64_REG_X19, record)
+            vm.reg_write(reg.UC_ARM64_REG_W21, flags)
+            vm.emu_start(0x40905c08, 0x40905ce4, count=50)
+            self.assertEqual(vm.reg_read(reg.UC_ARM64_REG_PC), 0x40905ce4)
+            vm.reg_write(reg.UC_ARM64_REG_X2, record)
+            vm.emu_start(0x409078ec, 0x4090791c, count=24)
+            self.assertEqual(vm.reg_read(reg.UC_ARM64_REG_PC), 0x4090791c)
+            vm.reg_write(reg.UC_ARM64_REG_X22, vm.reg_read(reg.UC_ARM64_REG_X4))
+            vm.emu_start(0x408fe86c, 0, count=3)
+            self.assertEqual(vm.reg_read(reg.UC_ARM64_REG_PC), 0x408fe964 if conflict else 0x408fe878)
+            if conflict:
+                # Skip the directory release. The operation must return an error.
+                vm.emu_start(0x408fe970, 0x408fe97c, count=4)
+                self.assertEqual(vm.reg_read(reg.UC_ARM64_REG_W21), 0x80000002)

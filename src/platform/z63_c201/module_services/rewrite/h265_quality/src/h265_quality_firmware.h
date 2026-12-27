@@ -8,6 +8,7 @@
 /* H.265 rate table. Spec section 4. */
 #define RWHQ_FW_TABLE 0x42AC02FCull
 #define RWHQ_FW_ROWS 61u
+#define RWHQ_FW_FIRST_H265_ROW 13u       /* selector fallback at 0, H.264 at 1..12 */
 #define RWHQ_FW_ROW_BYTES 36u
 #define RWHQ_FW_RATE_OFFSET 0x1Cu        /* target rate in the row, bit/s */
 

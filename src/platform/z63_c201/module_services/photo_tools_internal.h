@@ -13,11 +13,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* 0 is off. A nonzero 32-bit value identifies our latest stock shot.
+ * Keep control states outside the full sequence range. No retained pointers. */
+#define PT_SDR_ARMED (UINT64_C(1) << 32)
+#define PT_SDR_FAILED UINT64_MAX
+
 typedef struct {
     _Atomic uint32_t lock;
     _Atomic uint32_t feature_on;
     _Atomic uint32_t stop_pending;
-    _Atomic uint32_t sdr_heif;
+    _Atomic uint64_t sdr_arm;
     _Atomic uint32_t image_area;
     _Atomic uint32_t raw_uncropped;
     _Atomic uint32_t selected_custom;
@@ -44,6 +49,8 @@ typedef struct {
     _Atomic uint32_t xmp_aspect;
     _Atomic uint32_t xmp_committed;
     uint8_t xmp_packet[FX_Z63_PHOTO_TOOLS_XMP_MAX];
+    _Atomic uint32_t sdr_queued, sdr_paused, sdr_revoked;
+    _Atomic uint32_t sdr_epoch;
 } PhotoToolsState;
 
 extern PhotoToolsState fx_z63_pt_state;
@@ -52,6 +59,9 @@ uint32_t pt_i_setting_get(uint32_t key);
 uint32_t pt_i_setting_set(uint32_t key, uint32_t value);
 
 int pt_i_full_fx(void);
+int pt_i_sdr_compressed(void);
+void fx_z63_photo_tools_sdr_apply_shot(void *ctx, const uint64_t *job);
+void fx_z63_photo_tools_sdr_failed(uint32_t sequence);
 int pt_i_active_crop(FxZ63PhotoToolsRouteB *out);
 int pt_i_stock_area_valid(uint32_t area);
 int pt_i_routeb_area_valid(uint32_t area);

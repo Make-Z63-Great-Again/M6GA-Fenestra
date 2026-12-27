@@ -27,6 +27,8 @@ int fx_z63_app_ready(void) { return ready; }
 void power_status_read(PowerReading *p) { *p = battery; }
 static FxPortState g_port;
 static FxZ63FeatureState g_fs;
+static unsigned sdr_revocations;
+void fx_z63_photo_tools_sdr_revoke(void) { ++sdr_revocations; }
 static FxPtp g_ptp;
 static int g_font_detached;
 static int g_linux_revoked;
@@ -359,6 +361,68 @@ static void test_menu2(void) {
     assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_VIDEO, setup_check, 4u) == 0u);
     assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_ASSIST, setup_check, 4u) == 0u);
     assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_FOCUS, setup_check, 4u) == 0u);
+
+    /* No capture window between a visible Off click and the async gate call. */
+    FxZ63Menu2Slot sw = {.place = FX_Z63_MENU_PLACE_CAT_PHOTO,
+        .control = FX_Z63_MENU2_CONTROL_TOGGLE, .id = "phototls.gate"};
+    sdr_revocations = 0u;
+    fx_z63_menu2_push_event_locked(&sw, 1u, 1u);
+    assert(!sdr_revocations);
+    fx_z63_menu2_push_event_locked(&sw, 1u, 0u);
+    assert(sdr_revocations == 1u);
+    assert(!fx_z63_gate_set_feature(&g_port, Z63_FEATURE_PHOTO_TOOLS, 0));
+    assert(sdr_revocations == 2u);
+
+    /* Only the photo SDR selector represents the latest absolute intent.
+     * Other choices on the same page must keep their activation FIFO. */
+    for (unsigned sdr = 0; sdr < 2; ++sdr) {
+        FxZ63Menu2Row choice = row;
+        strcpy(choice.id, sdr ? "phototls.sdr" : "other.tone");
+        choice.place = FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE;
+        choice.control = FX_Z63_MENU2_CONTROL_CHOICE;
+        choice.option_count = 2;
+        q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+        q.bytes = sizeof(choice); memcpy(q.data, &choice, sizeof(choice));
+        assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+        uint32_t h = (uint32_t)a.value[0];
+        FxZ63Menu2Slot *sl = &g_fs.menu2.slots[h - 1u];
+        assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE,
+                                         setup_check, 4u) == (sdr ? 0u : 1u));
+        fx_z63_menu2_push_event(sl, 1u, 1u);
+        fx_z63_menu2_push_event(sl, 1u, 0u);
+        assert(sl->event_count == (sdr ? 1u : 2u));
+        assert(sl->events[sl->event_head].value == (sdr ? 0u : 1u));
+        FxZ63Menu2Update hide = {.handle = h, .enabled = 1u, .visible = 1u, .value = 1u};
+        q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UPDATE;
+        q.bytes = sizeof(hide); memcpy(q.data, &hide, sizeof(hide));
+        assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+        assert(sl->value == (sdr ? 0u : 1u)); /* do not overwrite the newer target */
+        if (sdr) {
+            uint32_t poll[2] = {h, 0u};
+            q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_EVENT;
+            q.bytes = sizeof(poll); memcpy(q.data, poll, sizeof(poll));
+            assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+            FxZ63Menu2Event ev; memcpy(&ev, a.data, sizeof(ev));
+            assert(ev.handle == h && ev.event == 1u && !ev.value && !sl->event_count);
+            atomic_store(&g_fs.menu2.dirty, 0u);
+            hide.value = 0u;
+            q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UPDATE;
+            q.bytes = sizeof(hide); memcpy(q.data, &hide, sizeof(hide));
+            assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+            assert(atomic_load(&g_fs.menu2.dirty));
+            fx_z63_menu2_push_event(sl, 1u, 1u);
+        }
+        hide.visible = 0u;
+        q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UPDATE;
+        q.bytes = sizeof(hide); memcpy(q.data, &hide, sizeof(hide));
+        assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+        if (sdr) fx_z63_menu2_push_event(sl, 1u, 1u); /* hidden input must be ignored */
+        assert(sl->event_count == (sdr ? 0u : 2u));
+        uint32_t drop[2] = {h, 0u};
+        q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UNREGISTER;
+        q.bytes = sizeof(drop); memcpy(q.data, drop, sizeof(drop));
+        assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+    }
 
     /* UPDATE 148 B */
     FxZ63Menu2Update upd;

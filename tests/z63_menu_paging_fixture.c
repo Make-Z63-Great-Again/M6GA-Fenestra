@@ -102,13 +102,14 @@ int fx_z63_nlog_nr_menu_level(uint32_t owner, uint32_t generation, uint32_t *lev
 int fx_z63_nlog_nr_apply(uint32_t level) { g_requested = level; return 0; }
 static FxNativePage g_stock_setup;
 #define CUSTOM_ID 0x3a5u
-#define MOCK_PAGES (11u + Z63_DYNAMIC_PAGE_MAX + 2u)
+#define MOCK_PAGES (11u + Z63_DYNAMIC_PAGE_MAX + 3u)
 static FxNativePage g_stock_native[MOCK_PAGES];
 static FxNativeDescriptor g_stock_native_desc[MOCK_PAGES];
 static FxNativeRow g_stock_native_rows[MOCK_PAGES][97];
 static uintptr_t g_stock_native_events[MOCK_PAGES][97];
 
 static int find_mock_native(uint32_t id) {
+    if (id == 0x33bu) return MOCK_PAGES - 2u;
     if (id == 0x60eu) return MOCK_PAGES - 1u;
     if (id >= CUSTOM_ID && id <= CUSTOM_ID + Z63_DYNAMIC_PAGE_MAX) return 11 + (int)(id - CUSTOM_ID);
     static const uint32_t k_ids[11] = {
@@ -1323,6 +1324,49 @@ static FxResult menu_call(uint32_t cmd, const void *req, uint32_t bytes, FxServi
     return fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, 0, 71u, &cookie, &q, a);
 }
 
+static void test_retouch_list_refresh(void) {
+    setup_common();
+    init_mock_native_page(0x33bu, 11u);
+    FxNativePage *stock = fx_port_stock_page(2u, 0x33bu);
+    const FxNativeDescriptor *base = (const FxNativeDescriptor *)stock->descriptor;
+    FxServiceReply reply = {0};
+    FxZ63Menu2Row row = {.size = sizeof(row), .version = FX_Z63_MENU2_VERSION, .id = "retouch.list",
+                         .place = FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x33bu), .control = FX_Z63_MENU2_CONTROL_LIST};
+    assert(menu_call(FX_Z63_MENU2_REGISTER, &row, sizeof(row), &reply) == FX_OK);
+    FxZ63Menu2ListChunk chunk = {.handle = (uint32_t)reply.value[0], .total = 10u, .count = 10u};
+    assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+    int h = 0;
+    assert(!fx_z63_lookup_page(&g_port, 2u, 0x33bu, &h) && !h);
+    FxZ63Menu2Update update = {.handle = chunk.handle, .visible = 1u, .enabled = 1u};
+    assert(menu_call(FX_Z63_MENU2_UPDATE, &update, sizeof(update), &reply) == FX_OK);
+    FxNativePage *p = fx_z63_lookup_page(&g_port, 2u, 0x33bu, &h);
+    assert(h && p && p != stock && p->identity == stock->identity);
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)p->descriptor;
+    assert(d->count == 12u && !memcmp((void *)d->rows, (void *)base->rows, 11u * sizeof(FxNativeRow)));
+    assert(!memcmp((void *)d->events, (void *)base->events, 11u * sizeof(uintptr_t)));
+    assert(invoke_select(p, 11u));
+    FxNativePage *list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &h);
+    assert(list && list == &g_fs.list_menu.page);
+    check_back(list, p);
+    assert(invoke_select(list, 8u));
+    FxZ63MenuHandle req = {chunk.handle, 0u};
+    assert(menu_call(FX_Z63_MENU2_EVENT, &req, sizeof(req), &reply) == FX_OK);
+    FxZ63Menu2Event event;
+    memcpy(&event, reply.data, sizeof(event));
+    assert(reply.bytes == sizeof(event) && event.handle == chunk.handle && event.event == 1u &&
+           event.value == 8u && !event.reserved);
+    uint32_t before = g_refreshed;
+    chunk.labels[8][0] = '*';
+    assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_refreshed == before + 1u && g_last_refresh_page == list && list->selected == 8u);
+    assert(menu_call(FX_Z63_MENU2_UNREGISTER, &req, sizeof(req), &reply) == FX_OK);
+    assert(invoke_select(list, 8u) && !g_fs.menu2.slots[chunk.handle - 1u].event_count);
+    h = 0;
+    assert(!fx_z63_lookup_page(&g_port, 2u, 0x33bu, &h) && !h);
+    fx_z63_menu_svc_free(&g_fs);
+}
+
 static void test_dynamic_native_page(void) {
     setup_common();
     init_mock_native_page(CUSTOM_ID, 2u);
@@ -1487,6 +1531,7 @@ int main(void) {
     test_native_override_and_live_page();
     test_native_capacity_and_gates();
     test_native_instance_and_open();
+    test_retouch_list_refresh();
     test_dynamic_native_page();
     test_native_replaces_category_slot();
     test_dynamic_limits_and_static_mix();

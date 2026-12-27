@@ -312,7 +312,6 @@ __attribute__((weak)) extern void fx_z63_video_native_set_callbacks(
     const FxZ63VideoNativeCallbacks *cbs);
 __attribute__((weak)) extern void fx_z63_menu3_set_providers(
     FxZ63Menu3FactsFn facts_fn, FxZ63Menu3GateFn gate_fn);
-__attribute__((weak)) extern uint32_t fx_z63_menu3_get_parent_row(void);
 __attribute__((weak)) extern uint32_t fx_z63_ai_model_peek(int *active);
 
 static int m3_read_facts(FxZ63Menu3Facts *out)
@@ -321,7 +320,7 @@ static int m3_read_facts(FxZ63Menu3Facts *out)
     memset(out, 0, sizeof(*out));
     out->master_on = (uint32_t)(fx_z63_port_master_on() != 0);
     out->recording_active = (uint32_t)(fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE);
-    out->parent_row_id = fx_z63_menu3_get_parent_row ? fx_z63_menu3_get_parent_row() : 0u;
+    /* The registry already owns its lock and supplies the active parent. */
     out->video_file_type = vn_tone_get_setting(FX_Z63_TONE_KEY_FILE_TYPE);
     out->video_tone = vn_tone_get_setting(
         out->video_file_type == FX_Z63_VIDEO_COLOR_FILE_H265_10

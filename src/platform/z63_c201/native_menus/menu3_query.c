@@ -78,6 +78,27 @@ uint32_t fx_z63_menu3_collect_inserted(uint32_t g, uint32_t p,
     return n;
 }
 
+/* Mount all possible links once. Visibility and click admission use the current parent. */
+uint32_t fx_z63_menu3_page_links(uint32_t g, uint32_t p, FxZ63Menu3Link *out, uint32_t cap) {
+    if (!out || !cap || !fxi_m3_lock()) return 0;
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *s = &fxi_m3_tab.slots[i];
+        if (!s->in_use || s->group != g || s->page_id != p ||
+            (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER)) continue;
+        uint32_t pos = n;
+        while (pos && s->order < out[pos - 1].order) {
+            if (pos < cap) out[pos] = out[pos - 1];
+            --pos;
+        }
+        if (pos < cap) out[pos] = (FxZ63Menu3Link){s->handle,
+            s->kind == FX_Z63_MENU3_INSERT_ROW && s->control == 5u, s->order};
+        if (n < cap) ++n;
+    }
+    fxi_m3_unlock();
+    return n;
+}
+
 uint32_t fx_z63_menu3_collect_page_slots(uint32_t g, uint32_t p,
                                          FxZ63Menu3RenderRow *out, uint32_t cap) {
     if (!out || !cap || !fxi_m3_lock()) return 0u;
@@ -87,7 +108,6 @@ uint32_t fx_z63_menu3_collect_page_slots(uint32_t g, uint32_t p,
         if (!s->in_use || s->group != g || s->page_id != p) continue;
         if (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER &&
             s->kind != FX_Z63_MENU3_MUTEX_OPTION && s->kind != FX_Z63_MENU3_LIST_EXTEND) continue;
-        if (conds_have_any_parent(s->cond) && !fxi_m3_eval_conds_locked(s->cond)) continue;
         insert_sorted_row(s, out, &n, cap);
     }
     fxi_m3_unlock();
@@ -96,16 +116,15 @@ uint32_t fx_z63_menu3_collect_page_slots(uint32_t g, uint32_t p,
 
 uint32_t fx_z63_menu3_collect_for_parent(uint32_t g, uint32_t p, uint32_t parent_row_id,
                                          FxZ63Menu3RenderRow *out, uint32_t cap) {
-    if (!out || !cap || !fxi_m3_lock()) return 0u;
+    if (!out || !cap || !parent_row_id || !fxi_m3_lock()) return 0u;
     uint32_t saved = fxi_m3_tab.parent_row_id;
-    if (parent_row_id) fxi_m3_tab.parent_row_id = parent_row_id;
+    fxi_m3_tab.parent_row_id = parent_row_id;
     uint32_t n = 0u;
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         const M3Slot *s = &fxi_m3_tab.slots[i];
         if (!s->in_use || s->group != g || s->page_id != p) continue;
-        if (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER &&
-            s->kind != FX_Z63_MENU3_MUTEX_OPTION && s->kind != FX_Z63_MENU3_LIST_EXTEND) continue;
-        if (conds_have_any_parent(s->cond) && !parent_row_id) continue;
+        if (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER) continue;
+        if (!conds_have_any_parent(s->cond)) continue;
         if (!fxi_m3_eval_conds_locked(s->cond)) continue;
         insert_sorted_row(s, out, &n, cap);
     }
@@ -139,6 +158,17 @@ int fx_z63_menu3_lookup_mutex_by_option(uint32_t g, uint32_t p, uint32_t group_k
     return ok;
 }
 
+int fx_z63_menu3_handle_retired(uint32_t handle) {
+    if (!handle || !fxi_m3_lock()) return 0;
+    int retired = 1;
+    for (uint32_t i = 0; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *s = &fxi_m3_tab.slots[i];
+        if (s->in_use && s->handle == handle) { retired = 0; break; }
+    }
+    fxi_m3_unlock();
+    return retired;
+}
+
 int fx_z63_menu3_get_row(uint32_t handle, FxZ63Menu3RenderRow *out) {
     if (!handle || !out || !fxi_m3_lock()) return 0;
     int found = 0;
@@ -164,13 +194,13 @@ int fx_z63_menu3_is_row_active(uint32_t handle, int *visible, int *enabled) {
         if (s->in_use && s->handle == handle) {
             int ok = fxi_m3_eval_conds_locked(s->cond);
             if (s->kind == FX_Z63_MENU3_MUTEX_OPTION) {
-                active = ok;
+                active = ok && s->visible;
                 if (visible) *visible = active;
-                if (enabled) *enabled = active;
+                if (enabled) *enabled = active && s->enabled;
             } else if (s->kind == FX_Z63_MENU3_LIST_EXTEND) {
-                active = ok;
+                active = ok && s->visible;
                 if (visible) *visible = active;
-                if (enabled) *enabled = active && s->list_idx < M3_MAX_LISTS &&
+                if (enabled) *enabled = active && s->enabled && s->list_idx < M3_MAX_LISTS &&
                                         fxi_m3_tab.lists[s->list_idx].total > 0u;
             } else {
                 active = ok && s->visible;
@@ -191,8 +221,8 @@ int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         M3Slot *s = &fxi_m3_tab.slots[i];
         if (!s->in_use || s->handle != handle) continue;
+        if (!fxi_m3_eval_conds_locked(s->cond) || !s->enabled || !s->visible) break;
         if (s->kind == FX_Z63_MENU3_MUTEX_OPTION) {
-            if (!fxi_m3_eval_conds_locked(s->cond)) break;
             for (uint32_t j = 0u; j < M3_MAX_BINDINGS; ++j) {
                 M3Slot *sib = &fxi_m3_tab.slots[j];
                 if (sib->in_use && sib->kind == FX_Z63_MENU3_MUTEX_OPTION &&
@@ -206,7 +236,6 @@ int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
             sent = 1;
             break;
         }
-        if (!s->enabled || !s->visible) continue;
         if (s->kind == FX_Z63_MENU3_VALUE_SLIDER) {
             int32_t next = s->value + s->step;
             if (next > s->max_val) next = s->min_val;

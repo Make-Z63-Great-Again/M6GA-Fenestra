@@ -12,5 +12,6 @@
 FXI_PNP_HIDDEN uint32_t fxi_pnp_toggle_raw(void *context);
 FXI_PNP_HIDDEN uint32_t fxi_pnp_select_239(void *context);
 FXI_PNP_HIDDEN uint32_t fxi_pnp_select_6524(void *context);
+FXI_PNP_HIDDEN uint32_t fxi_pnp_sdr_alt_right(void *context);
 
 #endif /* FENESTRA_Z63_PHOTO_NATIVE_PAGES_INTERNAL_H */

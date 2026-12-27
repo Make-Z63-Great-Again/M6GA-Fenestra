@@ -112,7 +112,8 @@ void fx_z63_rewrite_tick(void)
     if (++turn % 3u) return;
     if (enter()) {
         finish_closing();
-        if (!fx_z63_recording_session()) (void)rwpr_writer_state();
+        rwhq_recheck();
+        (void)rwpr_writer_state();
         leave();
     }
 }

@@ -2,7 +2,7 @@
 #include "z63_features.h"
 #include "native_menus/menu2_projection.h"
 #include "native_menus/menu3_projection.h"
-#include "native_menus/video_native_pages_addrs.h"
+#include "native_menus/photo_native_pages_addrs.h"
 #include "fenestra_memory.h"
 #include "fenestra_native_ui_callbacks.h"
 
@@ -14,7 +14,6 @@
 #pragma weak fx_z63_m3_proj_list_meta
 #pragma weak fx_z63_m3_proj_list_pick
 #pragma weak fx_z63_m3_proj_bind_slot
-extern int fx_z63_bind_tone_lut_own_page(FxZ63FeatureState *fs, const FxNativePage *cur);
 
 #define OWN_INDEX 7u
 
@@ -326,7 +325,8 @@ void fx_z63_refresh_pending_menu(FxPortState *s) {
     uint32_t m3_dirty = fx_z63_m3_proj_take_dirty ? fx_z63_m3_proj_take_dirty() : 0u;
     if (!atomic_exchange_explicit(&fs->menu2.dirty, 0u, memory_order_acq_rel) && !m3_dirty) return;
     FxNativePage *page = fx_port_hal()->ui.current_page();
-    if (menu_index(fs, page) >= 0) fx_port_refresh_page(s, page); else fx_z63_refresh_projection(s, page);
+    if (page == &fs->list_menu.page || menu_index(fs, page) >= 0) fx_port_refresh_page(s, page);
+    else fx_z63_refresh_projection(s, page);
 }
 
 /* Nikon retains this page across plugins. SUBPAGE labels have no value suffix. */
@@ -473,9 +473,9 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return 0;
     id &= 65535u;
-    if (group != 2u || id < FX_PORT_FENESTRA_ID || id >= FX_NATIVE_EXTENSION_PAGE_LIMIT) {
+    if (group != 2u || id < FX_PORT_FENESTRA_ID || id >= FX_NATIVE_EXTENSION_PAGE_LIMIT || id == Z63_PNP_PAGE_SDR_ID) {
         FxNativePage *page = fx_z63_project_menu_page(s, group, id);
-        if (page) *handled = 1;
+        if (page || (group == 2u && id == Z63_PNP_PAGE_SDR_ID)) *handled = 1;
         return page;
     }
     for (uint32_t c = 0u; c < OWN_INDEX; ++c) {

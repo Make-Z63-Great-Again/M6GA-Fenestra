@@ -1,11 +1,9 @@
 /* Writer side: makes the encoder, the MOV description and the rate use one grade
  * per recording.
  *
- *   selection  what the next recording will use. Changed by enable / disable,
- *              only while no file is open.
+ *   selection  what the next recording will use. Only set at idle, revoked on loss of capability.
  *   recording  copy of the selection taken when the encoder is started. It stays
- *              until the next ProRes 422 start, so a description written after the
- *              state word is back to idle, or after disable, still matches.
+ *              through the final drain of that take, including a pending disable.
  *   verdict    whether our grade is what the encoder works with. Decided once per
  *              start, at its first description; no new label is written without it. */
 #ifndef RWPR_WRITER_H

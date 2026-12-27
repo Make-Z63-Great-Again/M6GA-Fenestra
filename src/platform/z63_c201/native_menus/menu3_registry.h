@@ -70,6 +70,8 @@ uint32_t fx_z63_menu3_list_items(uint32_t target_kind, uint32_t group, uint32_t 
 /* Extended query/dispatch helpers (menu3_query.c) consumed by native page hooks. */
 uint32_t fx_z63_menu3_collect_inserted(uint32_t group, uint32_t page_id,
                                        FxZ63Menu3RenderRow *out, uint32_t cap);
+typedef struct { uint32_t handle, subpage; int32_t order; } FxZ63Menu3Link;
+uint32_t fx_z63_menu3_page_links(uint32_t group, uint32_t page_id, FxZ63Menu3Link *out, uint32_t cap);
 uint32_t fx_z63_menu3_collect_page_slots(uint32_t group, uint32_t page_id,
                                          FxZ63Menu3RenderRow *out, uint32_t cap);
 uint32_t fx_z63_menu3_collect_for_parent(uint32_t group, uint32_t page_id,
@@ -80,6 +82,7 @@ uint32_t fx_z63_menu3_collect_mutex(uint32_t group, uint32_t page_id, uint32_t g
 int fx_z63_menu3_lookup_mutex_by_option(uint32_t group, uint32_t page_id,
                                         uint32_t group_key, uint32_t option_id,
                                         FxZ63Menu3RenderRow *out);
+int fx_z63_menu3_handle_retired(uint32_t handle);
 int fx_z63_menu3_get_row(uint32_t handle, FxZ63Menu3RenderRow *out);
 int fx_z63_menu3_is_row_active(uint32_t handle, int *visible, int *enabled);
 int fx_z63_menu3_dispatch_row_action(uint32_t handle);

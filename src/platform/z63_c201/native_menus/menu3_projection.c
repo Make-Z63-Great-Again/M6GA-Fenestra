@@ -1,12 +1,12 @@
-/* Integration bridge binding z63.menu v3 declarative primitives into
- * Nikon native projected pages, OWN_PAGE co-attached submenus, paginated
- * LIST_EXTEND pickers, stock-row wrapping, and text lookup.
+/* Integration bridge binding z63.menu v3 declarative primitives into Nikon
+ * native projected pages, OWN_PAGE submenus, LIST_EXTEND pickers, and text.
  * PIE-safe, zero raw firmware addresses, zero heap allocation. */
 #include "../z63_features.h"
 #include "menu3_registry.h"
 #include "video_native_pages_addrs.h"
 #include "fenestra_memory.h"
 
+#pragma weak fx_z63_menu3_lookup_mutex_by_option
 #pragma weak fx_z63_menu3_collect_inserted
 #pragma weak fx_z63_menu3_collect_page_slots
 #pragma weak fx_z63_menu3_collect_for_parent
@@ -19,8 +19,7 @@
 #pragma weak fx_z63_menu3_lookup_row_state
 #pragma weak fx_z63_menu3_lookup_badge
 #pragma weak fx_z63_menu3_notify_page
-#pragma weak fx_z63_menu3_set_parent_row
-#pragma weak fx_z63_menu3_get_parent_row
+#pragma weak fx_z63_menu3_handle_retired
 #pragma weak fx_z63_menu3_take_dirty
 #pragma weak fx_z63_menu3_has_child_for_row
 #pragma weak fx_z63_menu3_has_mutex_on_page
@@ -35,15 +34,16 @@ extern uint32_t *fx_z63_fn3_report_slot(void);
 extern int fx_z63_menu3_dispatch_shortcut(uint32_t context, uint32_t key_role);
 
 #define M3_STOCK_EV_SLOTS 16u
-#define M3_EVF_SEL        1u
-#define M3_EVF_RIGHT      2u
-
+#define M3_SLOT_ROW       0u
+#define M3_SLOT_DECOR     1u
+#define M3_SLOT_GRADE     2u
 typedef uint32_t (*M3StockCondFn)(void *p);
 
 typedef struct {
     uint32_t handle, group, page_id, stock_row_id;
-    uint8_t in_use, is_stock_decor;
+    uint8_t in_use, mode;
     uint16_t buf[64];
+    uint16_t help[FX_Z63_MENU3_HELP_UTF16];
 } M3RenderSlot;
 
 typedef struct {
@@ -61,42 +61,46 @@ static uint32_t m3_u16_len(const uint16_t *s) {
     while (s && s[n]) ++n;
     return n;
 }
-
 static uint32_t m3_append_u16(uint16_t *dst, uint32_t cap, uint32_t pos, const uint16_t *src) {
     while (src && *src && pos + 1u < cap) dst[pos++] = *src++;
     dst[pos] = 0u;
     return pos;
 }
-
 static uint32_t m3_append_i32(uint16_t *dst, uint32_t cap, uint32_t pos, int32_t val) {
     if (val < 0 && pos + 1u < cap) { dst[pos++] = (uint16_t)'-'; val = -val; }
-    uint32_t u = (uint32_t)val;
+    uint32_t u = (uint32_t)val, n = 0u;
     char d[12];
-    uint32_t n = 0u;
     do { d[n++] = (char)('0' + (u % 10u)); u /= 10u; } while (u && n < sizeof(d));
     while (n && pos + 1u < cap) dst[pos++] = (uint16_t)(uint8_t)d[--n];
     dst[pos] = 0u;
     return pos;
 }
 
-static uint32_t m3_alloc_slot_ex(uint8_t decor, uint32_t handle, uint32_t group, uint32_t page_id, uint32_t row_id) {
+static int m3_can_recycle(const M3RenderSlot *sl, uint32_t g, uint32_t p) {
+    /* Busy is not proof of retirement. Other pages can stay on the GUI stack. */
+    return sl->mode == M3_SLOT_DECOR ? (sl->group != g || sl->page_id != p)
+                                     : (fx_z63_menu3_handle_retired && fx_z63_menu3_handle_retired(sl->handle));
+}
+static uint32_t m3_alloc_slot_ex(uint8_t mode, uint32_t handle, uint32_t group, uint32_t page_id, uint32_t row_id) {
+    int is_decor = mode == M3_SLOT_DECOR;
     for (uint32_t i = 0u; i < Z63_M3_RENDER_SLOTS; ++i) {
-        if (!s_render[i].in_use || s_render[i].is_stock_decor != decor) continue;
-        if (decor ? (s_render[i].group == group && s_render[i].page_id == page_id && s_render[i].stock_row_id == row_id)
-                  : (s_render[i].handle == handle)) return i;
+        if (!s_render[i].in_use || (s_render[i].mode == M3_SLOT_DECOR) != is_decor) continue;
+        if (is_decor ? (s_render[i].group == group && s_render[i].page_id == page_id && s_render[i].stock_row_id == row_id)
+                     : (s_render[i].handle == handle)) {
+            if (mode == M3_SLOT_GRADE) s_render[i].mode = M3_SLOT_GRADE;
+            return i;
+        }
     }
     for (uint32_t pass = 0u; pass < 2u; ++pass)
         for (uint32_t i = 0u; i < Z63_M3_RENDER_SLOTS; ++i)
-            if (pass ? (s_render[i].group != group || s_render[i].page_id != page_id) : !s_render[i].in_use) {
-                s_render[i].in_use = 1u; s_render[i].is_stock_decor = decor;
-                s_render[i].handle = handle; s_render[i].stock_row_id = row_id;
-                s_render[i].group = group; s_render[i].page_id = page_id;
+            if (pass ? m3_can_recycle(&s_render[i], group, page_id) : !s_render[i].in_use) {
+                s_render[i] = (M3RenderSlot){.in_use = 1u, .mode = mode, .handle = handle, .stock_row_id = row_id, .group = group, .page_id = page_id};
                 return i;
             }
     return UINT32_MAX;
 }
-static uint32_t m3_alloc_render_slot(uint32_t h, uint32_t g, uint32_t p) { return m3_alloc_slot_ex(0u, h, g, p, 0u); }
-static uint32_t m3_alloc_stock_slot(uint32_t g, uint32_t p, uint32_t r) { return m3_alloc_slot_ex(1u, 0u, g, p, r); }
+static uint32_t m3_alloc_render_slot(uint32_t h, uint32_t g, uint32_t p) { return m3_alloc_slot_ex(M3_SLOT_ROW, h, g, p, 0u); }
+static uint32_t m3_alloc_stock_slot(uint32_t g, uint32_t p, uint32_t r) { return m3_alloc_slot_ex(M3_SLOT_DECOR, 0u, g, p, r); }
 
 static M3StockEvSlot *m3_find_stock_ev(uint32_t g, uint32_t p, uint32_t row_id) {
     for (uint32_t i = 0u; i < M3_STOCK_EV_SLOTS; ++i)
@@ -105,15 +109,13 @@ static M3StockEvSlot *m3_find_stock_ev(uint32_t g, uint32_t p, uint32_t row_id) 
             return &s_stock_ev[i];
     return 0;
 }
-
 static M3StockEvSlot *m3_alloc_stock_ev(uint32_t g, uint32_t p, uint32_t row_id) {
     M3StockEvSlot *s = m3_find_stock_ev(g, p, row_id);
     if (s) return s;
-    for (uint32_t i = 0u; i < M3_STOCK_EV_SLOTS; ++i)
-        if (!s_stock_ev[i].in_use) { s = &s_stock_ev[i]; break; }
-    if (!s)
+    for (uint32_t pass = 0u; pass < 2u && !s; ++pass)
         for (uint32_t i = 0u; i < M3_STOCK_EV_SLOTS; ++i)
-            if (s_stock_ev[i].group != g || s_stock_ev[i].page_id != p) { s = &s_stock_ev[i]; break; }
+            if (pass ? (s_stock_ev[i].group != g || s_stock_ev[i].page_id != p) : !s_stock_ev[i].in_use)
+                { s = &s_stock_ev[i]; break; }
     if (!s) return 0;
     memset(s, 0, sizeof(*s));
     s->in_use = 1u; s->group = g; s->page_id = p; s->stock_row_id = row_id;
@@ -158,105 +160,101 @@ static uint32_t m3_stock_cond_sub(void *p) {
         fx_z63_menu3_lookup_row_state(g, pid, rid, &vis, &en) && (!vis || !en))
         return 0u;
     uint32_t tk = 0u, th = 0u; uint64_t tok = 0u;
-    if (!fx_z63_menu3_lookup_subpage || !fx_z63_menu3_lookup_subpage(g, pid, rid, &tk, &th, &tok))
-        return 0u;
     FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
-    if (!fs) return 0u;
-    fs->menu2.own_origin = ident;
-    fs->menu2.own_parent_row = rid;
-    fs->menu2.own_page_owner = 0u;
-    fs->menu2.own_title_id = 0u;
-    fs->menu_page[7] = 0u;
+    if (!fs || !fx_z63_menu3_lookup_subpage || !fx_z63_menu3_lookup_subpage(g, pid, rid, &tk, &th, &tok))
+        return 0u;
+    fs->menu2.own_origin = ident; fs->menu2.own_parent_row = rid;
+    fs->menu2.own_page_owner = 0u; fs->menu2.own_title_id = 0u; fs->menu_page[7] = 0u;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
         const FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
-        if (sl->in_use && sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE && sl->token == tok) {
-            fs->menu2.own_page_owner = sl->owner;
-            fs->menu2.own_title_id = (uint16_t)(Z63_TEXT_M2_BASE + i * Z63_TEXT_M2_STRIDE);
-            break;
-        }
+        if (!sl->in_use || sl->control != FX_Z63_MENU2_CONTROL_SUBPAGE || sl->token != tok) continue;
+        fs->menu2.own_page_owner = sl->owner;
+        fs->menu2.own_title_id = (uint16_t)(Z63_TEXT_M2_BASE + i * Z63_TEXT_M2_STRIDE);
+        break;
     }
     return 1u;
 }
-
-uint32_t fx_z63_m3_proj_collect(uint32_t group, uint32_t page_id, uint32_t parent_row_id,
-                                FxZ63Menu3RenderRow *out, uint32_t cap) {
+uint32_t fx_z63_m3_proj_collect(uint32_t g, uint32_t p, uint32_t pr, FxZ63Menu3RenderRow *out, uint32_t cap) {
     if (!out || !cap) return 0u;
-    if (parent_row_id && fx_z63_menu3_collect_for_parent)
-        return fx_z63_menu3_collect_for_parent(group, page_id, parent_row_id, out, cap);
-    if (fx_z63_menu3_collect_page_slots)
-        return fx_z63_menu3_collect_page_slots(group, page_id, out, cap);
-    if (fx_z63_menu3_collect_inserted)
-        return fx_z63_menu3_collect_inserted(group, page_id, out, cap);
-    return 0u;
+    if (pr && fx_z63_menu3_collect_for_parent) return fx_z63_menu3_collect_for_parent(g, p, pr, out, cap);
+    if (fx_z63_menu3_collect_page_slots) return fx_z63_menu3_collect_page_slots(g, p, out, cap);
+    return fx_z63_menu3_collect_inserted ? fx_z63_menu3_collect_inserted(g, p, out, cap) : 0u;
+}
+uint32_t fx_z63_m3_proj_bind_slot(uint32_t h, uint32_t g, uint32_t p) { return m3_alloc_render_slot(h, g, p); }
+
+/* The three native grade rows are clones of HQ until all of one owner's
+ * choices supply their own text. Never offer three identical HQ labels. */
+int fx_z63_m3_proj_grade_labels(FxNativeRow *rows, uint32_t group_key) {
+    if (!rows || !fx_z63_menu3_lookup_mutex_by_option) return 0;
+    uint64_t token = 0u;
+    uint32_t tid[3];
+    for (uint32_t i = 0; i < 3u; ++i) {
+        FxZ63Menu3RenderRow option;
+        if (!fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE, group_key,
+                                                Z63_VN_FILE_EXTRA_BASE + i, &option) ||
+            !option.visible || !option.enabled || !option.title[0][0] || !option.help[0][0] ||
+            !option.token || (i && option.token != token)) return 0;
+        token = option.token;
+        uint32_t slot = m3_alloc_slot_ex(M3_SLOT_GRADE, option.handle, option.group, option.page_id, 0u);
+        if (slot >= Z63_M3_RENDER_SLOTS) return 0;
+        tid[i] = Z63_TEXT_M3_BASE + slot * Z63_TEXT_M3_STRIDE;
+    }
+    for (uint32_t i = 0; i < 3u; ++i) { rows[i].word[0] = tid[i]; rows[i].word[1] = tid[i] + 1u; }
+    return 1;
 }
 
-uint32_t fx_z63_m3_proj_bind_slot(uint32_t handle, uint32_t group, uint32_t page_id) {
-    return m3_alloc_render_slot(handle, group, page_id);
-}
-
-int fx_z63_m3_proj_is_row(uint32_t row_id) {
-    return row_id >= Z63_ROW_M3_BASE && row_id < Z63_ROW_M3_BASE + Z63_M3_RENDER_SLOTS;
-}
-
+int fx_z63_m3_proj_is_row(uint32_t r) { return r >= Z63_ROW_M3_BASE && r < Z63_ROW_M3_BASE + Z63_M3_RENDER_SLOTS; }
 static uint32_t m3_row_link_kind(const FxZ63Menu3RenderRow *rr) {
-    if (rr->kind == FX_Z63_MENU3_INSERT_ROW && rr->control == 5u) return 1u;
-    if (rr->kind == FX_Z63_MENU3_LIST_EXTEND) return 2u;
-    return 0u;
+    return (rr->kind == FX_Z63_MENU3_INSERT_ROW && rr->control == 5u) ? 1u
+         : (rr->kind == FX_Z63_MENU3_LIST_EXTEND ? 2u : 0u);
 }
-
 uint32_t fx_z63_m3_proj_link(uint32_t row_id) {
     if (!fx_z63_m3_proj_is_row(row_id) || !fx_z63_menu3_get_row) return 0u;
     uint32_t idx = row_id - Z63_ROW_M3_BASE;
-    if (!s_render[idx].in_use || s_render[idx].is_stock_decor) return 0u;
+    if (!s_render[idx].in_use || s_render[idx].mode == M3_SLOT_DECOR) return 0u;
     FxZ63Menu3RenderRow rr;
     return fx_z63_menu3_get_row(s_render[idx].handle, &rr) ? m3_row_link_kind(&rr) : 0u;
 }
-
 int fx_z63_m3_proj_enabled(uint32_t row_id, int *enabled) {
     if (!fx_z63_m3_proj_is_row(row_id) || !enabled) return 0;
     uint32_t idx = row_id - Z63_ROW_M3_BASE;
     *enabled = 0;
-    if (!s_render[idx].in_use || s_render[idx].is_stock_decor) return 1;
-    if (fx_z63_menu3_is_row_active) {
-        int vis = 0;
-        (void)fx_z63_menu3_is_row_active(s_render[idx].handle, &vis, enabled);
-        return vis ? 1 : 0;
-    }
-    if (!fx_z63_menu3_get_row) return 1;
+    if (!s_render[idx].in_use || s_render[idx].mode == M3_SLOT_DECOR) return 1;
+    if (fx_z63_menu3_is_row_active) { int vis = 0; (void)fx_z63_menu3_is_row_active(s_render[idx].handle, &vis, enabled); return vis ? 1 : 0; }
     FxZ63Menu3RenderRow rr;
-    if (fx_z63_menu3_get_row(s_render[idx].handle, &rr))
-        *enabled = rr.visible && rr.enabled &&
-                   (rr.kind != FX_Z63_MENU3_INSERT_ROW || rr.control != 4u);
+    if (fx_z63_menu3_get_row && fx_z63_menu3_get_row(s_render[idx].handle, &rr))
+        *enabled = rr.visible && rr.enabled && (rr.kind == FX_Z63_MENU3_VALUE_SLIDER || rr.control != 4u);
     return 1;
 }
 
 int fx_z63_m3_proj_action(uint32_t row_id) {
     if (!fx_z63_m3_proj_is_row(row_id)) return 0;
     uint32_t idx = row_id - Z63_ROW_M3_BASE;
-    if (!s_render[idx].in_use || s_render[idx].is_stock_decor) return 0;
-    if (fx_z63_menu3_get_row) {
-        FxZ63Menu3RenderRow rr;
-        if (fx_z63_menu3_get_row(s_render[idx].handle, &rr)) {
-            FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
-            if (rr.kind == FX_Z63_MENU3_LIST_EXTEND && fs) {
-                fs->menu2.list_m3_handle = rr.handle;
-                fs->menu2.list_origin = (rr.page_id << 16) | rr.group;
-                fs->menu2.list_page = 0u;
-                fs->menu2.list_parent = 1u;
-                fs->list_built = 0u;
-                return 1;
-            }
-            if (rr.kind == FX_Z63_MENU3_INSERT_ROW && rr.control == 5u && fs) {
-                fs->menu2.own_origin = (rr.page_id << 16) | rr.group;
-                fs->menu2.own_parent_row = 0u;
-                fs->menu2.own_page_owner = rr.owner;
-                fs->menu2.own_title_id = (uint16_t)(Z63_TEXT_M3_BASE + idx * Z63_TEXT_M3_STRIDE);
-                fs->menu_page[7] = 0u;
-            }
-        }
+    const M3RenderSlot *slot = &s_render[idx];
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    const FxNativePage *cur = fx_port_hal()->ui.current_page();
+    if (!slot->in_use || slot->mode != M3_SLOT_ROW || !fs || !cur || !fx_z63_menu3_get_row) return 0;
+    uint32_t origin = cur == &fs->own_menu.page ? fs->menu2.own_origin : cur->identity;
+    FxZ63Menu3RenderRow rr;
+    if (origin != ((slot->page_id << 16) | slot->group) ||
+        !fx_z63_menu3_get_row(slot->handle, &rr) ||
+        rr.group != slot->group || rr.page_id != slot->page_id) return 0;
+    if (rr.kind == FX_Z63_MENU3_LIST_EXTEND) {
+        int vis = 0, en = 0;
+        if (!fx_z63_menu3_is_row_active || !fx_z63_menu3_is_row_active(slot->handle, &vis, &en) ||
+            !vis || !en) return 0;
+        fs->menu2.list_m3_handle = rr.handle; fs->menu2.list_origin = origin;
+        fs->menu2.list_page = 0u; fs->menu2.list_parent = 1u; fs->list_built = 0u;
+        return 1;
     }
-    return fx_z63_menu3_dispatch_row_action
-        ? fx_z63_menu3_dispatch_row_action(s_render[idx].handle) : 0;
+    if (!fx_z63_menu3_dispatch_row_action || !fx_z63_menu3_dispatch_row_action(slot->handle)) return 0;
+    if (rr.kind == FX_Z63_MENU3_INSERT_ROW && rr.control == 5u) {
+        fs->menu2.own_origin = origin; fs->menu2.own_parent_row = 0u;
+        fs->menu2.own_page_owner = rr.owner;
+        fs->menu2.own_title_id = (uint16_t)(Z63_TEXT_M3_BASE + idx * Z63_TEXT_M3_STRIDE);
+        fs->menu_page[7] = 0u;
+    }
+    return 1;
 }
 
 static void m3_append_badge(uint16_t *buf, uint32_t *pos, uint32_t g, uint32_t p, uint32_t row_id) {
@@ -269,6 +267,33 @@ static void m3_append_badge(uint16_t *buf, uint32_t *pos, uint32_t g, uint32_t p
     }
 }
 
+static void m3_format_row_label(const FxZ63Menu3RenderRow *rr, uint32_t li, uint8_t mode, uint16_t *buf) {
+    const uint16_t *t = rr->title[li][0] ? rr->title[li] : rr->title[0];
+    uint32_t pos = m3_append_u16(buf, 64u, 0u, t);
+    if (mode == M3_SLOT_GRADE) return;
+    if (rr->kind == FX_Z63_MENU3_VALUE_SLIDER) {
+        pos = m3_append_u16(buf, 64u, pos, u": ");
+        pos = m3_append_i32(buf, 64u, pos, rr->value);
+        if (rr->unit[0]) pos = m3_append_u16(buf, 64u, pos, rr->unit);
+    } else if (rr->kind == FX_Z63_MENU3_MUTEX_OPTION) {
+        m3_append_badge(buf, &pos, rr->group, rr->page_id, rr->position);
+        if (rr->active) pos = m3_append_u16(buf, 64u, pos, li ? u" [已選]" : u" [已选]");
+        return;
+    } else if (rr->kind == FX_Z63_MENU3_LIST_EXTEND) {
+        pos = m3_append_u16(buf, 64u, pos, u" (");
+        pos = m3_append_i32(buf, 64u, pos, (int32_t)rr->option_count);
+        pos = m3_append_u16(buf, 64u, pos, u")");
+    } else if (rr->control == 1u) {
+        pos = m3_append_u16(buf, 64u, pos, u": ");
+        pos = m3_append_u16(buf, 64u, pos, rr->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
+    } else if ((rr->control == 2u || rr->control == 6u || rr->control == 4u) &&
+               (uint32_t)rr->value < rr->option_count && rr->options[rr->value][0]) {
+        pos = m3_append_u16(buf, 64u, pos, u": ");
+        pos = m3_append_u16(buf, 64u, pos, rr->options[rr->value]);
+    }
+    m3_append_badge(buf, &pos, rr->group, rr->page_id, rr->anchor_row_id);
+}
+
 int fx_z63_m3_proj_resolve_text(uint32_t off, uint32_t li,
                                 const uint16_t **text, uint32_t *bytes) {
     if (off < Z63_TEXT_M3_OFFSET ||
@@ -277,53 +302,31 @@ int fx_z63_m3_proj_resolve_text(uint32_t off, uint32_t li,
     uint32_t idx = (off - Z63_TEXT_M3_OFFSET) / Z63_TEXT_M3_STRIDE;
     uint32_t sub = (off - Z63_TEXT_M3_OFFSET) % Z63_TEXT_M3_STRIDE;
     if (!s_render[idx].in_use) { *text = u""; *bytes = 0u; return 1; }
-    uint16_t *buf = s_render[idx].buf;
-    if (s_render[idx].is_stock_decor) {
+    M3RenderSlot *sl = &s_render[idx];
+    if (sl->mode == M3_SLOT_DECOR) {
         const uint16_t *t = 0, *h = 0;
         if (!fx_z63_menu3_lookup_text_override ||
-            !fx_z63_menu3_lookup_text_override(s_render[idx].group, s_render[idx].page_id,
-                                               s_render[idx].stock_row_id, li, &t, &h)) {
-            *text = u""; *bytes = 0u; return 1;
-        }
+            !fx_z63_menu3_lookup_text_override(sl->group, sl->page_id, sl->stock_row_id, li, &t, &h))
+            { *text = u""; *bytes = 0u; return 1; }
         if (sub == 1u) {
-            const uint16_t *src = (h && h[0]) ? h : u"";
-            *text = src; *bytes = m3_u16_len(src) * 2u; return 1;
+            uint32_t n = m3_append_u16(sl->help, FX_Z63_MENU3_HELP_UTF16, 0u, h ? h : u"");
+            *text = sl->help; *bytes = n * 2u; return 1;
         }
-        uint32_t pos = m3_append_u16(buf, 64u, 0u, (t && t[0]) ? t : u"");
-        m3_append_badge(buf, &pos, s_render[idx].group, s_render[idx].page_id, s_render[idx].stock_row_id);
-        *text = buf; *bytes = m3_u16_len(buf) * 2u; return 1;
+        uint32_t pos = m3_append_u16(sl->buf, 64u, 0u, t ? t : u"");
+        m3_append_badge(sl->buf, &pos, sl->group, sl->page_id, sl->stock_row_id);
+        *text = sl->buf; *bytes = m3_u16_len(sl->buf) * 2u; return 1;
     }
-    if (!fx_z63_menu3_get_row) { *text = u""; *bytes = 0u; return 1; }
     FxZ63Menu3RenderRow rr;
-    if (!fx_z63_menu3_get_row(s_render[idx].handle, &rr)) { *text = u""; *bytes = 0u; return 1; }
+    if (!fx_z63_menu3_get_row || !fx_z63_menu3_get_row(sl->handle, &rr))
+        { *text = u""; *bytes = 0u; return 1; }
     if (sub == 1u) {
+        /* rr is a stack snapshot. The renderer consumes the text after return. */
         const uint16_t *h = rr.help[li][0] ? rr.help[li] : rr.help[0];
-        *text = h; *bytes = m3_u16_len(h) * 2u; return 1;
+        uint32_t n = m3_append_u16(sl->help, FX_Z63_MENU3_HELP_UTF16, 0u, h);
+        *text = sl->help; *bytes = n * 2u; return 1;
     }
-    const uint16_t *t = rr.title[li][0] ? rr.title[li] : rr.title[0];
-    uint32_t pos = m3_append_u16(buf, 64u, 0u, t);
-    if (rr.kind == FX_Z63_MENU3_VALUE_SLIDER) {
-        pos = m3_append_u16(buf, 64u, pos, u": ");
-        pos = m3_append_i32(buf, 64u, pos, rr.value);
-        if (rr.unit[0]) pos = m3_append_u16(buf, 64u, pos, rr.unit);
-    } else if (rr.kind == FX_Z63_MENU3_MUTEX_OPTION) {
-        m3_append_badge(buf, &pos, rr.group, rr.page_id, rr.position);
-        if (rr.active) pos = m3_append_u16(buf, 64u, pos, li ? u" [已選]" : u" [已选]");
-    } else if (rr.kind == FX_Z63_MENU3_LIST_EXTEND) {
-        pos = m3_append_u16(buf, 64u, pos, u" (");
-        pos = m3_append_i32(buf, 64u, pos, (int32_t)rr.option_count);
-        pos = m3_append_u16(buf, 64u, pos, u")");
-    } else if (rr.control == 1u) {
-        pos = m3_append_u16(buf, 64u, pos, u": ");
-        pos = m3_append_u16(buf, 64u, pos, rr.value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
-    } else if ((rr.control == 2u || rr.control == 6u || rr.control == 4u) &&
-               (uint32_t)rr.value < rr.option_count && rr.options[rr.value][0]) {
-        pos = m3_append_u16(buf, 64u, pos, u": ");
-        pos = m3_append_u16(buf, 64u, pos, rr.options[rr.value]);
-    }
-    if (rr.kind != FX_Z63_MENU3_MUTEX_OPTION)
-        m3_append_badge(buf, &pos, rr.group, rr.page_id, rr.anchor_row_id);
-    *text = buf; *bytes = m3_u16_len(buf) * 2u;
+    m3_format_row_label(&rr, li, sl->mode, sl->buf);
+    *text = sl->buf; *bytes = m3_u16_len(sl->buf) * 2u;
     return 1;
 }
 
@@ -340,13 +343,9 @@ void fx_z63_m3_proj_notify_page(uint32_t group, uint32_t page_id, int enter) {
     }
 }
 
-int fx_z63_m3_proj_has_content(uint32_t group, uint32_t page_id) {
-    return fx_z63_menu3_has_page_content ? fx_z63_menu3_has_page_content(group, page_id) : 0;
-}
-
-int fx_z63_m3_proj_has_parent_cond(uint32_t group, uint32_t page_id) {
-    return fx_z63_menu3_has_parent_cond ? fx_z63_menu3_has_parent_cond(group, page_id) : 0;
-}
+int fx_z63_m3_proj_has_content(uint32_t g, uint32_t p) { return fx_z63_menu3_has_page_content ? fx_z63_menu3_has_page_content(g, p) : 0; }
+int fx_z63_m3_proj_has_parent_cond(uint32_t g, uint32_t p) { return fx_z63_menu3_has_parent_cond ? fx_z63_menu3_has_parent_cond(g, p) : 0; }
+uint32_t fx_z63_m3_proj_take_dirty(void) { return fx_z63_menu3_take_dirty ? fx_z63_menu3_take_dirty() : 0u; }
 
 void fx_z63_m3_proj_apply_stock_state(FxNativePage *page, uint32_t group, uint32_t page_id) {
     const FxPortHal *hal = fx_port_hal();
@@ -377,16 +376,11 @@ void fx_z63_m3_proj_tick_shortcuts(uint8_t *prev) {
     *prev = (uint8_t)down;
 }
 
-uint32_t fx_z63_m3_proj_take_dirty(void) {
-    return fx_z63_menu3_take_dirty ? fx_z63_menu3_take_dirty() : 0u;
-}
-
 static int m3_row_exists(const FxNativeRow *rows, uint32_t total, uint32_t row_id) {
     for (uint32_t i = 0u; i < total; ++i)
         if (rows[i].word[6] == row_id) return 1;
     return 0;
 }
-
 static int m3_is_sel_event(uint32_t ev, const FxNativeMenuProfile *profile) {
     if (!profile) return 0;
     for (uint32_t k = 0u; k < 4u; ++k)
@@ -401,8 +395,7 @@ static uintptr_t m3_wrap_stock_events(uint32_t g, uint32_t p, uint32_t row_id,
     M3StockEvSlot *st = m3_alloc_stock_ev(g, p, row_id);
     if (!st) return src_ev;
     const FxNativeEvent *orig = (const FxNativeEvent *)src_ev;
-    uint32_t n = 0u;
-    while (n < FX_NATIVE_EVENTS) {
+    for (uint32_t n = 0u; n < FX_NATIVE_EVENTS; ++n) {
         st->wrapped[n] = orig[n];
         uint32_t ev = (uint32_t)(orig[n].event & 0xffffu);
         if (ev == profile->terminal) break;
@@ -416,60 +409,14 @@ static uintptr_t m3_wrap_stock_events(uint32_t g, uint32_t p, uint32_t row_id,
             if (!st->orig_cond_sel) st->orig_cond_sel = orig[n].condition;
             st->wrapped[n].condition = (uintptr_t)m3_stock_cond_sel;
         }
-        ++n;
     }
     return (uintptr_t)st->wrapped;
 }
 
-uint32_t fx_z63_m3_proj_splice_rows(uint32_t group, uint32_t id, uint32_t parent_row,
-                                    const FxNativeRow *tmpl, FxNativeRow *dst_rows,
-                                    uintptr_t *dst_events, uint32_t *total_io, uint32_t cap,
-                                    const FxNativeMenuProfile *profile, uintptr_t handlers[3],
-                                    uint32_t base_n) {
-    if (!tmpl || !dst_rows || !dst_events || !total_io || !handlers) return 0u;
-    uint32_t total = *total_io;
-    FxZ63Menu3RenderRow m3_rows[12];
-    uint32_t n = fx_z63_m3_proj_collect(group, id, parent_row, m3_rows, 12u);
-    uint32_t m3_opt_ids[12];
-    uint32_t m3_opt_n = 0u;
-    uint32_t placed = 0u;
-    for (uint32_t i = 0u; i < n && total < cap; ++i) {
-        const FxZ63Menu3RenderRow *rr = &m3_rows[i];
-        /* Native override pages (e.g. 0x116/0x117) already hold pre-built MUTEX rows. */
-        if (rr->kind == FX_Z63_MENU3_MUTEX_OPTION && rr->position) {
-            if (m3_opt_n < 12u) m3_opt_ids[m3_opt_n++] = rr->position;
-            if (m3_row_exists(dst_rows, total, rr->position)) continue;
-        }
-        uint32_t rs = m3_alloc_render_slot(rr->handle, group, id);
-        if (rs >= Z63_M3_RENDER_SLOTS) continue;
-        uint32_t link = m3_row_link_kind(rr);
-        FxNativeRow r = *tmpl;
-        r.word[0] = Z63_TEXT_M3_BASE + rs * Z63_TEXT_M3_STRIDE;
-        r.word[1] = r.word[0] + 1u;
-        r.word[2] = 65535u;
-        r.word[4] = (r.word[4] & ~0xc1u) | (link ? 0x40u : 0u);
-        r.word[6] = Z63_ROW_M3_BASE + rs;
-        uint32_t pos = total;
-        int anchored = (rr->kind == FX_Z63_MENU3_INSERT_ROW || rr->kind == FX_Z63_MENU3_VALUE_SLIDER) &&
-                       (rr->position == FX_Z63_M3_POS_BEFORE || rr->position == FX_Z63_M3_POS_AFTER) &&
-                       rr->anchor_row_id != 0u;
-        if (anchored) {
-            for (uint32_t j = 0u; j < total; ++j) {
-                if (dst_rows[j].word[6] == rr->anchor_row_id) {
-                    pos = (rr->position == FX_Z63_M3_POS_BEFORE) ? j : (j + 1u);
-                    break;
-                }
-            }
-        }
-        if (pos < total) {
-            memmove(&dst_rows[pos + 1u], &dst_rows[pos], (total - pos) * sizeof(FxNativeRow));
-            memmove(&dst_events[pos + 1u], &dst_events[pos], (total - pos) * sizeof(uintptr_t));
-        }
-        dst_rows[pos] = r;
-        dst_events[pos] = handlers[link];
-        ++total;
-        ++placed;
-    }
+static void m3_decorate_stock_rows(uint32_t group, uint32_t id, FxNativeRow *dst_rows,
+                                   uintptr_t *dst_events, uint32_t total,
+                                   const uint32_t *m3_opt_ids, uint32_t m3_opt_n,
+                                   const FxNativeMenuProfile *profile) {
     int has_mutex = fx_z63_menu3_has_mutex_on_page ? fx_z63_menu3_has_mutex_on_page(group, id) : 0;
     for (uint32_t i = 0u; i < total; ++i) {
         uint32_t rid = dst_rows[i].word[6];
@@ -477,7 +424,6 @@ uint32_t fx_z63_m3_proj_splice_rows(uint32_t group, uint32_t id, uint32_t parent
         int is_m3_opt = 0;
         for (uint32_t j = 0u; j < m3_opt_n; ++j)
             if (m3_opt_ids[j] == rid) { is_m3_opt = 1; break; }
-        (void)base_n;
         const uint16_t *t = 0, *h = 0;
         if (fx_z63_menu3_lookup_text_override &&
             fx_z63_menu3_lookup_text_override(group, id, rid, 0u, &t, &h)) {
@@ -488,16 +434,65 @@ uint32_t fx_z63_m3_proj_splice_rows(uint32_t group, uint32_t id, uint32_t parent
             }
         }
         int vis = 1, en = 1;
-        int has_state = fx_z63_menu3_lookup_row_state
-            ? fx_z63_menu3_lookup_row_state(group, id, rid, &vis, &en) : 0;
+        int has_state = fx_z63_menu3_lookup_row_state &&
+                        fx_z63_menu3_lookup_row_state(group, id, rid, &vis, &en);
         uint32_t tk = 0u, th = 0u; uint64_t tok = 0u;
-        int has_sub = fx_z63_menu3_lookup_subpage
-            ? fx_z63_menu3_lookup_subpage(group, id, rid, &tk, &th, &tok) : 0;
+        int has_sub = fx_z63_menu3_lookup_subpage &&
+                      fx_z63_menu3_lookup_subpage(group, id, rid, &tk, &th, &tok);
         int wrap_mutex = has_mutex && !is_m3_opt;
         if (wrap_mutex || has_state || has_sub)
             dst_events[i] = m3_wrap_stock_events(group, id, rid, dst_events[i],
                                                  wrap_mutex, has_state, has_sub, profile);
     }
+}
+
+static uint32_t m3_find_splice_pos(const FxZ63Menu3RenderRow *rr, const FxNativeRow *dst_rows,
+                                   uint32_t total, int preserve_base) {
+    if (preserve_base || !rr->anchor_row_id ||
+        (rr->kind != FX_Z63_MENU3_INSERT_ROW && rr->kind != FX_Z63_MENU3_VALUE_SLIDER) ||
+        (rr->position != FX_Z63_M3_POS_BEFORE && rr->position != FX_Z63_M3_POS_AFTER))
+        return total;
+    for (uint32_t j = 0u; j < total; ++j)
+        if (dst_rows[j].word[6] == rr->anchor_row_id)
+            return (rr->position == FX_Z63_M3_POS_BEFORE) ? j : (j + 1u);
+    return total;
+}
+
+uint32_t fx_z63_m3_proj_splice_rows(uint32_t group, uint32_t id,
+                                    const FxNativeRow *tmpl, FxNativeRow *dst_rows,
+                                    uintptr_t *dst_events, uint32_t *total_io, uint32_t cap,
+                                    const FxNativeMenuProfile *profile, uintptr_t handlers[3],
+                                    int preserve_base) {
+    if (!tmpl || !dst_rows || !dst_events || !total_io || !handlers) return 0u;
+    uint32_t total = *total_io, m3_opt_ids[12], m3_opt_n = 0u, placed = 0u;
+    FxZ63Menu3RenderRow m3_rows[12];
+    uint32_t n = fx_z63_m3_proj_collect(group, id, 0u, m3_rows, 12u);
+    for (uint32_t i = 0u; i < n && total < cap; ++i) {
+        const FxZ63Menu3RenderRow *rr = &m3_rows[i];
+        /* Override pages (e.g. 0x116/0x117) already hold pre-built MUTEX rows. */
+        if (rr->kind == FX_Z63_MENU3_MUTEX_OPTION && rr->position) {
+            if (m3_opt_n < 12u) m3_opt_ids[m3_opt_n++] = rr->position;
+            if (m3_row_exists(dst_rows, total, rr->position)) continue;
+        }
+        uint32_t rs = m3_alloc_render_slot(rr->handle, group, id);
+        if (rs >= Z63_M3_RENDER_SLOTS) continue;
+        uint32_t link = m3_row_link_kind(rr);
+        FxNativeRow r = *tmpl;
+        r.word[0] = Z63_TEXT_M3_BASE + rs * Z63_TEXT_M3_STRIDE;
+        r.word[1] = r.word[0] + 1u; r.word[2] = 65535u;
+        r.word[4] = (r.word[4] & ~0xc1u) | (link ? 0x40u : 0u);
+        r.word[6] = Z63_ROW_M3_BASE + rs;
+        uint32_t pos = m3_find_splice_pos(rr, dst_rows, total, preserve_base);
+        if (pos < total) {
+            memmove(&dst_rows[pos + 1u], &dst_rows[pos], (total - pos) * sizeof(FxNativeRow));
+            memmove(&dst_events[pos + 1u], &dst_events[pos], (total - pos) * sizeof(uintptr_t));
+        }
+        dst_rows[pos] = r; dst_events[pos] = handlers[link];
+        ++total; ++placed;
+    }
+    /* Never wrap base events on native override pages (vn_owns memcmp contract). */
+    if (!preserve_base)
+        m3_decorate_stock_rows(group, id, dst_rows, dst_events, total, m3_opt_ids, m3_opt_n, profile);
     *total_io = total;
     return placed;
 }
@@ -517,15 +512,12 @@ uint32_t fx_z63_m3_proj_list_label(uint32_t handle, uint32_t item,
                                    const uint16_t **text, uint32_t *bytes) {
     if (!fx_z63_menu3_list_label_at || !text || !bytes) return 0u;
     const uint16_t *s = fx_z63_menu3_list_label_at(handle, item);
-    *text = s ? s : u"";
-    *bytes = m3_u16_len(*text) * 2u;
+    *text = s ? s : u""; *bytes = m3_u16_len(*text) * 2u;
     return 1u;
 }
-
 int fx_z63_m3_proj_list_meta(uint32_t handle, uint32_t *total, uint32_t *selected) {
     return fx_z63_menu3_get_list_meta ? fx_z63_menu3_get_list_meta(handle, total, selected) : 0;
 }
-
 int fx_z63_m3_proj_list_pick(uint32_t handle, uint32_t item) {
     return fx_z63_menu3_pick_list_item ? fx_z63_menu3_pick_list_item(handle, item) : 0;
 }
