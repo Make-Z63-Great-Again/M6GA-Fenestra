@@ -1,6 +1,7 @@
 /* Z6III C2.01 z63.menu v1/v2 self-declared row registry and event queue.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "native_menus/menu3_registry.h"
 #include "module_services/port_abi/port_nlog_nr.h"
 #include "fenestra_memory.h"
 
@@ -467,6 +468,9 @@ static FxResult menu2_call(FxZ63FeatureState *fs, FxPlatformOwner *owner,
     return FX_ARGUMENT;
 }
 
+#pragma weak fx_z63_menu3_call
+#pragma weak fx_z63_menu3_detach_token
+
 FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                               const FxServiceRequest *q, FxServiceReply *a) {
@@ -482,11 +486,14 @@ FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
             atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
             menu2_unlock(&fs->menu2);
         }
+        if (fx_z63_menu3_detach_token) fx_z63_menu3_detach_token(token);
         *cookie = 0u;
         return FX_OK;
     }
     if (op != FX_RESOURCE_CALL || !q || !a || !*cookie || !fs) return FX_STATE;
     uint32_t cmd = (uint32_t)q->arg[2];
+    if ((cmd >> 8) == FX_Z63_MENU3_VERSION)
+        return fx_z63_menu3_call ? fx_z63_menu3_call(owner, token, cmd & 0xffu, q, a) : FX_CAPABILITY;
     if ((cmd >> 8) == FX_Z63_MENU2_VERSION)
         return menu2_call(fs, owner, token, cmd & 0xffu, q, a);
     /* v1 compatibility stub */

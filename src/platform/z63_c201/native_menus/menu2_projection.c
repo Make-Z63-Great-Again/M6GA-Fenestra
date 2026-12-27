@@ -1,4 +1,5 @@
 #include "menu2_projection.h"
+#include "menu3_registry.h"
 #include "../module_services/port_abi/port_nlog_nr.h"
 #include "native_page_override.h"
 #include "photo_native_pages_addrs.h"
@@ -69,6 +70,7 @@ static int native_map_index(uint32_t page_id) {
 /* The intermediate Core link has no module services. */
 #pragma weak fx_z63_nlog_nr_menu_level
 #pragma weak fx_z63_nlog_nr_apply
+#pragma weak fx_z63_menu3_lookup_subpage
 
 static int nr_choice(const FxZ63Menu2Slot *sl) {
     return sl->gate_code == Z63_FEATURE_NLOG_NR && sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE &&
@@ -475,6 +477,21 @@ int fx_z63_bind_tone_lut_own_page(FxZ63FeatureState *fs, const FxNativePage *cur
     }
     if (!linked) return 0;
     fs->menu2.own_origin = cur->identity;
+    uint32_t row_id = ((const FxNativeRow *)d->rows)[row].word[6];
+    uint32_t tk = 0u, th = 0u;
+    uint64_t tok = 0u;
+    if (fx_z63_menu3_lookup_subpage &&
+        fx_z63_menu3_lookup_subpage(cur->identity & 0xffffu, cur->identity >> 16,
+                                    row_id, &tk, &th, &tok)) {
+        for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
+            const FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
+            if (sl->in_use && sl->token == tok && sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) {
+                fs->menu2.own_page_owner = sl->owner;
+                fs->menu2.own_title_id = Z63_TEXT_M2_BASE + i * Z63_TEXT_M2_STRIDE;
+                return 1;
+            }
+        }
+    }
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
         const FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
         if (sl->in_use && sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE &&

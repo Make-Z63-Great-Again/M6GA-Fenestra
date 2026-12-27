@@ -198,6 +198,7 @@ void fx_z63_log_display_reset(void)
 
 #include "video_color_internal.h"
 #include "../native_menus/video_native_pages.h"
+#include "../native_menus/menu3_registry.h"
 
 /* Native 0x117 Tone Mode callbacks (S-Log3 / Log3G10 beside N-Log). */
 static uint32_t s_vn_text_slog3;
@@ -309,10 +310,32 @@ static void vn_tone_logs_refresh_view(void *owner, uint32_t file_type)
 
 __attribute__((weak)) extern void fx_z63_video_native_set_callbacks(
     const FxZ63VideoNativeCallbacks *cbs);
+__attribute__((weak)) extern void fx_z63_menu3_set_providers(
+    FxZ63Menu3FactsFn facts_fn, FxZ63Menu3GateFn gate_fn);
+
+static int m3_read_facts(FxZ63Menu3Facts *out)
+{
+    if (!out) return 0;
+    memset(out, 0, sizeof(*out));
+    out->master_on = (uint32_t)(fx_z63_port_master_on() != 0);
+    out->recording_active = (uint32_t)(fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE);
+    out->video_file_type = vn_tone_get_setting(FX_Z63_TONE_KEY_FILE_TYPE);
+    out->video_tone = vn_tone_get_setting(
+        out->video_file_type == FX_Z63_VIDEO_COLOR_FILE_H265_10
+            ? FX_Z63_TONE_KEY_TONE_H265 : FX_Z63_TONE_KEY_TONE_PRORES);
+    return 1;
+}
+
+static int m3_read_gate(uint32_t code)
+{
+    return video_feature_on(code);
+}
 
 void fx_z63_video_color_bind_native(uint32_t text_slog3, uint32_t text_log3g10,
                                     uint32_t text_help)
 {
+    if (fx_z63_menu3_set_providers)
+        fx_z63_menu3_set_providers(m3_read_facts, m3_read_gate);
     if (!fx_z63_video_native_set_callbacks)
         return;
     s_vn_text_slog3 = text_slog3;
