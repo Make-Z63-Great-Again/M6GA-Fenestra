@@ -50,9 +50,11 @@ class RecorderReplay(unittest.TestCase):
                                                      flags=['--undefined=' + name for name in symbols])
 
     def setUp(self):
-        self.assertLessEqual(self.pie['total_mem_bytes'], 0xf000)
+        # The rate fixture also links the native menu registry and its .bss.
+        extent = getattr(self, 'pie_extent', 0x10000)
+        self.assertLessEqual(self.pie['total_mem_bytes'], extent - 4096)
         self.cpu = u = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
-        u.mem_map(PIE, 0x10000)
+        u.mem_map(PIE, extent)
         u.mem_write(PIE, self.pie['image'])
         for offset in self.pie['relocs']:  # service descriptors contain pointers to their handlers
             value, = struct.unpack_from('<Q', self.pie['image'], offset)

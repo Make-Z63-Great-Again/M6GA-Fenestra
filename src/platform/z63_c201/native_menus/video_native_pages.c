@@ -17,6 +17,7 @@
 #define Z63_VN_M3_GROUP_SINGLE 2u
 #define Z63_VN_M3_GROUP_LOGS   1u
 
+__attribute__((weak)) extern int fx_z63_m3_proj_grade_labels(FxNativeRow *rows, uint32_t group_key);
 #pragma weak fx_z63_menu3_has_page_content
 #pragma weak fx_z63_menu3_lookup_mutex_by_option
 #pragma weak fx_z63_menu3_dispatch_mutex_pick
@@ -81,14 +82,8 @@ static uint32_t vn_file_type(void *owner) {
 
 static int vn_grades_avail(void *owner) {
     if (s_vn_cbs.grades_available && s_vn_cbs.grades_available(owner) != 0) return 1;
-    if (fx_z63_menu3_lookup_mutex_by_option) {
-        for (uint32_t i = 0u; i < 3u; ++i)
-            if (fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
-                                                    Z63_VN_M3_GROUP_GRADES,
-                                                    Z63_VN_FILE_EXTRA_BASE + i, 0))
-                return 1;
-    }
-    return 0;
+    return fx_z63_m3_proj_grade_labels &&
+           fx_z63_m3_proj_grade_labels(&s_vn.files.rows[4], Z63_VN_M3_GROUP_GRADES);
 }
 
 static int vn_single_avail(void *owner) {
@@ -180,17 +175,17 @@ static void vn_move(FxNativePage **nav) {
 static uint64_t vn_file_entry(FxNativePage *p) {
     void *owner = s_vn.active_owner;
     vn_sync_file_texts(owner);
+    int grades = vn_grades_avail(owner);
     if (fx_z63_menu3_notify_page)
         fx_z63_menu3_notify_page(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE, 1);
     uint64_t r = fxi_vn_stock_file_entry(p);
-    int grades = vn_grades_avail(owner);
     int single = vn_single_avail(owner);
     for (unsigned i = 4u; i <= 6u; ++i) {
         int vis = grades, en = grades;
         if (fx_z63_menu3_lookup_row_state)
             (void)fx_z63_menu3_lookup_row_state(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
                                                 Z63_VN_FILE_EXTRA_BASE + (i - 4u), &vis, &en);
-        fxi_vn_stock_row_state((uintptr_t)p, i, (vis && en) ? 0u : 1u);
+        fxi_vn_stock_row_state((uintptr_t)p, i, (grades && vis && en) ? 0u : 1u);
     }
     fxi_vn_stock_row_state((uintptr_t)p, 13u, single ? 0u : 1u);
     if (grades && vn_file_type(owner) == 4u && s_vn_cbs.grades_current) {
@@ -199,7 +194,7 @@ static uint64_t vn_file_entry(FxNativePage *p) {
             (void)fxi_vn_stock_mark(p, Z63_VN_STOCK_PR_HQ, 0u);
             r = fxi_vn_stock_mark(p, Z63_VN_FILE_EXTRA_BASE + grade - 1u, 1u);
         }
-    } else if (grades && fx_z63_menu3_active_mutex) {
+    } else if (grades && vn_file_type(owner) == 4u && fx_z63_menu3_active_mutex) {
         uint32_t opt = fx_z63_menu3_active_mutex(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
                                                  Z63_VN_M3_GROUP_GRADES);
         if (opt >= Z63_VN_FILE_EXTRA_BASE && opt < Z63_VN_FILE_EXTRA_BASE + 3u) {
@@ -218,6 +213,7 @@ static void vn_file_pick(FxNativePage **nav) {
         vn_master_on(owner) && !vn_record_busy(owner)) {
         uint32_t row = fx_native_page_row_index(*nav);
         int grade = (row == 3u) ? 0 : ((row >= 4u && row <= 6u) ? (int)(row - 3u) : -1);
+        if (grade > 0 && !vn_grades_avail(owner)) return;
         if (fx_z63_menu3_dispatch_mutex_pick) {
             if (row == 3u)
                 (void)fx_z63_menu3_dispatch_mutex_pick(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,

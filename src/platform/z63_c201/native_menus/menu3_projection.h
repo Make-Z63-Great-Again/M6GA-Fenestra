@@ -7,6 +7,7 @@
 uint32_t fx_z63_m3_proj_collect(uint32_t group, uint32_t page_id, uint32_t parent_row_id,
                                 FxZ63Menu3RenderRow *out, uint32_t cap);
 uint32_t fx_z63_m3_proj_bind_slot(uint32_t handle, uint32_t group, uint32_t page_id);
+int fx_z63_m3_proj_grade_labels(FxNativeRow *rows, uint32_t group_key);
 int fx_z63_m3_proj_is_row(uint32_t row_id);
 int fx_z63_m3_proj_enabled(uint32_t row_id, int *enabled);
 int fx_z63_m3_proj_action(uint32_t row_id);

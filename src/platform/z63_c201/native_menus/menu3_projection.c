@@ -6,6 +6,7 @@
 #include "video_native_pages_addrs.h"
 #include "fenestra_memory.h"
 
+#pragma weak fx_z63_menu3_lookup_mutex_by_option
 #pragma weak fx_z63_menu3_collect_inserted
 #pragma weak fx_z63_menu3_collect_page_slots
 #pragma weak fx_z63_menu3_collect_for_parent
@@ -29,6 +30,7 @@ typedef struct {
     uint32_t page_id;
     uint32_t in_use;
     uint16_t buf[64];
+    uint16_t help[FX_Z63_MENU3_HELP_UTF16];
 } M3RenderSlot;
 
 static M3RenderSlot s_render[Z63_M3_RENDER_SLOTS];
@@ -64,7 +66,9 @@ static uint32_t m3_alloc_render_slot(uint32_t handle, uint32_t group, uint32_t p
         }
     }
     for (uint32_t i = 0u; i < Z63_M3_RENDER_SLOTS; ++i) {
-        if (s_render[i].group != group || s_render[i].page_id != page_id) {
+        FxZ63Menu3RenderRow old;
+        if (s_render[i].group != group || s_render[i].page_id != page_id ||
+            (fx_z63_menu3_get_row && !fx_z63_menu3_get_row(s_render[i].handle, &old))) {
             s_render[i].in_use = 1u;
             s_render[i].handle = handle;
             s_render[i].group = group;
@@ -89,6 +93,30 @@ uint32_t fx_z63_m3_proj_collect(uint32_t group, uint32_t page_id, uint32_t paren
 
 uint32_t fx_z63_m3_proj_bind_slot(uint32_t handle, uint32_t group, uint32_t page_id) {
     return m3_alloc_render_slot(handle, group, page_id);
+}
+
+/* The three native grade rows are clones of HQ until all of one owner's
+ * choices supply their own text. Never offer three identical HQ labels. */
+int fx_z63_m3_proj_grade_labels(FxNativeRow *rows, uint32_t group_key) {
+    if (!rows || !fx_z63_menu3_lookup_mutex_by_option) return 0;
+    uint64_t token = 0u;
+    uint32_t tid[3];
+    for (uint32_t i = 0; i < 3u; ++i) {
+        FxZ63Menu3RenderRow option;
+        if (!fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE, group_key,
+                                                Z63_VN_FILE_EXTRA_BASE + i, &option) ||
+            !option.visible || !option.enabled || !option.title[0][0] || !option.help[0][0] ||
+            !option.token || (i && option.token != token)) return 0;
+        token = option.token;
+        uint32_t slot = m3_alloc_render_slot(option.handle, option.group, option.page_id);
+        if (slot >= Z63_M3_RENDER_SLOTS) return 0;
+        tid[i] = Z63_TEXT_M3_BASE + slot * Z63_TEXT_M3_STRIDE;
+    }
+    for (uint32_t i = 0; i < 3u; ++i) {
+        rows[i].word[0] = tid[i];
+        rows[i].word[1] = tid[i] + 1u;
+    }
+    return 1;
 }
 
 int fx_z63_m3_proj_is_row(uint32_t row_id) {
@@ -149,9 +177,10 @@ int fx_z63_m3_proj_resolve_text(uint32_t off, uint32_t li,
     }
     if (sub == 1u) {
         const uint16_t *h = rr.help[li][0] ? rr.help[li] : rr.help[0];
-        uint32_t n = 0u;
-        while (h[n]) ++n;
-        *text = h; *bytes = n * 2u;
+        /* rr is a stack snapshot. The renderer consumes the text after return. */
+        uint16_t *help = s_render[idx].help;
+        uint32_t n = m3_append_u16(help, FX_Z63_MENU3_HELP_UTF16, 0u, h);
+        *text = help; *bytes = n * 2u;
         return 1;
     }
     uint16_t *buf = s_render[idx].buf;

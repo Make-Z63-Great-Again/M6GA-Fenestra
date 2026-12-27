@@ -81,6 +81,19 @@ int main(void) {
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_STOCK_SELECT && ev.value == 1u); /* KEEP_GATE */
 
+    /* A preference restored by a WLM must also be deselected by the stock row. */
+    FxZ63Menu3SetValue mark = {.handle = ev.handle, .value = 1};
+    assert(call_m3(B, FX_Z63_MENU3_SET_VALUE, &mark, sizeof mark, &rep) == FX_CAPABILITY);
+    assert(call_m3(A, FX_Z63_MENU3_SET_VALUE, &mark, sizeof mark, &rep) == FX_OK);
+    assert(fx_z63_menu3_active_mutex(2u, 0x117u, 1u) == 11u);
+    assert(call_m3(A, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    mark.value = 2;
+    assert(call_m3(A, FX_Z63_MENU3_SET_VALUE, &mark, sizeof mark, &rep) == FX_ARGUMENT);
+    assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x117u, 1u, 0u, 1) == 1);
+    assert(call_m3(A, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_M3_EV_STOCK_SELECT && !ev.row_or_option);
+
     /* 5. INSERT_ROW + BADGE_BIND + OVERRIDE_TEXT + ROW_STATE */
     FxZ63Menu3Insert ins = {
         .size = sizeof(FxZ63Menu3Insert), .version = FX_Z63_MENU3_VERSION,
