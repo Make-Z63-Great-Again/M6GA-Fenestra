@@ -157,8 +157,6 @@ static uint32_t pc_live_display(uint32_t release, uint32_t quality,
         return UINT32_MAX;
     if (quality == FX_Z63_RAW_PRECAPTURE_FRAME_RAW)
         return 3u;
-    if (quality == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG)
-        return 5u + jpeg_tier;
     if (quality == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG)
         return jpeg_tier;
     return UINT32_MAX;
@@ -166,7 +164,7 @@ static uint32_t pc_live_display(uint32_t release, uint32_t quality,
 
 int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow)
 {
-    if (!shadow || !fxi_pc_plan_valid())
+    if (!shadow || !release || release != fxi_pc_plan_release())
         return 0;
     const uint32_t quality = shadow[0x0cu / 4u];
     const uint32_t compression = shadow[0xdcu / 4u];
@@ -180,23 +178,21 @@ int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow)
 
 uint32_t fx_z63_pc_hsfc(void)
 {
-    const uint32_t hdr = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_HDR);
-    const uint32_t raw = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RAW_LOSSLESS);
-    const uint32_t release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
+    const uint32_t release = fxi_pc_hsfc_release();
+    if (!release || release != fxi_pc_plan_release())
+        return release != 0u;
     const uint32_t compression = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION);
-    const uint32_t stock = fxi_pc_stock_hsfc_values(hdr, raw, release);
-    if (!fxi_pc_plan_valid())
-        return stock;
     const uint32_t quality = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
     return quality <= FX_Z63_RAW_PRECAPTURE_FRAME_RAW && fxi_pc_he_release(release, compression)
-        ? 0u : stock;
+        ? 0u : 1u;
 }
 
 static uint32_t pc_plan_display(void)
 {
-    if (!fxi_pc_plan_valid())
+    const uint32_t release = fxi_pc_plan_release();
+    if (!release || release != fxi_pc_hsfc_release())
         return UINT32_MAX;
-    return pc_live_display(fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE),
+    return pc_live_display(release,
                            fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY),
                            fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION),
                            fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_JPEG_TIER));
@@ -216,14 +212,13 @@ int32_t fx_z63_pc_quality_batch(const uint32_t *keys, int32_t *values, uint32_t 
     int32_t result = fx_z63_pc_stock_batch_get(keys, values, count);
     if (result != 0 || !keys || !values)
         return result;
-    uint32_t display = pc_plan_display();
-    if (display == UINT32_MAX)
-        return result;
     uint32_t limit = count < FX_Z63_PC_BATCH_SCAN ? count : FX_Z63_PC_BATCH_SCAN;
     for (uint32_t i = 0u; i < limit; ++i) {
         if (keys[i] != FX_Z63_PC_KEY_EFF_QUALITY)
             continue;
-        values[i] = (int32_t)display;
+        const uint32_t display = pc_plan_display();
+        if (display != UINT32_MAX)
+            values[i] = (int32_t)display;
         break;
     }
     return result;
@@ -289,21 +284,21 @@ static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t *reaso
 
 static int pc_admit(uint64_t req, uint64_t ids, uint64_t q, uint32_t *mode)
 {
-    if (!fxi_pc_plan_valid()) {
+    const uint32_t planned = fxi_pc_plan_release();
+    if (!planned || planned != fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE)) {
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_PLAN_INVALID);
         return 0;
     }
     FxZ63PcRing *ring = fxi_pc_ring_ptr();
-    const uint32_t release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
     const uint32_t quality = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
     const uint32_t compression = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION);
-    fxi_pc_note_admit_inputs(release, quality, compression);
+    fxi_pc_note_admit_inputs(planned, quality, compression);
     if (!fxi_pc_stock_hsfc_values(fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_HDR),
-            fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RAW_LOSSLESS), release)) {
+            fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RAW_LOSSLESS), planned)) {
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_CONTROL_OFF);
         return 0;
     }
-    if (!fxi_pc_he_release(release, compression)) {
+    if (!fxi_pc_he_release(planned, compression)) {
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_NOT_HE_RELEASE);
         return 0;
     }
@@ -370,7 +365,7 @@ static int pc_owns(const FxZ63PcRing *ring, uint64_t strip, uint64_t metadata)
 uint64_t fx_z63_pc_keep(uint64_t strip, uint64_t frame, uint64_t slot)
 {
     FxZ63PcRing *ring = fxi_pc_ring_ptr();
-    uint64_t metadata = fxi_pc_plan_valid() ? pc_marked(frame) : 0u;
+    uint64_t metadata = fxi_pc_plan_release() ? pc_marked(frame) : 0u;
     if (metadata && slot && pc_ld64(frame + PC_F_E) == strip && pc_strip_ok(strip, 0)) {
         FxZ63PcRingResult pinned = fx_z63_pc_ring_pin(ring, (uintptr_t)strip, metadata);
         if (pinned == FX_Z63_PC_RING_OK ||
@@ -391,7 +386,7 @@ uint64_t fx_z63_pc_restore(uint64_t slot, uint64_t frame)
     FxZ63PcRing *ring = fxi_pc_ring_ptr();
     if (strip && ring->used && pc_ram_block(frame, 0x720u) &&
         pc_owns(ring, strip, pc_ld64(frame + PC_F_M))) {
-        if (fxi_pc_plan_valid() && pc_marked(frame) && !pc_ld64(frame + PC_F_E)) {
+        if (fxi_pc_plan_release() && pc_marked(frame) && !pc_ld64(frame + PC_F_E)) {
             pc_st64(frame + PC_F_E, strip);
             pc_barrier();
         } else {
@@ -429,7 +424,7 @@ static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry)
     if (!ring->used) return;
     uint64_t strip = pc_ld64(frame + PC_F_E);
     if (!pc_owns(ring, strip, pc_ld64(frame + PC_F_M))) return;
-    if (!fxi_pc_plan_valid() || !pc_marked(frame)) {
+    if (!fxi_pc_plan_release() || !pc_marked(frame)) {
         (void)fx_z63_pc_ring_unpin(ring, (uintptr_t)strip);
         return;
     }

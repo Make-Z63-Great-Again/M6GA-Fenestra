@@ -117,6 +117,8 @@ static uint32_t g_pc_now_calls = 0u;
 static uint32_t g_pc_mark_seen_mode = 99u;
 static uint64_t g_pc_mark_mode_addr = 0u;
 static int g_pc_win_ok = 1;
+static uint32_t g_pc_reads;
+static uint32_t g_pc_keys[3];
 
 int fx_test_z63_pc_window(uint64_t address, uint64_t bytes, uint32_t mode) {
     (void)address; (void)bytes; (void)mode;
@@ -124,6 +126,8 @@ int fx_test_z63_pc_window(uint64_t address, uint64_t bytes, uint32_t mode) {
 }
 
 uint32_t fx_z63_pc_stock_setting_get(uint32_t key) {
+    if (g_pc_reads < 3u) g_pc_keys[g_pc_reads] = key;
+    ++g_pc_reads;
     switch (key) {
     case FX_Z63_PC_KEY_HDR:          return g_pc_hdr;
     case FX_Z63_PC_KEY_RAW_LOSSLESS: return g_pc_raw_lossless;
@@ -421,6 +425,43 @@ static void test_raw_precapture(void) {
     assert(fx_z63_pc_combo_enabled(3u, shadow) == 1);
     assert(fx_z63_pc_combo_enabled(0u, shadow) == 0);
 
+    /* Turn the dial before the next plugin snapshot. Never borrow the old mode. */
+    const uint32_t dial[] = {6u, 3u, 5u, 4u, 6u, 3u};
+    for (uint32_t i = 0u; i < sizeof(dial) / sizeof(dial[0]); ++i) {
+        g_pc_release = dial[i];
+        assert(fx_z63_pc_hsfc() == 1u);
+        g_pc_reads = 0u;
+        assert(fx_z63_pc_combo_enabled(g_pc_release, shadow) == 0);
+        assert(g_pc_reads == 0u); /* property lock is held */
+        assert(fx_z63_pc_quality_read(FX_Z63_PC_KEY_EFF_QUALITY) == 6u);
+        assert(fx_z63_pc_quality_batch(keys, vals, 2u) == 0 && vals[1] == 6);
+        q.bytes = 0u;
+        assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_STATUS, &q, &a) == FX_OK);
+        memcpy(&st, a.data, sizeof(st));
+        assert(st.allowed == 0u && st.hsfc == 1u && st.frame_mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
+        uint32_t valid, mode;
+        fx_z63_pc_diag(&valid, &mode, 0);
+        assert(!valid && mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
+        plan.release = g_pc_release;
+        memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+        assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
+        assert(fx_z63_pc_hsfc() == 0u);
+        g_pc_reads = 0u;
+        assert(fx_z63_pc_combo_enabled(g_pc_release, shadow) == 1 && g_pc_reads == 0u);
+        assert(fx_z63_pc_quality_read(FX_Z63_PC_KEY_EFF_QUALITY) == 1u);
+    }
+    /* Single/timer can leave the last high-speed release in the settings table. */
+    g_pc_hdr = 0u;
+    assert(fx_z63_pc_quality_read(FX_Z63_PC_KEY_EFF_QUALITY) == 6u);
+    g_pc_hdr = 1u; g_pc_raw_lossless = 1u;
+    assert(fx_z63_pc_quality_batch(keys, vals, 2u) == 0 && vals[1] == 6);
+    g_pc_raw_lossless = 0u;
+    g_pc_quality = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG; g_pc_tier = 2u;
+    assert(fx_z63_pc_quality_read(FX_Z63_PC_KEY_EFF_QUALITY) == 6u);
+    g_pc_quality = FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG; g_pc_tier = 1u;
+    g_pc_reads = 0u;
+    assert(fx_z63_pc_quality_batch(keys, vals, 1u) == 0 && g_pc_reads == 1u);
+
     /* Ring ledger pin/dup/full/unpin */
     FxZ63PcRing ring;
     fx_z63_pc_ring_init(&ring);
@@ -483,6 +524,10 @@ static void test_raw_precapture(void) {
     memcpy(req + 0x30u, &mseq, 4u);
 
     g_pc_mark_mode_addr = m_addr + 0x294u;
+    g_pc_release = 5u;
+    assert(fx_z63_pc_mark((uintptr_t)req, ids_addr, q_addr, 0, 0, 0, 0, 0) == 0x42u);
+    assert(g_pc_mark_seen_mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
+    g_pc_release = 3u;
     g_pc_mark_seen_mode = 99u;
     assert(fx_z63_pc_mark((uint64_t)(uintptr_t)req, ids_addr, q_addr, 0u, 0u, 0u, 0u, 0u) == 0x42u);
     assert(g_pc_mark_seen_mode == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG);
@@ -556,10 +601,13 @@ static void test_raw_precapture(void) {
     assert(fx_z63_pc_keep(s_addr, (uintptr_t)frame, (uintptr_t)&slot) == 0u);
     /* stop() clears plan -> hsfc back to stock */
     fx_z63_raw_precapture_service.stop();
+    g_pc_reads = 0u;
     assert(fx_z63_pc_hsfc() == 1u);
+    assert(g_pc_reads == 3u && g_pc_keys[0] == FX_Z63_PC_KEY_HDR &&
+           g_pc_keys[1] == FX_Z63_PC_KEY_RELEASE && g_pc_keys[2] == FX_Z63_PC_KEY_RAW_LOSSLESS);
     uint32_t pv = 9u, fm = 9u, mc = 0u;
     fx_z63_pc_diag(&pv, &fm, &mc);
-    assert(pv == 0u && mc == 2u && !fx_z63_pc_ring()->used);
+    assert(pv == 0u && mc == 3u && !fx_z63_pc_ring()->used);
 
     /* Route check detects stock word on site #11 (pc.tier) */
     g_route_fail_addr = Z63_PC_TIER_SITE;

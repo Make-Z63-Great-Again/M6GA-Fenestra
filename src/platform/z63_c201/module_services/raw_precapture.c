@@ -5,15 +5,8 @@
 #include "video_color_ready.h"
 #include "../z63_ext_abi.h"
 
-/* Only `valid` is consulted on the hot path; the live hooks read current camera
- * settings directly so menu changes take effect without waiting for a plugin
- * round-trip. Keep full FxZ63RawPrecapturePlan validation in configure(). */
-typedef struct {
-    _Atomic uint32_t valid;
-} RawPlanState;
-
-/* Pure zero-initialized .bss (no absolute pointer relocations, PIE-safe). */
-static RawPlanState s_plan;
+/* The dial can outrun CONFIGURE. Only the confirmed HSFC mode (3..6) is armed. */
+static _Atomic uint32_t s_pc_plan_release;
 static FxZ63PcRing s_ring;
 static _Atomic uint32_t s_cancel_pins;
 static _Atomic uint32_t s_pc_mark_calls;
@@ -52,10 +45,10 @@ uint32_t fx_z63_raw_pc_routes_check(int32_t *detail)
     return FW_ROUTE_READY;
 }
 
-uint32_t fxi_pc_plan_valid(void)
+uint32_t fxi_pc_plan_release(void)
 {
-    return atomic_load_explicit(&s_plan.valid, memory_order_acquire) &&
-           video_feature_on(Z63_FEATURE_RAW_PRECAPTURE);
+    const uint32_t release = atomic_load_explicit(&s_pc_plan_release, memory_order_acquire);
+    return release && video_feature_on(Z63_FEATURE_RAW_PRECAPTURE) ? release : 0u;
 }
 
 FxZ63PcRing *fxi_pc_ring_ptr(void)
@@ -115,6 +108,15 @@ void fx_z63_pc_note_clear(uint32_t why)
 uint32_t fxi_pc_stock_hsfc_values(uint32_t hdr, uint32_t raw, uint32_t release)
 {
     return (hdr == 1u && raw == 0u && (release - 3u) < 4u) ? 1u : 0u;
+}
+
+/* Preserve stock read order. Single and timer can retain the last HSFC code. */
+uint32_t fxi_pc_hsfc_release(void)
+{
+    const uint32_t hdr = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_HDR);
+    const uint32_t release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
+    const uint32_t raw = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RAW_LOSSLESS);
+    return fxi_pc_stock_hsfc_values(hdr, raw, release) ? release : 0u;
 }
 
 int fxi_pc_he_release(uint32_t release, uint32_t compression)
@@ -181,7 +183,7 @@ static void fill_snapshot(FxZ63RawPrecaptureInputs *inputs)
 
 FxResult fx_z63_raw_pc_clear(void)
 {
-    if (atomic_exchange_explicit(&s_plan.valid, 0u, memory_order_acq_rel))
+    if (atomic_exchange_explicit(&s_pc_plan_release, 0u, memory_order_acq_rel))
         fx_z63_pc_note_clear(1u);
     atomic_store_explicit(&s_cancel_pins, 1u, memory_order_release);
     return FX_OK;
@@ -189,10 +191,10 @@ FxResult fx_z63_raw_pc_clear(void)
 
 void fx_z63_pc_diag(uint32_t *plan_valid, uint32_t *frame_mode, uint32_t *mark_calls)
 {
-    const uint32_t pv = fxi_pc_plan_valid() ? 1u : 0u;
+    const uint32_t rel = fxi_pc_plan_release();
+    const uint32_t pv = rel && rel == fxi_pc_hsfc_release();
     uint32_t fm = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
     if (pv) {
-        const uint32_t rel = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
         const uint32_t q = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
         const uint32_t comp = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION);
         if (fxi_pc_he_release(rel, comp) &&
@@ -234,7 +236,7 @@ static FxResult pc_op_status(const FxServiceRequest *q, FxServiceReply *a)
     FxZ63RawPrecaptureInputs in;
     fill_snapshot(&in);
     const uint32_t stock_hsfc = fxi_pc_stock_hsfc_values(in.hdr_mode, in.raw_lossless, in.release);
-    const int active = fxi_pc_plan_valid() && in.control_on && stock_hsfc &&
+    const int active = in.control_on && stock_hsfc && fxi_pc_plan_release() == in.release &&
         fxi_pc_he_release(in.release, in.compression) && in.quality <= FX_Z63_RAW_PRECAPTURE_FRAME_RAW &&
         in.jpeg_tier <= 2u && in.star <= 1u;
     const uint32_t hsfc = active ? 0u : stock_hsfc;
@@ -292,7 +294,7 @@ static FxResult pc_op_configure(const FxServiceRequest *q)
         (void)fx_z63_raw_pc_clear();
         return FX_BUSY;
     }
-    atomic_store_explicit(&s_plan.valid, 1u, memory_order_release);
+    atomic_store_explicit(&s_pc_plan_release, plan.release, memory_order_release);
     return FX_OK;
 }
 
