@@ -98,6 +98,15 @@ FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t c
     return FX_OK;
 }
 
+void fx_z63_wake_gate_writer(FxPortState *s) {
+#ifdef FX_CARD_PORT_INPUTS
+    FxWorkerWait *lw = fx_port_core_loader_wait(s);
+    if (lw && lw->initialized) fx_worker_wait_signal(lw);
+#else
+    (void)s;
+#endif
+}
+
 uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
     FxZ63Menu2Slot *sl = &fs->menu2.slots[slot];
     uint32_t next = !sl->value;

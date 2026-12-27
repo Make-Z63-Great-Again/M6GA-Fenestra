@@ -71,6 +71,8 @@ static int loader_aborted(FxStartupService *startup) {
 static int loader_drain(FxPortState *s, FxStartupService *startup, const FxPortHal *hal) {
     uint32_t ep = fx_startup_service_begin_shutdown(startup);
     if (fx_port_media_removed()) fx_card_port_quiesce();
+    else if (hal->features && hal->features->on_shutdown_begin && fx_sd_cleanup_open(&startup->shutdown_epoch, ep))
+        hal->features->on_shutdown_begin(s, ep);
     for (uint32_t step = 0u; step < 280u && fx_sd_cleanup_open(&startup->shutdown_epoch, ep); ++step) {
         fx_startup_service_tick(startup);
         if (fx_startup_service_shutdown_completed(startup, ep) ||

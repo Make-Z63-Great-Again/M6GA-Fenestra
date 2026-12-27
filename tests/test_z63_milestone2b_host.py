@@ -353,7 +353,8 @@ uint32_t test_card_dir_close(int32_t fd) { (void)fd; ++dir_closes; return 0u; }
 
 /* The media guard also enables the resume entry point, unused by this test. */
 _Atomic uint32_t fx_card_port_phase;
-int fx_card_port_card_mounted(void) { return 0; }
+static unsigned mounted, gate_writes;
+int fx_card_port_card_mounted(void) { return mounted; }
 void fx_z63_set_loader_exited(uint32_t v) { (void)v; }
 void fx_startup_init_profile(FxStartup *s, int a, uint32_t id) { (void)s; (void)a; (void)id; }
 void fx_card_port_cancel_shutdown(void) {}
@@ -392,7 +393,11 @@ FxResult fx_z63_debug_ctrl_resource(void *c, uint32_t op, const FxNamedBinding *
 }
 static unsigned gate_reads;
 void fx_z63_gate_boot_from_card(FxPortState *s) { ++gate_reads; atomic_store(&fx_z63_fs(s)->gate.booted, 1u); }
-int fx_z63_gate_save_to_card(FxPortState *s) { (void)s; return 0; }
+int fx_z63_gate_save_to_card(FxPortState *s) {
+    ++gate_writes;
+    atomic_store(&fx_z63_fs(s)->gate.dirty, 0u);
+    return 0;
+}
 static int font_calls, video_calls, photo_calls;
 void fx_z63_refresh_pending_menu(FxPortState *s) { (void)s; }
 int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *p) { (void)s; (void)p; return 0; }
@@ -552,6 +557,29 @@ int main(void) {
     assert(!fx_z63_feature_hooks.module_subdir(&st));
     assert(dir_opens == 1 && dir_closes == 0);
     assert(!fs->plugins_dir_checked && !fs->plugins_dir_exists);
+
+    /* STOP acknowledgements can arrive after the cleanup window closes. */
+    fx_port_media_lost = 0;
+    uint32_t ep = fx_sd_begin(&g_startup.shutdown_epoch);
+    fs->gate.dirty = 1;
+    fs->gate.retry_ticks = 50;
+    fx_z63_feature_hooks.on_shutdown_begin(&st, ep);
+    mounted = 1; ready = 0;
+    fx_z63_feature_hooks.on_shutdown_begin(&st, ep);
+    ready = 1; fx_port_media_lost = 1;
+    fx_z63_feature_hooks.on_shutdown_begin(&st, ep);
+    fx_port_media_lost = 0;
+    fx_z63_feature_hooks.on_shutdown_begin(&st, ep + FX_SD_STEP);
+    assert(!gate_writes && fs->gate.dirty);
+    fx_z63_feature_hooks.on_shutdown_begin(&st, ep);
+    assert(gate_writes == 1 && !fs->gate.dirty);
+    fx_z63_feature_hooks.on_shutdown_stop(&st);
+    assert(gate_writes == 1);
+    fs->gate.dirty = 1;
+    fx_sd_end_cleanup(&g_startup.shutdown_epoch, ep);
+    fx_z63_feature_hooks.on_shutdown_begin(&st, ep);
+    fx_z63_feature_hooks.on_shutdown_stop(&st);
+    assert(gate_writes == 1 && fs->gate.dirty);
 
     fx_z63_feature_hooks.on_state_free(&st);
     printf("Z63 FEATURES MERGE AND FIRST BOOT PASS\n");

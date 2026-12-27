@@ -65,6 +65,12 @@ uint64_t test_navigate_group(uint32_t group, uint32_t id) {
     return 1u;
 }
 FxPortState *fx_port_state(void) { return &g_port; }
+#ifdef FX_CARD_PORT_INPUTS
+static FxWorkerWait loader_wait = {.initialized = 1u};
+static unsigned wakes;
+FxWorkerWait *fx_port_core_loader_wait(FxPortState *s) { assert(s == &g_port); return &loader_wait; }
+void fx_worker_wait_signal(void *w) { assert(w == &loader_wait && !g_fs.menu2.lock); ++wakes; }
+#endif
 void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
 void fx_port_release(void *p) { free(p); }
 FxNativeMenu *fx_port_core_menu(FxPortState *s) { (void)s; return &g_core; }
@@ -788,7 +794,13 @@ static void test_static_switches(void) {
     assert(handled && page);
     prepare_page(page, 99u);
     assert(find_text_row(page, slot_text(0)) == 0);
+#ifdef FX_CARD_PORT_INPUTS
+    wakes = 0;
+#endif
     assert(invoke_select(page, 0) && g_fs.gate.dirty);
+#ifdef FX_CARD_PORT_INPUTS
+    assert(wakes == 1);
+#endif
     assert(g_fs.gate.next_mask == (Z63_GATE_DEFAULT_MASK | (UINT64_C(1) << 23)));
     assert(g_fs.gate.enabled_mask == Z63_GATE_DEFAULT_MASK && !g_fs.menu2.slots[0].event_count);
     assert(invoke_select(page, 0) && g_fs.gate.next_mask == Z63_GATE_DEFAULT_MASK);

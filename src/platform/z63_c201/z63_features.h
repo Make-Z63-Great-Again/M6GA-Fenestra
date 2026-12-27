@@ -279,6 +279,7 @@ static inline FxZ63FeatureState *fx_z63_fs(FxPortState *s) {
 
 /* --- z63_ext_gate.c --- */
 void fx_z63_gate_init(FxZ63FeatureState *fs);
+void fx_z63_wake_gate_writer(FxPortState *s);
 uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot);
 FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t count, uint64_t *launch);
 int fx_z63_gate_record_encode(int master_on, uint64_t enabled_mask,
@@ -369,6 +370,7 @@ uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *page, uint32_t row
                           int *enabled, int *handled);
 
 /* --- z63_menu_text.c --- */
+int fx_z63_skip_font_fallback(FxPortState *s, const void *request);
 int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
                             const uint16_t **text, uint32_t *bytes);
 

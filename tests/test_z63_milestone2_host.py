@@ -159,6 +159,9 @@ static void set_record_version(uint8_t *rec, char version) {
     memcpy(rec + 20, &crc, 4u);
 }
 
+FxWorkerWait *fx_port_core_loader_wait(FxPortState *s) { (void)s; return 0; }
+void fx_worker_wait_signal(void *w) { (void)w; assert(0); }
+
 static void test_gate(void) {
     memset(&g_port, 0, sizeof(g_port));
     memset(&g_fs, 0, sizeof(g_fs));
@@ -308,6 +311,24 @@ static void test_gate(void) {
     assert(!fx_z63_gate_save_to_card(&g_port));
     assert(!fx_z63_gate_record_decode(g_mock_file, g_mock_file_len, &m, &mask));
     assert(m && mask == Z63_GATE_DEFAULT_MASK);
+    /* An inactive photo plugin has only the package switch until the next boot. */
+    const uint64_t profile = UINT64_C(0x10c0354ee4c2), look = UINT64_C(1) << 49;
+    uint8_t photo[384] = "photlook";
+    strcpy((char *)photo + 16, "org.m6ga.photo_look"); strcpy((char *)photo + 48, "photo_look");
+    photo[80] = FX_Z63_MENU_PLACE_CAT_PHOTO;
+    assert(!fx_z63_gate_record_encode(1, profile, g_mock_file));
+    for (unsigned boot = 0; boot < 3; ++boot) {
+        fx_z63_menu_svc_init(&g_fs);
+        fx_z63_gate_init(&g_fs);
+        fx_z63_gate_boot_from_card(&g_port);
+        assert(g_fs.gate.enabled_mask == (boot == 1 ? profile | look : profile));
+        assert(fx_z63_install_switches(&g_port, photo, 1, &launch) == FX_OK && launch == (boot == 1));
+        if (boot == 2) break;
+        assert(fx_z63_toggle_locked(&g_fs, 0));
+        assert(!fx_z63_gate_save_to_card(&g_port));
+    }
+    fx_z63_menu_svc_init(&g_fs);
+    assert(!fx_z63_gate_record_encode(1, Z63_GATE_DEFAULT_MASK, g_mock_file));
     fx_z63_gate_init(&g_fs);
     fx_z63_gate_boot_from_card(&g_port);
 }
@@ -949,6 +970,21 @@ int main(void) {
     radio->control = FX_Z63_MENU2_CONTROL_SUBPAGE;
     assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_M2_BASE, &txt, &bytes));
     assert(txt[0] == 'Q' && !txt[1]);
+
+    radio->control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    radio->value = 1;
+    g_fs.menu2.catalog_count = 1;
+    g_fs.menu2.boot_bits[0] = 49;
+    g_fs.gate.next_mask = g_fs.gate.catalog_mask = UINT64_C(1) << 49;
+    for (unsigned stage = 0; stage < 4; ++stage) {
+        g_fs.gate.dirty = stage == 0 || stage == 2;
+        g_fs.gate.saving = stage == 1;
+        g_fs.gate.save_error = stage == 2;
+        assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_M2_BASE, &txt, &bytes));
+        const uint16_t *label = stage < 2 ? u"Q: 开启 (保存中)" :
+                                stage == 2 ? u"Q: 开启 (未保存)" : u"Q: 开启 (重启生效)";
+        for (unsigned j = 0; ; ++j) { assert(txt[j] == label[j]); if (!label[j]) break; }
+    }
 
     /* Without af_overlay linked, out-of-range text IDs still resolve to 0. */
     txt = 0; bytes = 0u;

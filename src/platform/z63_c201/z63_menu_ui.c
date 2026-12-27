@@ -144,6 +144,7 @@ static uint32_t m2_row_action(void *p) {
                       (c != OWN_INDEX || fs->menu2.slots[slot].owner == fs->menu2.own_page_owner) &&
                       fx_z63_dispatch_m2_locked(fs, cur, slot);
     atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
+    if (result && atomic_load(&fs->gate.dirty)) fx_z63_wake_gate_writer(s);
     if (result) fx_port_refresh_page(s, (FxNativePage *)cur);
     return result;
 }
