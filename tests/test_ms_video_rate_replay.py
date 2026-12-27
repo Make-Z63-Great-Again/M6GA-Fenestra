@@ -219,7 +219,7 @@ FxResult check_grades(uint32_t count) {
 
 class RateReplay(rec.RecorderReplay):
     facts = ()
-    pie_extent = 0x80000
+    pie_extent = 0x90000
 
     @classmethod
     def extra_hooks(cls, out):
@@ -237,7 +237,7 @@ class RateReplay(rec.RecorderReplay):
             *(MS.parent / 'native_menus' / (name + '.c') for name in (
                 'native_page_override', 'video_native_pages', 'video_native_pages_build', 'menu2_projection')),
             rec.ROOT / 'src/memory.c', MS / 'video_rates.c', MS / 'rewrite_port.c',
-            *(MS.parent / 'native_menus' / (name + '.c') for name in ('menu3_registry', 'menu3_ops', 'menu3_query', 'menu3_projection')),
+            *(MS.parent / 'native_menus' / (name + '.c') for name in ('menu3_registry', 'menu3_ops', 'menu3_query', 'menu3_projection', 'menu3_stock_ui')),
             *rates.H265.glob('*.c'), *rates.PRORES.glob('*.c'), rates.PRORES / 'prores_grades_start_stub.S',
         ], defines=cls.facts,
             includes=(out, MS, MS.parent, MS / 'port_abi', rates.H265, rates.PRORES, MS / 'rewrite/common'))

@@ -1282,7 +1282,7 @@ static void test_native_instance_and_open(void) {
     FxNativePage *p = g_hooks.lookup_page(&g_port, 2u, id, &h);
     assert(h && p);
     const uintptr_t *pc = (const uintptr_t *)p->callbacks;
-    assert(pc != cb && !memcmp(pc + 1, cb + 1, 4u * sizeof(*pc)));
+    assert(pc != cb && !memcmp(pc + 1, cb + 1, 3u * sizeof(*pc)) && pc[4] != cb[4]);
     g_current = p;
     test_gui_lock(0);
     assert(((uint64_t (*)(FxNativePage *))pc[0])(p) == 73u);
@@ -1408,7 +1408,7 @@ static void test_dynamic_native_page(void) {
     assert(!memcmp((const void *)d->events, g_stock_native_events[i], 2u * sizeof(uintptr_t)));
     g_current = p;
     const uintptr_t *pc = (const uintptr_t *)p->callbacks;
-    assert(pc != cb && !memcmp(pc + 1, cb + 1, 4u * sizeof(*pc)));
+    assert(pc != cb && !memcmp(pc + 1, cb + 1, 3u * sizeof(*pc)) && pc[4] != cb[4]);
     test_gui_lock(0);
     assert(((uint64_t (*)(FxNativePage *))pc[0])(p) == 73u);
     test_gui_unlock(0);

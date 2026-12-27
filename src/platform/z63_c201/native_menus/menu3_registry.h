@@ -53,7 +53,7 @@ typedef struct {
     uint64_t token;
     uint32_t group, page_id, anchor_row_id, position, control;
     int32_t order, value, min_val, max_val, step;
-    uint32_t option_count, visible, enabled, flags, active;
+    uint32_t option_count, visible, enabled, flags, active, splice_anchor;
     char id[FX_Z63_MENU3_ID_BYTES];
     char badge[FX_Z63_MENU3_BADGE_BYTES];
     uint16_t title[2][FX_Z63_MENU3_TITLE_UTF16];

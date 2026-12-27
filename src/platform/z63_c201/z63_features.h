@@ -195,7 +195,7 @@ typedef struct {
 typedef struct {
     FxNativePage page;
     FxNativeDescriptor descriptor;
-    uintptr_t callbacks[5], original_open;
+    uintptr_t callbacks[5], original_open, original_refresh;
     uint16_t base_count;
 } Z63ProjectedPage;
 

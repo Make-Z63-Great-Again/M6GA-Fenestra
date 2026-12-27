@@ -22,7 +22,7 @@ typedef struct {
     uint64_t token;
     uint32_t group, page_id, key0, key1, flags, control;
     int32_t value, min_val, max_val, step, order;
-    uint32_t visible, enabled, active, list_idx, extra_idx;
+    uint32_t visible, enabled, active, list_idx, extra_idx, splice_anchor;
     char id[FX_Z63_MENU3_ID_BYTES], badge[FX_Z63_MENU3_BADGE_BYTES];
     uint16_t title[2][FX_Z63_MENU3_TITLE_UTF16];
     uint16_t help[2][FX_Z63_MENU3_HELP_UTF16];

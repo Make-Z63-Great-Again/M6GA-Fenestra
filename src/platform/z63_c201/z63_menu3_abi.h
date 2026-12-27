@@ -131,9 +131,12 @@ enum { FX_Z63_M3_IMENU_PHOTO = 1u, FX_Z63_M3_IMENU_VIDEO = 2u, FX_Z63_M3_IMENU_P
 #define FX_Z63_M3_HOOK_EXIT  (1u << 1)
 
 /* Binding flags. */
-#define FX_Z63_M3_FLAG_EXCLUSIVE (1u << 0)
-#define FX_Z63_M3_FLAG_KEEP_GATE (1u << 1) /* Returning to stock option keeps plugin gate ON. */
-#define FX_Z63_M3_FLAG_CLEAR     (1u << 2) /* For LIST_EXTEND: reset existing list before upload. */
+#define FX_Z63_M3_FLAG_EXCLUSIVE  (1u << 0)
+#define FX_Z63_M3_FLAG_KEEP_GATE  (1u << 1) /* Returning to stock option keeps plugin gate ON. */
+#define FX_Z63_M3_FLAG_CLEAR      (1u << 2) /* For LIST_EXTEND: reset existing list before upload. */
+#define FX_Z63_M3_FLAG_POS_BEFORE (1u << 3) /* MUTEX_OPTION: splice before anchor_row_id. */
+#define FX_Z63_M3_FLAG_POS_AFTER  (1u << 4) /* MUTEX_OPTION: splice after anchor_row_id. */
+#define FX_Z63_M3_FLAG_NO_BACK    (1u << 5) /* MUTEX_OPTION: stay on page instead of stock next. */
 
 /* Unified typed event kinds returned by FX_Z63_MENU3_POLL_EVENT. */
 enum {
@@ -180,7 +183,7 @@ typedef struct {
     uint16_t title_zh[FX_Z63_MENU3_TITLE_UTF16], title_en[FX_Z63_MENU3_TITLE_UTF16];
     uint16_t help_zh[FX_Z63_MENU3_HELP_UTF16], help_en[FX_Z63_MENU3_HELP_UTF16];
     FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX];
-    uint32_t reserved;
+    uint32_t anchor_row_id;
 } FxZ63Menu3Mutex;
 
 typedef struct {

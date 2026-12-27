@@ -70,6 +70,8 @@ static int native_map_index(uint32_t id) {
 #pragma weak fx_z63_m3_proj_splice_rows
 #pragma weak fx_z63_m3_proj_link
 #pragma weak fx_z63_m3_proj_is_row
+#pragma weak fx_z63_m3_proj_is_mutex_row
+#pragma weak fx_z63_m3_proj_apply_mutex_marks
 #pragma weak fx_z63_m3_proj_enabled
 #pragma weak fx_z63_m3_proj_action
 #pragma weak fx_z63_m3_proj_notify_page
@@ -181,7 +183,7 @@ static void reflow_setup_rows(const FxPortHal *hal, FxNativePage *page, const Z6
 }
 
 /* The common page refresh also resets stock disabled states and check marks. */
-static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np) {
+static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np, int move_cursor) {
     const FxPortHal *hal = fx_port_hal();
     const Z63ProjectedPage *p = projected(fs, np);
     const FxNativeDescriptor *d = &p->descriptor;
@@ -197,13 +199,16 @@ static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np
             visible = fx_z63_m3_proj_enabled ? fx_z63_m3_proj_enabled(row, &enabled) : 0;
             link = (visible && enabled && fx_z63_m3_proj_link) ? fx_z63_m3_proj_link(row) : 0u;
         } else visible = native_row_state(fs, np, row - Z63_ROW_M2_BASE, &enabled, &link);
-        events[i] = (uintptr_t)fs->projection.handlers[link];
+        if (!is_m3 || !fx_z63_m3_proj_is_mutex_row || !fx_z63_m3_proj_is_mutex_row(row))
+            events[i] = (uintptr_t)fs->projection.handlers[link];
         (void)fx_native_row_visibility(hal->ui.visibility, page, row, visible);
         (void)fx_native_row_arrow(hal->ui.visibility, page, row, link != 0u);
         if (fx_native_text_prepare(hal->ui.text, page, row, rows[i].word[0], 0u, enabled, 0) != FX_OK) continue;
         void *w = FX_PORT_FN(FX_PORT_GUI_FIND_ROW, void *(*)(uint32_t, void *))(row, fx_native_page_rows(page));
         if (w) FX_PORT_FN(FX_PORT_GUI_MARK_DIRTY, void (*)(void *, uint32_t))(w, 1u);
     }
+    if (fx_z63_m3_proj_apply_mutex_marks)
+        fx_z63_m3_proj_apply_mutex_marks(page, page->identity & 0xffffu, page->identity >> 16, move_cursor);
     if (fx_z63_m3_proj_apply_stock_state)
         fx_z63_m3_proj_apply_stock_state(page, page->identity & 0xffffu, page->identity >> 16);
     if (page->identity == ((FX_PORT_SETUP_ID << 16) | 2u)) reflow_setup_rows(hal, page, p);
@@ -226,8 +231,10 @@ static uint64_t native_open(FxNativePage *page) {
         fx_z63_m3_proj_notify_page(page->identity & 0xffffu, page->identity >> 16, 1);
     if (hal->ui.current_page() == page) {
         atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
-        prepare_extra_rows(fs, page, np);
+        prepare_extra_rows(fs, page, np, 1);
     } else {
+        if (fx_z63_m3_proj_apply_mutex_marks)
+            fx_z63_m3_proj_apply_mutex_marks(page, page->identity & 0xffffu, page->identity >> 16, 1);
         fs->projection.pending_ticks = 30u;
         atomic_store_explicit(&fs->projection.pending_open, (uintptr_t)page, memory_order_release);
     }
@@ -248,7 +255,7 @@ void fx_z63_flush_pending_open(FxPortState *s) {
         !fx_startup_service_shutting_down(fx_port_core_startup(s))) {
         atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
         fs->projection.pending_ticks = 0u;
-        prepare_extra_rows(fs, page, np);
+        prepare_extra_rows(fs, page, np, 0);
         if (fx_native_menu_draw(&hal->ui.menu_draw, page) == FX_OK)
             FX_PORT_FN(FX_PORT_GUI_COMPOSITOR_SUBMIT, void (*)(void *, uint32_t, uint32_t))(
                 (void *)(uintptr_t)FX_PORT_GUI_COMPOSITOR_CTX, 3u, 7u);
@@ -267,7 +274,7 @@ void fx_z63_refresh_projection(FxPortState *s, FxNativePage *page) {
     FX_PORT_FN(FX_PORT_GUI_LOCK_FN, void (*)(void *))(mutex);
     if (hal->ui.current_page() == page && atomic_load_explicit(&s->menu_attached, memory_order_acquire) &&
         !fx_startup_service_shutting_down(fx_port_core_startup(s))) {
-        if (np >= 0) prepare_extra_rows(fs, page, np);
+        if (np >= 0) prepare_extra_rows(fs, page, np, 0);
         if (fx_z63_photo_sdr_target(page) && fx_z63_photo_sdr_refresh) fx_z63_photo_sdr_refresh(page);
         if (fx_native_menu_draw(&hal->ui.menu_draw, page) == FX_OK)
             FX_PORT_FN(FX_PORT_GUI_COMPOSITOR_SUBMIT, void (*)(void *, uint32_t, uint32_t))(
@@ -317,13 +324,26 @@ static int dynamic_index(FxZ63FeatureState *fs, uint32_t identity, const FxNativ
     return count < (int)Z63_DYNAMIC_PAGE_MAX ? count : -1;
 }
 
+static uint64_t native_refresh(FxNativePage *page) {
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    int np = native_page_index(fs, page);
+    if (np < 0) return 0u;
+    Z63ProjectedPage *p = projected(fs, np);
+    uint64_t result = p->original_refresh ? ((uint64_t (*)(FxNativePage *))p->original_refresh)(page) : 0u;
+    if (fx_z63_m3_proj_apply_stock_state)
+        fx_z63_m3_proj_apply_stock_state(page, page->identity & 0xffffu, page->identity >> 16);
+    return result;
+}
+
 static void bind_callbacks(Z63ProjectedPage *p, const FxNativePage *base) {
     FxNativePage *page = &p->page; const uintptr_t *cb = (const uintptr_t *)base->callbacks;
     if (!cb || !cb[0]) { page->callbacks = base->callbacks; return; }
     /* A service can install its own callback table on the returned page. */
     if (page->callbacks && page->callbacks != base->callbacks && page->callbacks != (uintptr_t)p->callbacks) return;
-    p->original_open = cb[0]; memcpy(p->callbacks, cb, sizeof(p->callbacks));
-    p->callbacks[0] = (uintptr_t)native_open; page->callbacks = (uintptr_t)p->callbacks;
+    p->original_open = cb[0]; p->original_refresh = cb[4]; memcpy(p->callbacks, cb, sizeof(p->callbacks));
+    p->callbacks[0] = (uintptr_t)native_open;
+    if (cb[4]) p->callbacks[4] = (uintptr_t)native_refresh;
+    page->callbacks = (uintptr_t)p->callbacks;
 }
 
 static uint32_t collect_slots(FxZ63Menu2State *m, int np, uint32_t place, FxZ63Menu2Slot **slots) {

@@ -48,6 +48,7 @@ static FxResult reg_mutex(FxPlatformOwner *own, uint64_t tok, const FxServiceReq
     M3Slot *sl = claim_excl(own, tok, FX_Z63_MENU3_MUTEX_OPTION, r.group, r.page_id, r.group_key, r.option_id, &err);
     if (!sl) return err;
     sl->flags = r.flags; sl->order = r.order; sl->value = (int32_t)r.right_subpage_handle;
+    sl->splice_anchor = r.anchor_row_id;
     memcpy(sl->id, r.id, sizeof(sl->id)); memcpy(sl->badge, r.badge, sizeof(sl->badge));
     memcpy(sl->title[0], r.title_zh, sizeof(r.title_zh)); memcpy(sl->title[1], r.title_en, sizeof(r.title_en));
     memcpy(sl->help[0], r.help_zh, sizeof(r.help_zh)); memcpy(sl->help[1], r.help_en, sizeof(r.help_en));
@@ -140,6 +141,7 @@ static FxResult reg_badge(FxPlatformOwner *own, uint64_t tok, const FxServiceReq
     FxResult err = FX_OK;
     M3Slot *sl = claim_excl(own, tok, FX_Z63_MENU3_BADGE_BIND, r.group, r.page_id, r.row_id, 0u, &err);
     if (!sl) return err;
+    sl->order = (int32_t)r.handle; sl->flags = r.flags;
     memcpy(sl->title[0], r.label, sizeof(r.label));
     memcpy(sl->cond, r.cond, sizeof(sl->cond));
     fxi_m3_tab.dirty = 1u;

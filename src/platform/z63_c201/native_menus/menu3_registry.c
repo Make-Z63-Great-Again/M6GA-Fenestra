@@ -329,11 +329,38 @@ int fx_z63_menu3_lookup_row_state(uint32_t g, uint32_t p, uint32_t row, int *vis
     return s != 0;
 }
 
+static int lookup_mutex_badge_locked(uint32_t ref_handle,
+                                     uint16_t out[FX_Z63_MENU3_LIST_LABEL_UTF16]) {
+    const M3Slot *ref = 0;
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *m = &fxi_m3_tab.slots[i];
+        if (m->in_use && m->kind == FX_Z63_MENU3_MUTEX_OPTION && m->handle == ref_handle) {
+            ref = m; break;
+        }
+    }
+    if (!ref) return 0;
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *m = &fxi_m3_tab.slots[i];
+        if (!m->in_use || m->kind != FX_Z63_MENU3_MUTEX_OPTION || m->group != ref->group ||
+            m->page_id != ref->page_id || m->key0 != ref->key0) continue;
+        if (!m->active || !m->visible || !m->badge[0] || !eval_conds_locked(m->cond)) continue;
+        uint32_t n = 0u;
+        while (n < FX_Z63_MENU3_BADGE_BYTES && n + 1u < FX_Z63_MENU3_LIST_LABEL_UTF16 && m->badge[n]) {
+            out[n] = (uint16_t)(uint8_t)m->badge[n];
+            ++n;
+        }
+        out[n] = 0u;
+        return 1;
+    }
+    return 0;
+}
+
 int fx_z63_menu3_lookup_badge(uint32_t g, uint32_t p, uint32_t row,
                               uint16_t out[FX_Z63_MENU3_LIST_LABEL_UTF16]) {
     if (!out || !m3_lock()) return 0;
     M3Slot *s = match_row(FX_Z63_MENU3_BADGE_BIND, g, p, row);
-    if (s) memcpy(out, s->title[0], FX_Z63_MENU3_LIST_LABEL_UTF16 * sizeof(uint16_t));
+    if (s && (s->order <= 0 || !lookup_mutex_badge_locked((uint32_t)s->order, out)))
+        memcpy(out, s->title[0], FX_Z63_MENU3_LIST_LABEL_UTF16 * sizeof(uint16_t));
     m3_unlock();
     return s != 0;
 }

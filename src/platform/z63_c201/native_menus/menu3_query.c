@@ -23,6 +23,7 @@ static void fill_render_row(const M3Slot *s, FxZ63Menu3RenderRow *out) {
     out->enabled = s->enabled;
     out->flags = s->flags;
     out->active = s->active;
+    out->splice_anchor = s->splice_anchor;
     memcpy(out->id, s->id, sizeof(out->id));
     memcpy(out->badge, s->badge, sizeof(out->badge));
     memcpy(out->title, s->title, sizeof(out->title));

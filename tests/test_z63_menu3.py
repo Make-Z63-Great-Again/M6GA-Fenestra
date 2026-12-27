@@ -58,6 +58,7 @@ class Z63Menu3Tests(unittest.TestCase):
                     str(ROOT / "src/native_menu.c"),
                     str(SRC), str(OPS_SRC), str(QRY_SRC),
                     str(ROOT / "src/platform/z63_c201/native_menus/menu3_projection.c"),
+                    str(ROOT / "src/platform/z63_c201/native_menus/menu3_stock_ui.c"),
                     str(ROOT / "src/platform/z63_c201/native_menus/native_page_override.c"),
                     str(ROOT / "src/platform/z63_c201/native_menus/menu2_projection.c"),
                     str(ROOT / "src/platform/z63_c201/z63_menu_ui.c"),
