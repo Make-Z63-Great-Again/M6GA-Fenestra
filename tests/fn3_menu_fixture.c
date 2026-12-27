@@ -8,6 +8,8 @@
 #define test_card_unlink paging_unlink
 #define test_card_rename paging_rename
 #define power_status_refuses paging_power_refuses
+#define fx_z63_app_ready paging_app_ready
+#define fx_test_view paging_test_view
 #define fx_port_stock_page paging_stock_page
 /* The paging fixture deliberately aborts on unused card calls. */
 #pragma GCC diagnostic push
@@ -15,6 +17,16 @@
 #include "z63_menu_paging_fixture.c"
 #pragma GCC diagnostic pop
 #undef fx_port_stock_page
+#undef fx_z63_app_ready
+#undef fx_test_view
+
+/* The Fn3 menu must never schedule a demand worker. */
+void fx_port_worker_park(FxPortModuleWorker *worker, int paused) {
+    (void)worker; (void)paused; abort();
+}
+FxResult fx_port_start_deferred(FxPortState *s, uint32_t i, uint32_t ticket, FxDemandCheck valid) {
+    (void)s; (void)i; (void)ticket; (void)valid; abort();
+}
 
 static const uint32_t pages[] = {0x1e5, 0x1ee, 0x211};
 static const uint16_t counts[] = {22, 15, 23};
