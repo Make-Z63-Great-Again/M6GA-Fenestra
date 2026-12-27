@@ -18,7 +18,9 @@ uint32_t test_card_rename(const char *a, const char *b) { (void)a; (void)b; abor
 
 /* The dispatcher also references unrelated devices. */
 #define fx_z63_af_overlay_service unused_af_stub
+#define fx_z63_menu_clear_page_overrides unused_override_stub
 #include "z63_extra_service_stubs.h"
+#undef fx_z63_menu_clear_page_overrides
 #undef fx_z63_af_overlay_service
 #define UNUSED_SERVICE(n) const FxZ63ModuleService fx_z63_##n##_service = {0}
 UNUSED_SERVICE(language); UNUSED_SERVICE(grid); UNUSED_SERVICE(shutter_sound);

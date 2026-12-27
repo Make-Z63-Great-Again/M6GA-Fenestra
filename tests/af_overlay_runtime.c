@@ -7,6 +7,8 @@
 #include "recording_state.h"
 #include "platform/common/port_state.h"
 #include "z63_features.h"
+#include "native_menus/menu3_registry.h"
+#include "native_menus/native_page_override.h"
 #include "af_text.h"
 #include "af_overlay_addrs.h"
 #include "af_firmware.h"
@@ -20,10 +22,11 @@ int fenestra_module_entry(const FxModuleServices *);
 static FxPortState port;
 static FxZ63FeatureState fs;
 static uint8_t ready, movie, one = 1;
-static uint32_t settings, reads, submits, change_crop;
+static uint32_t settings, reads, submits, change_crop, area = 1, category = 1;
 static uint64_t clock_ticks;
 FxPortState *fx_port_state(void) { return &port; }
 int fx_z63_app_ready(void) { return ready; }
+static int read_gate(uint32_t id) { return ready && fx_z63_gate_get_feature(&fs, id); }
 int fx_card_port_boot_aborted(void) { return 0; }
 _Atomic uint32_t fx_port_media_lost;
 FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return 0; }
@@ -41,7 +44,9 @@ uint32_t fx_test_z63_af_overlay_stock_setting_get(uint32_t key) {
     ++settings;
     switch (key) {
     case Z63_AF_OVL_FOCUS_KEY: return 2;
-    case Z63_AF_OVL_AREA_KEY: case Z63_AF_OVL_SUBJECT_KEY: case Z63_PHOTO_KEY_DRIVE: return 1;
+    case Z63_AF_OVL_AREA_KEY: return area;
+    case Z63_AF_OVL_SUBJECT_KEY: return category;
+    case Z63_PHOTO_KEY_DRIVE: return 1;
     case Z63_PHOTO_KEY_RELEASE: return 0;
     default: assert(0); return 0;
     }
@@ -260,6 +265,15 @@ static void draw(void) {
     if (api.time_ms < end) steady((unsigned)(end - api.time_ms));
     assert(confirmations > checked);
 }
+FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id) {
+    (void)group; (void)id; assert(0); return 0;
+}
+static uint32_t af_row(uint32_t page, unsigned selected) {
+    FxZ63Menu3RenderRow item[2];
+    assert(fx_z63_menu3_collect_inserted(2, page, item, 2) == 1);
+    assert(item[0].control == 1 && item[0].value == (int32_t)selected);
+    return item[0].handle;
+}
 static void enable(void) {
     assert(!fx_z63_af_overlay_selected() && fx_z63_af_overlay_request(1));
     draw();
@@ -276,6 +290,7 @@ int main(int argc, char **argv) {
     init_memory();
     port.feature_state = &fs;
     fx_z63_gate_init(&fs);
+    fx_z63_menu3_set_providers(0, read_gate);
     for (unsigned i = 0; i < 8; ++i) fs.menu2.slots[i].in_use = 1;
     api.base = (FxModuleServices){.abi = FX_ABI, .bytes = sizeof api};
     api.service_abi = FX_SERVICE_ABI; api.owner = af.owner; api.generation = af.generation;
@@ -292,6 +307,15 @@ int main(int argc, char **argv) {
     run_for(500);
     assert(row->value && fx_z63_af_overlay_allowed());
     assert(!reads && !submits);
+    assert(!fx_z63_menu_lookup_page_override(&port, 2, 0x92) && !fx_z63_menu3_has_page_content(2, 0x16a));
+    assert(fx_z63_menu3_dispatch_row_action(af_row(0x266, 0)));
+    area = 0; run_for(900); /* Pinpoint, then disabled detection: neither may draw. */
+    assert(fx_z63_af_overlay_selected() && row->value && !reads && !submits);
+    area = 1; category = 0; run_for(600);
+    assert(!reads && !submits);
+    assert(fx_z63_menu3_dispatch_row_action(af_row(0x266, 1)));
+    run_for(800); category = 1;
+    assert(!fx_z63_af_overlay_selected() && row->value && fx_z63_af_overlay_allowed());
     if (paced && argc > 2) {
         assert(!fx_z63_gate_set_master(&port, 0));
         run_for(1200);
@@ -315,11 +339,12 @@ int main(int argc, char **argv) {
     assert(resource(&other, ds, FX_RESOURCE_CALL, 81, &dc, &q, &r) == FX_OK);
     if (argc > 2) {
         assert(!strcmp(argv[2], "cold"));
-        enable();
+        assert(fx_z63_menu3_dispatch_row_action(af_row(0x92, 0)));
+        draw();
         assert(!busy);
     } else {
         assert(resource(&other, sub, FX_RESOURCE_ATTACH, 83, &extra, 0, 0) == FX_OK);
-        assert(fx_z63_af_overlay_request(1));
+        assert(fx_z63_menu3_dispatch_row_action(af_row(0x92, 0)));
         const uint64_t busy_deadline = api.time_ms + 2600;
         run_for(1450);
         /* Variable pacing may place the first observation just after a sensor
@@ -331,6 +356,20 @@ int main(int argc, char **argv) {
     }
     steady(12000);
     check_text(1);
+    /* A live AF frame without a detection must never acquire a synthetic box. */
+    const unsigned before_empty = submits;
+    put(subjects + AF_COUNT_AT, 0); put(subjects + AF_S_STATE, 0);
+    run_for(900);
+    assert(submits == before_empty && !alpha[198 * WIDTH + 384] && alpha[10 * WIDTH + 10]);
+    put(subjects + AF_COUNT_AT, 1); put(subjects + AF_S_STATE, AF_VALID);
+    draw();
+    assert(fx_z63_menu3_dispatch_row_action(af_row(0x266, 1)));
+    run_for(850);
+    assert(!fx_z63_af_overlay_selected() && !alpha[198 * WIDTH + 384] && alpha[10 * WIDTH + 10]);
+    run_for(600); /* SELECT can have just returned. Allow the other page its SET_VALUE turn. */
+    assert(af_row(0x92, 0));
+    assert(row->value && fx_z63_menu3_dispatch_row_action(af_row(0x266, 0)));
+    draw();
     assert(resource(&other, sub, FX_RESOURCE_ATTACH, 83, &extra, 0, 0) == FX_BUSY);
     assert(!fx_z63_gate_set_feature(&port, Z63_FEATURE_AF_SUBJECT_OVERLAY, 0));
     step(1);
