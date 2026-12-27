@@ -46,6 +46,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\make-card-pkg.ps1 `
 
 `FEATURES.txt` 直接从 `<Worktree>\core\extension_gate\z63_feature_catalog.c` 解析；带 `Z63_EXT_FLAG_HIDDEN` 记为 `hidden`（隐藏），否则带 `Z63_EXT_FLAG_DEFAULT_OFF` 记为 `default-off`（默认关），其余按 extension gate 注册逻辑记为 `default-on`（默认开）。
 
+## exFAT 启动目录布局
+
+保持卡根目录精简。大量与相机无关的散文件宜放在单独的子目录，保留原厂目录和 `FENESTRA` 的路径。新卡可以先放入 `FENESTRA`。已使用的卡不要为调整顺序删除、重建目录或清空 `NVM`。资源管理器中的显示顺序不能说明实际目录项顺序。
+
+C2.01 的 `LOADTIME.TXT` 中，`install_uptime_ms` 是进入 Port 安装时的系统运行时间。`parent_scans` 和 `parent_hits` 只统计 Port 启动时参与复用的 exFAT 父目录查找。`replay_opens` 记录参与该优化的影子文件只读打开次数，包含不存在的槽位。每组仍分别检查两个槽位。这些计数不能用作物理读卡次数。
+
 ## 增量编译
 
 缓存位于 `<Worktree>\build\card-pkg`。脚本用源码、构建脚本和工具链的内容/版本指纹判断 `core`、`port`、15 个 WLM 是否需要重建；命中时直接复用，未命中只重建对应组件，不删除整个 `build` 目录。首次全量编译目标 5 分钟内，无改动或小改动目标 1 分钟内。

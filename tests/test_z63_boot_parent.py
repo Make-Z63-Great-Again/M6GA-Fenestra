@@ -65,6 +65,19 @@ int main(void) {
     failure=0;
     assert(!request(3,14,1,4302) && scans==9);
     assert(!request(5,15,1,4303) && scans==10); /* skipped stage */
+    /* The directory probe ends the first batch. Replaying A/B always starts fresh. */
+    uintptr_t stack = (uintptr_t)&stack - 32768;
+    assert(!fx_boot_parent_begin(&p,stack,FX_PARENT_REPLAY));
+    p.replay_limit=22;
+    unsigned old_hits=p.hits;
+    for(unsigned i=0;i<22;++i) assert(!request(FX_PARENT_REPLAY,16+i,1,4310+i));
+    assert(scans==11 && p.hits==old_hits+21 && p.replay_opens==22 && !p.cluster);
+    assert(!fx_boot_parent_begin(&p,stack,FX_PARENT_REPLAY));
+    p.replay_opens=0; p.replay_limit=4;
+    assert(!request(FX_PARENT_REPLAY,38,1,4400) && scans==12);
+    assert(!request(FX_PARENT_REPLAY,40,1,4401) && scans==13); /* other lookup */
+    assert(!request(FX_PARENT_REPLAY,41,0,4402) && scans==14); /* different card */
+    assert(!request(FX_PARENT_REPLAY,42,0,6402) && scans==15 && !p.cluster);
     return 0;
 }
 """

@@ -53,8 +53,16 @@ static uint32_t fx_port_nvm_read_synced(int32_t fd, void *dst, uint32_t bytes, u
 
 /* A replay/flush already in progress may span several firmware calls. */
 static int32_t shadow_open(const char *p, uint32_t flags, uint32_t attr) {
-    return fx_port_media_removed() ? -1 :
+#if defined(FX_Z63_SHUTDOWN_CLEANUP) && defined(FX_CARD_PORT_INPUTS)
+    FxBootParent *parent = !flags && !attr ? fx_port_boot_parent(fx_port_published_state(), FX_PARENT_REPLAY) : 0;
+#endif
+    int32_t fd = fx_port_media_removed() ? -1 :
         ((int32_t (*)(const char *, uint32_t, uint32_t))(uintptr_t)FX_PORT_NVM_OPEN)(p, flags, attr);
+#if defined(FX_Z63_SHUTDOWN_CLEANUP) && defined(FX_CARD_PORT_INPUTS)
+    fx_boot_parent_end(parent);
+    if (parent && fd < 0 && (uint32_t)fd != UINT32_C(0x80000010)) parent->cluster = 0u;
+#endif
+    return fd;
 }
 static uint32_t shadow_write(int32_t fd, const void *p, uint32_t n, uint32_t *done, void *ctx) {
     if (fx_port_media_removed()) { *done = 0u; return 1u; }
@@ -106,8 +114,19 @@ int fx_card_port_nvm_on_latch(void) {
         io.mkdir = 0; /* The directory already exists. Real flush failures still set card_healthy. */
     }
     if (state) state->replay_pairs = spec_n;
+    /* Start fresh after directory preparation. Only the synchronous A/B reads opt in. */
+    if (parent) {
+        parent->replay_opens = 0u;
+        parent->replay_limit = 2u * spec_n;
+    }
 #endif
     FxResult r = fx_nvm_virtual_activate(store, &io, fx_port_nvm_replay_specs, spec_n);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    if (parent) {
+        parent->replay_limit = 0u;
+        parent->cluster = 0u;
+    }
+#endif
     int32_t (*delay_fn)(uint32_t) = (int32_t (*)(uint32_t))(uintptr_t)FX_PORT_NVM_TASK_DELAY;
     for (uint32_t wait = 0u; r == FX_BUSY && wait < 5000u; ++wait) {
 #ifdef FX_Z63_SHUTDOWN_CLEANUP

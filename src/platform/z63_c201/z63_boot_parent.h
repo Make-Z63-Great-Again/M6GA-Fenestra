@@ -20,7 +20,7 @@ static inline uint32_t fx_z63_resolve_parent(FxBootParent *p, uint32_t serial, u
                                              uint32_t attr, uint32_t create, void *file,
                                              uint64_t *cluster, uint64_t *cursor) {
     uint32_t request = p->request;
-    if (!request || request > FX_PARENT_NVM || volume > 1u || attr != 16u || create || file ||
+    if (!request || request > FX_PARENT_NVM + p->replay_limit || volume > 1u || attr != 16u || create || file ||
         !cluster || (uintptr_t)cursor != (uintptr_t)cluster + sizeof(*cluster) || !hz)
         return lookup(volume, name, attr, create, file, cluster, cursor);
     if (p->cluster && p->volume == volume && request == p->previous + 1u &&
@@ -35,7 +35,7 @@ static inline uint32_t fx_z63_resolve_parent(FxBootParent *p, uint32_t serial, u
     p->cluster = 0u;
     ++p->lookups;
     uint32_t rc = lookup(volume, name, attr, create, file, cluster, cursor);
-    if (!rc && request < FX_PARENT_NVM && *cluster >= 2u && *cluster < UINT32_C(0xfffffff7) &&
+    if (!rc && request != FX_PARENT_NVM && *cluster >= 2u && *cluster < UINT32_C(0xfffffff7) &&
         cursor[7] == 1u && cursor[6]) {
         p->cluster = *cluster;
         fx_memcpy(p->cursor, cursor, sizeof(p->cursor));
