@@ -66,9 +66,11 @@ static void remember(const Seen *seen) {
     atomic_store_explicit(&seen_busy, 0u, memory_order_release);
 }
 
-static int changes_class(uint32_t stock, uint32_t target) {
-    return rwhq_rate_crosses(stock, target, RWHQ_FW_CLASS_LIMIT_FRAME) ||
-           rwhq_rate_crosses(stock, target, RWHQ_FW_CLASS_LIMIT_REGISTER);
+static uint32_t keep_class(uint32_t stock, uint32_t target) {
+    /* Equality is on the high side. Preserve both classifications, even when crossing both limits. */
+    if (rwhq_rate_crosses(stock, target, RWHQ_FW_CLASS_LIMIT_FRAME)) target = RWHQ_FW_CLASS_LIMIT_FRAME;
+    if (rwhq_rate_crosses(stock, target, RWHQ_FW_CLASS_LIMIT_REGISTER)) target = RWHQ_FW_CLASS_LIMIT_REGISTER;
+    return target;
 }
 
 static int table_row(const void *from, uint32_t *row) {
@@ -128,9 +130,9 @@ static __attribute__((noinline)) void *copy_encoder_row(void *to, const void *fr
     const uint32_t formats = setting ? rwhq_setting_formats(setting) : RWHQ_FORMATS_ALL;
     seen.result = rwhq_row_target(&row, seen.percent, formats, &seen.target_bps);
     if (seen.result == RWHQ_ROW_UNKNOWN_FORMAT) return result;
-    if (CLASS_UNVERIFIED && setting && seen.result == RWHQ_ROW_SCALED && changes_class(row.bps, seen.target_bps)) {
-        seen.result = RWHQ_ROW_KEEPS_CLASS;
-        seen.target_bps = row.bps;
+    if (CLASS_UNVERIFIED && setting && seen.result == RWHQ_ROW_SCALED) {
+        seen.target_bps = keep_class(row.bps, seen.target_bps);
+        if (seen.target_bps == row.bps) seen.result = RWHQ_ROW_KEEPS_CLASS;
     }
     if (session != fx_z63_recording_preset_session() ||
         (!UNVERIFIED && setting != rwhq_state_look(atomic_load(&state), session))) return result;

@@ -66,9 +66,7 @@
 #ifndef RWHQ_FACT_SESSION_VERIFIED
 #define RWHQ_FACT_SESSION_VERIFIED 1
 #endif
-/* Changing sides does not bring a stock protection nearer (spec section 5, 4 and 5).
- * While this is 0, a row whose lower rate would change sides keeps its stock rate;
- * the other rows are not held up by it. */
+/* While this is 0, the scaled rate cannot fall below its original class. */
 #ifndef RWHQ_FACT_RATE_CLASS_VERIFIED
 #define RWHQ_FACT_RATE_CLASS_VERIFIED 0
 #endif

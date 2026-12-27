@@ -445,10 +445,21 @@ static void test_rate(void) {
     fx_z63_recording_begin();
     h = rate_op(RWHQ_OP_STATUS, 0u, FX_OK);
     assert(!h.applied && !h.row_result && !h.target_bps);
+    /* 4K60 asks for 240 Mbit/s. Keep both firmware classes and still lower the target. */
     table[49].bps = 400000000u;
-    copy_check(encoder, 400000000u);
+    copy_check(RWHQ_FW_BUFFER_CALL_RETURN, 400000000u);
+    copy_check(encoder, 288000000u);
     h = rate_op(RWHQ_OP_STATUS, 0u, FX_OK);
-    assert(!h.applied && h.row_result == RWHQ_ROW_KEEPS_CLASS && h.stock_bps == h.target_bps);
+    assert(h.applied && h.row_result == RWHQ_ROW_SCALED && h.percent == 60u);
+    assert(h.stock_bps == 400000000u && h.target_bps == 288000000u && table[49].bps == h.stock_bps);
+    table[49].bps = 280000000u;
+    copy_check(encoder, 240000000u);
+    for (unsigned i = 0; i < 2; ++i) {
+        table[49].bps = i ? 288000000u : 240000000u;
+        copy_check(encoder, table[49].bps);
+        h = rate_op(RWHQ_OP_STATUS, 0u, FX_OK);
+        assert(!h.applied && h.row_result == RWHQ_ROW_KEEPS_CLASS && h.stock_bps == h.target_bps);
+    }
     fx_z63_recording_stopped();
     table[49].bps = 225000000u;
     rec_stop = Z63_REC_STOP_STOCK;

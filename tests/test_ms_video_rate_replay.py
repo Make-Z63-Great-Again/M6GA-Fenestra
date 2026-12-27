@@ -293,8 +293,12 @@ class RateReplay(rec.RecorderReplay):
         row, expected = self.select_row(1, depth, size, fps, index)
         bps, = struct.unpack_from('<I', expected, 28)
         target = bps * percent // 100
-        if size == 1 or any(target < bound <= bps for bound in (240000000, 288000000)):
+        if size == 1:  # unused 8K rows
             target = bps
+        elif bps >= 288000000:
+            target = max(target, 288000000)
+        elif bps >= 240000000:
+            target = max(target, 240000000)
         struct.pack_into('<I', expected, 28, target)
         self.assertEqual(row, expected)
         self.check_channel(expected)
@@ -503,6 +507,13 @@ class RateConsumers(RateReplay):
         pick(0x116, 0x31b9, 0x2b3, 0x117)
         pick(0x117, 0, 0, 0)  # the same child must not leak to ProRes
         self.begin()
+        self.assertTrue(self.h265(1, 2, 4, 60))  # 4K60 10-bit: 400 -> 288 Mbit/s
+        self.writer(False)
+        self.reply(True)
+        self.assertEqual(self.tick(0)[1], '下限288Mb/s')
+        self.stop()
+        self.assertEqual(self.tick(0)[1], '上次下限288Mb/s')
+        self.begin()
         self.h265(1, 2, 6, 60)
         pick(0x116, 11822, 0x2b8, 0x713)
         self.tick(0)
@@ -519,7 +530,7 @@ class RateConsumers(RateReplay):
                     for fps in range(first, 9):
                         with self.subTest(percent=percent, depth=depth, size=size, fps=fps):
                             changed += self.h265(depth, size, fps, percent)
-            self.assertEqual(changed, {60: 24, 45: 20, 30: 20, 20: 20, 100: 0}[percent])
+            self.assertEqual(changed, 0 if percent == 100 else 42)
             self.writer(False)
             self.reply(True)
             self.stop()
