@@ -874,6 +874,9 @@ const uint32_t fx_core_export_count = 0u;
 #include "fenestra_core_runtime.h"
 FxResult fx_core_runtime_init(const FxPortServicesV3 *s) { (void)s; return FX_OK; }
 void fx_core_runtime_bind(FxCoreRuntime *r, const FxPortServicesV3 *s) { (void)r; (void)s; }
+#include "fenestra_load_sequence.h"
+static uint64_t ticks = 2000u;
+#define fx_load_ticks_now() ticks
 #include "core_port.c"
 
 static char g_opened[64];
@@ -884,7 +887,8 @@ static FxResult m_wait(void *c, uint32_t ms) { (void)c; (void)ms; return FX_OK; 
 static void *m_alloc(void *c, uint32_t n) { (void)c; return n <= sizeof(g_scratch) ? g_scratch : 0; }
 static void m_free(void *c, void *p) { (void)c; (void)p; }
 static int32_t m_open(void *c, const char *path, uint32_t mode) {
-    (void)c; (void)mode;
+    assert(c == g_scratch); (void)mode;
+    ticks += 310u;
     memset(g_opened, 0, sizeof(g_opened));
     strncpy(g_opened, path, sizeof(g_opened) - 1u);
     return (int32_t)UINT32_C(0x80000010); /* FX_EMPTY after verifying exact path */
@@ -899,7 +903,7 @@ int main(void) {
     const FxCardBootIO io = {
         .mount_state = m_mount, .clock_ms = m_clock, .wait_ms = m_wait,
         .allocate = m_alloc, .release = m_free,
-        .files = {.open = m_open, .read = m_read, .close = m_close},
+        .files = {.context = g_scratch, .open = m_open, .read = m_read, .close = m_close},
         .missing_file_error = UINT32_C(0x80000010),
     };
     /* 1. v3 144-byte PIE DDR handoff with custom boot_drive='B' and custom control page */
@@ -924,7 +928,14 @@ int main(void) {
         .ddr_max = UINT64_C(0xa80000000),
     };
     assert(boot.bytes == FX_CARD_BOOT_V3_MIN_BYTES);
+    FxCoreBootTiming port_timing;
+    assert(!fx_core_boot_timing(&port_timing));
     fx_universal_core_start(&boot);
+    assert(!fx_core_boot_timing(0));
+    assert(fx_core_boot_timing(&port_timing) && port_timing.result == FX_EMPTY);
+    assert(port_timing.entry == 2000u && port_timing.open == 310u && port_timing.file == 310u);
+    assert(!port_timing.to_install && port_timing.image_bytes == 4096u);
+    assert(port_timing.read_calls == 0u && port_timing.file_bytes == 0u);
     assert(!strcmp(g_opened, "B:\\FENESTRA\\PORTS\\P_DAY0.BIN"));
     assert(fx_core_boot_drive() == 'B');
     FxImageBounds bounds = {0};

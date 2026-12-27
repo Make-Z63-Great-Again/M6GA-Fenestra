@@ -55,6 +55,14 @@ FxResult fx_core_port_resolve_iat(const FxCoreExport *exports,uint32_t export_co
                                   const void **iat_out);
 /* Query live PIE DDR RX/RW bounds for both Core and Port. */
 void fx_core_image_bounds(FxImageBounds *out);
+/* Absolute Core entry tick and durations up to the Port install call. */
+typedef struct {
+    uint64_t entry, to_install, file, before_open, open, read, read_max, close;
+    uint64_t validate, memory, relocate, imports, protect, runtime;
+    uint32_t image_bytes, read_calls, file_bytes, port_crc32;
+    FxResult result;
+} FxCoreBootTiming;
+int fx_core_boot_timing(FxCoreBootTiming *out);
 void fx_universal_core_start(const FxCardPayloadBoot *);
 #endif
 #endif
