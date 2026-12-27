@@ -1,6 +1,9 @@
 /* camera.photo.tools v2 service op handlers and state transitions. */
 #include "photo_tools_internal.h"
 #include "photo_ready.h"
+#if defined(FX_CARD_PORT_INPUTS) && defined(FX_FREESTANDING)
+#include "../native_menus/photo_native_pages.h"
+#endif
 #include "../../common/port_media.h"
 
 /* SDR and HLG are the only valid tones. Save the original + 1 until restored. */
@@ -186,6 +189,9 @@ static FxResult pt_op_status(FxServiceReply *reply)
     /* Surface even a complete off/on cycle between two worker polls. The WLM
      * must acknowledge the hide before it polls this selector again. */
     if (!atomic_exchange(&fx_z63_pt_state.sdr_revoked, 0u) &&
+#if defined(FX_CARD_PORT_INPUTS) && defined(FX_FREESTANDING)
+        fx_z63_photo_native_installed() &&
+#endif
         (flags & sdr) == sdr && pt_i_sdr_compressed()) flags |= FX_Z63_PT_F_SDR_CONFIRMED;
     if (fx_z63_pt_state.sdr_arm == PT_SDR_FAILED) flags |= FX_Z63_PT_F_SDR_FAILED;
     st.flags = flags;

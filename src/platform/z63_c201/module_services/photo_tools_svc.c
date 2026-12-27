@@ -394,6 +394,7 @@ int pt_i_sdr_compressed(void)
 void fx_z63_photo_tools_sdr_revoke(void)
 {
     fx_z63_pt_state.sdr_revoked = 1u;
+    atomic_fetch_add(&fx_z63_pt_state.sdr_epoch, 1u);
     fx_z63_pt_state.sdr_arm = 0u;
     fx_z63_pt_state.sdr_paused = 0u;
 }
@@ -438,11 +439,28 @@ void fx_z63_photo_tools_sdr_input(int queued)
     if (!queued) fx_z63_pt_state.sdr_queued = 0u;
 }
 
+/* A retained format page must not survive a hide, unload or an off/on cycle. */
+void fx_z63_photo_tools_sdr_detach(void)
+{
+    atomic_fetch_add(&fx_z63_pt_state.sdr_epoch, 1u);
+    fx_z63_photo_tools_sdr_input(0);
+}
+
+uint32_t fx_z63_photo_tools_sdr_epoch(void)
+{
+    const uint32_t epoch = fx_z63_pt_state.sdr_epoch;
+    if (!fx_z63_photo_tools_admitted() || fx_z63_pt_state.sdr_revoked ||
+        !fx_z63_photo_tools_sdr_wired() || !fx_z63_photo_tools_menu_preimage_ok() ||
+        !fx_z63_photo_tools_sdr_preimage_ok() || !pt_i_sdr_compressed()) return 0u;
+    return epoch + 1u;
+}
+
 int fx_z63_photo_tools_sdr_shown(void)
 {
     uint64_t arm = fx_z63_pt_state.sdr_arm;
-    if (fx_z63_pt_state.sdr_queued || fx_z63_pt_state.sdr_revoked ||
-        arm == PT_SDR_FAILED || !fx_z63_photo_tools_admitted()) return 0;
+    if ((!arm && !fx_z63_pt_state.sdr_paused) || fx_z63_pt_state.sdr_queued ||
+        arm == PT_SDR_FAILED || !fx_z63_photo_tools_sdr_epoch() ||
+        pt_i_setting_get(Z63_PT_KEY_TONE_MODE) != 0u) return 0;
     if (fx_z63_pt_state.sdr_paused) return FX_Z63_PT_SDR_PAUSED;
     return arm && !fx_z63_photo_tools_record_busy() && fx_z63_photo_tools_release_mode() <= 2u;
 }

@@ -3,7 +3,7 @@
 #include "menu3_registry.h"
 #include "../module_services/port_abi/port_nlog_nr.h"
 #include "native_page_override.h"
-#include "photo_native_pages_addrs.h"
+#include "photo_sdr_slot.h"
 #include "video_native_pages_addrs.h"
 #include "monitor_native_pages_addrs.h"
 #include "ai_native_pages_addrs.h"
@@ -270,13 +270,14 @@ void fx_z63_flush_pending_open(FxPortState *s) {
 void fx_z63_refresh_projection(FxPortState *s, FxNativePage *page) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     int np = native_page_index(fs, page);
-    if (np < 0) return;
+    if (np < 0 && !fx_z63_photo_sdr_target(page)) return;
     const FxPortHal *hal = fx_port_hal();
     void *mutex = (void *)(uintptr_t)FX_PORT_GUI_MUTEX;
     FX_PORT_FN(FX_PORT_GUI_LOCK_FN, void (*)(void *))(mutex);
     if (hal->ui.current_page() == page && atomic_load_explicit(&s->menu_attached, memory_order_acquire) &&
         !fx_startup_service_shutting_down(fx_port_core_startup(s))) {
-        prepare_extra_rows(fs, page, np);
+        if (np >= 0) prepare_extra_rows(fs, page, np);
+        if (fx_z63_photo_sdr_target(page) && fx_z63_photo_sdr_refresh) fx_z63_photo_sdr_refresh(page);
         if (fx_native_menu_draw(&hal->ui.menu_draw, page) == FX_OK)
             FX_PORT_FN(FX_PORT_GUI_COMPOSITOR_SUBMIT, void (*)(void *, uint32_t, uint32_t))(
                 (void *)(uintptr_t)FX_PORT_GUI_COMPOSITOR_CTX, 3u, 7u);
@@ -533,8 +534,8 @@ FxNativePage *fx_z63_project_menu_page(FxPortState *s, uint32_t group, uint32_t 
     if (!fs || !group || group > 15u || !id || id > 65535u) return 0;
     FxNativePage *ov = group == 2u && id != FX_PORT_SETUP_ID
         ? fx_z63_menu_lookup_page_override(s, group, id) : 0;
-    if ((group != 2u || id != FX_PORT_SETUP_ID) &&
-        !atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) return ov;
+    if ((group == 2u && id == Z63_PNP_PAGE_SDR_ID) || ((group != 2u || id != FX_PORT_SETUP_ID) &&
+        !atomic_load_explicit(&fs->gate.master_on, memory_order_acquire))) return ov;
     if (atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) return ov;
     FxNativePage *result = build_native_projected_page(s, fs, group, id, ov);
     atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);

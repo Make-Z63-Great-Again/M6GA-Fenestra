@@ -3,9 +3,7 @@
 #include "z63_features.h"
 #include "native_menus/menu3_registry.h"
 #include "module_services/port_abi/port_nlog_nr.h"
-#include "module_services/port_abi/port_photo_tools.h"
-#pragma weak fx_z63_photo_tools_sdr_input
-#pragma weak fx_z63_photo_tools_sdr_revoke
+#include "native_menus/photo_sdr_slot.h"
 #include "fenestra_memory.h"
 
 #define Z63_MENU2_SUPPORTED_PLACES ( \
@@ -38,13 +36,11 @@ static int id_eq(const char *a, const char *b) {
     return 0;
 }
 
-int fx_z63_menu2_sdr_choice(const FxZ63Menu2Slot *sl) {
-    return sl->place == FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE &&
-           sl->control == FX_Z63_MENU2_CONTROL_CHOICE && sl->option_count == 2u &&
-           id_eq(sl->id, "phototls.sdr");
-}
-
-static int place_ok(uint32_t place) {
+static int place_ok(const FxZ63Menu2Row *row) {
+    uint32_t place = row->place;
+    if (id_eq(row->id, "phototls.sdr"))
+        return place == FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE &&
+               row->control == FX_Z63_MENU2_CONTROL_CHOICE && row->option_count == 2u && row->value <= 1u;
     if (FX_Z63_MENU_PLACE_IS_NATIVE_PAGE(place)) {
         uint32_t group = FX_Z63_MENU_PLACE_PAGE_GROUP(place);
         return group >= 1u && group <= 15u && FX_Z63_MENU_PLACE_PAGE_ID(place) != 0u;
@@ -65,7 +61,7 @@ static void free_slot(FxZ63FeatureState *fs, uint32_t idx) {
     if (m->list_slot_idx == idx) m->list_parent = 0u;
     m->indexed = 0u;
     FxZ63Menu2Slot *sl = &m->slots[idx];
-    if (fx_z63_menu2_sdr_choice(sl) && fx_z63_photo_tools_sdr_input) fx_z63_photo_tools_sdr_input(0);
+    if (fx_z63_menu2_sdr_choice(sl) && fx_z63_photo_tools_sdr_detach) fx_z63_photo_tools_sdr_detach();
     if (sl->list_labels) {
         fx_port_release(sl->list_labels);
         sl->list_labels = 0;
@@ -124,16 +120,7 @@ static void menu2_unlock(FxZ63Menu2State *m) {
 }
 
 void fx_z63_menu2_push_event_locked(FxZ63Menu2Slot *slot, uint32_t event, uint32_t value) {
-    /* The switch shows Off immediately, before its WLM issues GATE_SET. */
-    if (!value && slot->place == FX_Z63_MENU_PLACE_CAT_PHOTO &&
-        slot->control == FX_Z63_MENU2_CONTROL_TOGGLE && id_eq(slot->id, "phototls.gate") &&
-        fx_z63_photo_tools_sdr_revoke) fx_z63_photo_tools_sdr_revoke();
-    if (fx_z63_menu2_sdr_choice(slot)) {
-        /* Absolute JPEG/HEIF target, not a count of activations. */
-        if (!slot->visible || !slot->enabled || value > 1u) return;
-        if (fx_z63_photo_tools_sdr_input) fx_z63_photo_tools_sdr_input(1);
-        slot->event_head = slot->event_count = 0u;
-    }
+    if (!fx_z63_photo_event_locked(slot, value)) return;
     uint32_t pos = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
     if (slot->event_count == Z63_MENU2_EVENTS)
         slot->event_head = (slot->event_head + 1u) % Z63_MENU2_EVENTS;
@@ -189,7 +176,8 @@ uint32_t fx_z63_menu2_collect_locked(FxZ63Menu2State *m, uint32_t place, FxZ63Me
     for (uint32_t i = place_start(m, place); i < m->place_count; ++i) {
         FxZ63Menu2Slot *sl = &m->slots[m->by_place[i]];
         if (sl->place != place) break;
-        if (sl->in_use && sl->visible) insert_sorted(sl, out, &n, cap);
+        /* The stock SDR row owns this slot. Never append a fallback third row. */
+        if (sl->in_use && sl->visible && !fx_z63_menu2_sdr_choice(sl)) insert_sorted(sl, out, &n, cap);
     }
     return n;
 }
@@ -269,7 +257,7 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     FxZ63Menu2Row row;
     memcpy(&row, q->data, sizeof(row));
     if (row.size != sizeof(FxZ63Menu2Row) || row.version != FX_Z63_MENU2_VERSION ||
-        row.reserved || !row.id[0] || !place_ok(row.place) ||
+        row.reserved || !row.id[0] || !place_ok(&row) ||
         row.control < FX_Z63_MENU2_CONTROL_TOGGLE || row.control > FX_Z63_MENU2_CONTROL_LIST ||
         row.option_count > FX_Z63_MENU2_OPTIONS)
         return FX_ARGUMENT;
@@ -281,9 +269,6 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
         }
     }
     row.id[FX_Z63_MENU2_ID_BYTES - 1u] = '\0';
-    if (id_eq(row.id, "phototls.sdr") && (row.place != FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE ||
-        row.control != FX_Z63_MENU2_CONTROL_CHOICE || row.option_count != 2u || row.value > 1u))
-        return FX_ARGUMENT;
     uint32_t cat_code = fx_z63_gate_lookup_code(0, row.id);
     if (id_eq(row.id, "nlog_nr.level") && (row.place != FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE ||
         row.control != FX_Z63_MENU2_CONTROL_CHOICE || row.option_count != FX_Z63_NLOG_NR_COUNT ||
@@ -363,7 +348,7 @@ static FxResult menu2_update(FxZ63FeatureState *fs, uint64_t token,
     if (sdr) {
         if (!upd.visible || !upd.enabled) {
             sl->event_head = sl->event_count = 0u;
-            if (fx_z63_photo_tools_sdr_input) fx_z63_photo_tools_sdr_input(0);
+            if (fx_z63_photo_tools_sdr_detach) fx_z63_photo_tools_sdr_detach();
         } else if (sl->event_count) {
             upd.value = sl->events[sl->event_head].value; /* newer than this UPDATE */
         }

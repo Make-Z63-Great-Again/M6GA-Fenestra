@@ -2,6 +2,7 @@
 #include "z63_features.h"
 #include "native_menus/menu2_projection.h"
 #include "native_menus/menu3_projection.h"
+#include "native_menus/photo_native_pages_addrs.h"
 #include "native_menus/video_native_pages_addrs.h"
 #include "fenestra_memory.h"
 #include "fenestra_native_ui_callbacks.h"
@@ -475,9 +476,9 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return 0;
     id &= 65535u;
-    if (group != 2u || id < FX_PORT_FENESTRA_ID || id >= FX_NATIVE_EXTENSION_PAGE_LIMIT) {
+    if (group != 2u || id < FX_PORT_FENESTRA_ID || id >= FX_NATIVE_EXTENSION_PAGE_LIMIT || id == Z63_PNP_PAGE_SDR_ID) {
         FxNativePage *page = fx_z63_project_menu_page(s, group, id);
-        if (page) *handled = 1;
+        if (page || (group == 2u && id == Z63_PNP_PAGE_SDR_ID)) *handled = 1;
         return page;
     }
     for (uint32_t c = 0u; c < OWN_INDEX; ++c) {

@@ -76,6 +76,7 @@ typedef struct {
 typedef struct {
     FxNativePage page;
     FxNativeDescriptor descriptor;
+    uint64_t tail[2]; /* Preserve C2.01's 80-byte descriptor on the stock Tone page. */
     FxNativeRow rows[2];
     uintptr_t events[2];
     FxNativeEvent handlers[1][FX_Z63_PHOTO_HANDLER_EVENTS];
@@ -97,7 +98,7 @@ typedef struct {
     uint32_t enable_wide_rows;  /* 1 adds 2.39:1 & 65:24 rows (Route B). */
     uint32_t remap_43_label;    /* 1 replaces row[2] label with text_43; 0 keeps stock. */
     uintptr_t page_close_cb;    /* 0 defaults to Z63_PNP_PAGE_CLOSE_CB. */
-    const FxNativeEvent *nav_events; /* NULL inherits the stock tone row. */
+    const FxNativeEvent *nav_events; /* Required compact Port navigation table. */
 } FxZ63PhotoNativeConfig;
 
 /* Optional callbacks decoupling Photo native menus from plugin/feature state.
@@ -134,6 +135,8 @@ FxResult fx_z63_photo_tone_layout(
 int fx_z63_photo_native_init(const FxZ63PhotoNativeConfig *cfg,
                              const FxZ63PhotoNativeCallbacks *cbs);
 void fx_z63_photo_native_set_callbacks(const FxZ63PhotoNativeCallbacks *cbs);
+void fx_z63_photo_sdr_bind(FxZ63PhotoNativeConfig *cfg, FxZ63PhotoNativeCallbacks *cbs);
+void fx_z63_photo_sdr_refresh(FxNativePage *page);
 void fx_z63_photo_native_set_active(int active);
 void fx_z63_photo_native_stop(void);
 int fx_z63_photo_native_installed(void);
