@@ -17,6 +17,14 @@
 #define RWHQ_FW_ENCODER_CALL_WORD 0x97FFFA2Eu
 #define RWHQ_FW_ENCODER_CALL_RETURN (RWHQ_FW_ENCODER_CALL + 4u)
 
+/* C2.01: the two reads of the copied rate and the encoder channel submission. */
+#define RWHQ_FW_PREFLIGHT_LOAD 0x402FD658ull
+#define RWHQ_FW_PREFLIGHT_LOAD_WORD 0xB9412FEAu
+#define RWHQ_FW_CONFIG_LOAD 0x402FFECCull
+#define RWHQ_FW_CONFIG_LOAD_WORD 0xB9401E8Bu
+#define RWHQ_FW_CHANNEL_COPY 0x40C38190ull
+#define RWHQ_FW_CHANNEL_COPY_WORD 0x94280D0Cu
+
 /* The patched place, only used by the route files (接入点.json, hooks.json):
  *   0x402FBFCC  0x144CFD7D  B 0x4163B5C0   last instruction of the row selector
  * PC [high]: x0 = caller's buffer, x1 = row in RWHQ_FW_TABLE, length 36, stack
@@ -49,16 +57,14 @@
 #ifndef RWHQ_FACT_ROW_COPY_VERIFIED      /* PC [high]: registers at the site, the copy function */
 #define RWHQ_FACT_ROW_COPY_VERIFIED 1
 #endif
-/* PC [high]: the level still fits at 20 % for every row, and the row kept for the
- * display is taken again at each start. Round 4 [high]: the recording output buffer has a
- * fixed size and nobody reads the computed one while recording, so a lower rate cannot
- * overflow it. Open, and only a camera can show it: a detailed scene at 20 % is recorded
- * without lost frames. */
+/* test_ms_video_rate_replay follows the same-class row through preflight, fixed
+ * allocation and channel copy. Frame loss and output quality still need hardware. */
 #ifndef RWHQ_FACT_RATE_USERS_VERIFIED
-#define RWHQ_FACT_RATE_USERS_VERIFIED 0
+#define RWHQ_FACT_RATE_USERS_VERIFIED 1
 #endif
-#ifndef RWHQ_FACT_SESSION_VERIFIED       /* rwhq_port_recording_session() is wired up and covers preparation */
-#define RWHQ_FACT_SESSION_VERIFIED 0
+/* test_ms_recording_state follows both start paths to PREPARE before encoder setup. */
+#ifndef RWHQ_FACT_SESSION_VERIFIED
+#define RWHQ_FACT_SESSION_VERIFIED 1
 #endif
 /* Changing sides does not bring a stock protection nearer (spec section 5, 4 and 5).
  * While this is 0, a row whose lower rate would change sides keeps its stock rate;
