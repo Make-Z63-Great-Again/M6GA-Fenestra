@@ -185,7 +185,21 @@ static FxResult op_set_val(uint64_t token, const FxServiceRequest *q) {
         M3Slot *sl = &fxi_m3_tab.slots[i];
         if (!sl->in_use || sl->handle != sv.handle) continue;
         if (sl->token != token) return FX_CAPABILITY;
-        if (sl->kind == FX_Z63_MENU3_VALUE_SLIDER) {
+        if (sl->kind == FX_Z63_MENU3_MUTEX_OPTION) {
+            /* SET_VALUE reflects the confirmed choice, including CFG restore.
+             * sl->value is the right-arrow target, not the selected state. */
+            if ((uint32_t)sv.value > 1u) return FX_ARGUMENT;
+            if (sv.value) {
+                if (!eval_conds_locked(sl->cond)) return FX_STATE;
+                for (uint32_t j = 0; j < M3_MAX_BINDINGS; ++j) {
+                    M3Slot *other = &fxi_m3_tab.slots[j];
+                    if (other->in_use && other->kind == sl->kind && other->group == sl->group &&
+                        other->page_id == sl->page_id && other->key0 == sl->key0) other->active = 0u;
+                }
+            }
+            sl->active = (uint32_t)sv.value;
+            fxi_m3_tab.dirty = 1u;
+        } else if (sl->kind == FX_Z63_MENU3_VALUE_SLIDER) {
             int32_t v = sv.value < sl->min_val ? sl->min_val : (sv.value > sl->max_val ? sl->max_val : sv.value);
             sl->value = v;
             push_ev(token, sl->handle, FX_Z63_M3_EV_SLIDER_CHANGE, sl->group, sl->page_id, 0u, (uint32_t)v);

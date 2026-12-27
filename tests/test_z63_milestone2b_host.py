@@ -36,6 +36,7 @@ static uint8_t g_grid_mode = 0u;
 static uint32_t g_power_rec[35];
 
 int fx_z63_port_master_on(void) { return g_master_on; }
+int fx_z63_app_ready(void) { return 1; }
 FxResult fx_platform_module_range(FxPlatformOwner *o, uint64_t a, uint32_t b, uint32_t w) {
     (void)o; (void)a; (void)b; (void)w; return FX_OK;
 }

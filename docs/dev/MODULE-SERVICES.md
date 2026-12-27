@@ -89,9 +89,12 @@ setting. The 60%, 45%, 30%, 20% and stock settings change 24, 20, 20, 20 and 0 r
 rows and invalid selectors keep their original bytes. For ProRes it follows four grades to both frame dispatchers
 and checks the resulting MOV identifiers through drain and stop.
 
-The WLM test runs the packaged entry and both service callbacks with simulated scheduling, native menu events
-and an empty read-only file service. It changes settings during recording, checks subsequent encoder parameters
-and removes the master permission between polls. It exercises neither the Core loader nor the physical menu.
+The WLM test runs the packaged entry, both service callbacks and the v3 registry. It checks the H.265
+parent filter, ProRes labels and help, LT preference restore and direct HQ reselection. A mutex SET_VALUE
+of 1 reflects a confirmed selection without another click. A value of 0 clears that selection. The right-arrow
+target is preserved. Tests simulate the scheduler, v2 events, input and a read-only file service. They cover
+changes during recording, subsequent encoder parameters and loss of master permission between polls.
+They do not exercise the physical controls or the Core loader.
 Execution stops before device commands. Only tests simulate the missing capabilities. Alpha 5 keeps stock rates
 until camera timing, encoded output, dropped frames and playback have been verified on hardware.
 
