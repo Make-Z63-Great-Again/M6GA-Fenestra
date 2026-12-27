@@ -39,6 +39,39 @@ class Z63Menu3Tests(unittest.TestCase):
             out = subprocess.run([str(exe)], check=True, capture_output=True, text=True)
             self.assertIn("PASS z63.menu v3 all primitives", out.stdout)
 
+    def test_host_end_to_end_projection(self) -> None:
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("no host C compiler")
+        from tests.test_z63_milestone2_host import STUB_PROFILE
+        from tests.test_z63_menu_paging import GUI_STUBS
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / "platform_port_profile.h").write_text(STUB_PROFILE + GUI_STUBS, encoding="utf-8")
+            exe = tdir / "menu3_proj_test.exe"
+            subprocess.run(
+                [
+                    cc, "-std=c11", "-Wall", "-Wextra", "-Wno-unused-function",
+                    f"-I{tdir}", f"-I{ROOT}", f"-I{CORE_INC}",
+                    f"-I{ROOT / 'src/platform/common'}", f"-I{INC_DIR}",
+                    str(ROOT / "src/memory.c"),
+                    str(ROOT / "src/native_menu.c"),
+                    str(SRC), str(OPS_SRC), str(QRY_SRC),
+                    str(ROOT / "src/platform/z63_c201/native_menus/menu3_projection.c"),
+                    str(ROOT / "src/platform/z63_c201/native_menus/native_page_override.c"),
+                    str(ROOT / "src/platform/z63_c201/native_menus/menu2_projection.c"),
+                    str(ROOT / "src/platform/z63_c201/z63_menu_ui.c"),
+                    str(ROOT / "src/platform/z63_c201/z63_menu_text.c"),
+                    str(ROOT / "src/platform/z63_c201/z63_menu_svc.c"),
+                    str(ROOT / "src/platform/z63_c201/z63_ext_gate.c"),
+                    str(ROOT / "tests/z63_menu3_proj_fixture.c"),
+                    "-o", str(exe),
+                ],
+                check=True,
+            )
+            out = subprocess.run([str(exe)], check=True, capture_output=True, text=True)
+            self.assertIn("PASS z63.menu v3 end-to-end projection", out.stdout)
+
     def test_aarch64_freestanding_compile(self) -> None:
         cc = shutil.which("clang")
         if not cc:

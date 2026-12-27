@@ -93,5 +93,11 @@ int fx_z63_menu3_dispatch_imenu(uint32_t imenu_page, uint32_t slot_index);
 void fx_z63_menu3_set_parent_row(uint32_t row_id);
 uint32_t fx_z63_menu3_get_parent_row(void);
 uint32_t fx_z63_menu3_take_dirty(void);
+int fx_z63_menu3_has_mutex_on_page(uint32_t group, uint32_t page_id);
+int fx_z63_menu3_notify_stock_pick(uint32_t group, uint32_t page_id, uint32_t stock_row_id);
+int fx_z63_menu3_has_parent_cond(uint32_t group, uint32_t page_id);
+int fx_z63_menu3_get_list_meta(uint32_t handle, uint32_t *total, uint32_t *selected);
+const uint16_t *fx_z63_menu3_list_label_at(uint32_t handle, uint32_t idx);
+int fx_z63_menu3_pick_list_item(uint32_t handle, uint32_t idx);
 
 #endif /* FENESTRA_Z63_MENU3_REGISTRY_H */

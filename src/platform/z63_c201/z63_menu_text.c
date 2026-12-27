@@ -16,6 +16,7 @@ extern uint32_t fx_core_loader_version(void);
 __attribute__((weak)) extern int fx_z63_af_overlay_menu_text_project(
     int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes);
 #pragma weak fx_z63_m3_proj_resolve_text
+#pragma weak fx_z63_m3_proj_list_label
 
 static uint32_t u16_len(const uint16_t *s) {
     uint32_t n = 0u;
@@ -380,6 +381,9 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
         fx_z63_m3_proj_resolve_text(off, li, text, bytes))
         return 1;
     uint32_t item = off - Z63_TEXT_LIST_OFFSET;
+    if (fs->menu2.list_m3_handle && fx_z63_m3_proj_list_label &&
+        fx_z63_m3_proj_list_label(fs->menu2.list_m3_handle, item, text, bytes))
+        return 1;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[fs->menu2.list_slot_idx];
     if (sl->in_use && sl->list_labels && item < sl->list_total)
         return (int)set_out(sl->list_labels[item], text, bytes);

@@ -12,10 +12,12 @@
 #include "native_menus/photo_native_pages.h"
 #include "native_menus/monitor_native_pages.h"
 #include "native_menus/ai_native_pages.h"
+#include "native_menus/menu3_projection.h"
 #include "z63_debug_control.h"
 #include "fenestra_memory.h"
 
 extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
+#pragma weak fx_z63_m3_proj_tick_shortcuts
 
 #ifdef FX_CARD_PORT_INPUTS
 extern int fx_card_port_card_mounted(void);
@@ -439,6 +441,7 @@ static void z63_on_loader_tick(FxPortState *s) {
     }
     if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
+        if (fx_z63_m3_proj_tick_shortcuts) fx_z63_m3_proj_tick_shortcuts(&fs->fn3_edge_prev);
         fx_z63_module_services_tick();
         fx_z63_opengate_tick();
     }

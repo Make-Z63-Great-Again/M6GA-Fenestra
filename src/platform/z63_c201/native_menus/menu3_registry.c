@@ -189,7 +189,26 @@ static FxResult op_set_val(uint64_t token, const FxServiceRequest *q) {
             int32_t v = sv.value < sl->min_val ? sl->min_val : (sv.value > sl->max_val ? sl->max_val : sv.value);
             sl->value = v;
             push_ev(token, sl->handle, FX_Z63_M3_EV_SLIDER_CHANGE, sl->group, sl->page_id, 0u, (uint32_t)v);
-        } else sl->value = sv.value;
+            fxi_m3_tab.dirty = 1u;
+        } else if (sl->kind == FX_Z63_MENU3_MUTEX_OPTION) {
+            if (sv.value) {
+                for (uint32_t j = 0u; j < M3_MAX_BINDINGS; ++j) {
+                    M3Slot *sib = &fxi_m3_tab.slots[j];
+                    if (sib->in_use && sib->kind == FX_Z63_MENU3_MUTEX_OPTION &&
+                        sib->group == sl->group && sib->page_id == sl->page_id &&
+                        sib->key0 == sl->key0)
+                        sib->active = 0u;
+                }
+                sl->active = 1u;
+            } else {
+                sl->active = 0u;
+            }
+            sl->value = sv.value ? 1 : 0;
+            fxi_m3_tab.dirty = 1u;
+        } else {
+            sl->value = sv.value;
+            fxi_m3_tab.dirty = 1u;
+        }
         return FX_OK;
     }
     return FX_EMPTY;

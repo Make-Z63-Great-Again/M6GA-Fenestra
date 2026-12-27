@@ -173,7 +173,7 @@ typedef struct {
     _Atomic uint16_t own_title_id;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     /* Navigation survives slot removal, which clears list_parent to reject stale selections. */
-    uint32_t own_origin, list_origin, own_parent_row;
+    uint32_t own_origin, list_origin, own_parent_row, list_m3_handle;
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
 
@@ -197,6 +197,7 @@ typedef struct {
     FxNativeDescriptor descriptor;
     uintptr_t callbacks[5], original_open;
     uint16_t base_count;
+    uint32_t last_parent_row;
 } Z63ProjectedPage;
 
 typedef struct {
@@ -236,7 +237,7 @@ typedef struct FxZ63FeatureState {
     FxNativeMenu about_menu;
     uint8_t cat_built[7];
     uint8_t own_built, list_built, about_built;
-    uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced;
+    uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced, fn3_edge_prev;
     uint8_t menu_page[8];
     _Atomic uint32_t native_reset;
     uint8_t native_ready;

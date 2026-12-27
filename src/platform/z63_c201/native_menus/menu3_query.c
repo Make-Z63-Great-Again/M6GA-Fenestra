@@ -32,6 +32,8 @@ static void fill_render_row(const M3Slot *s, FxZ63Menu3RenderRow *out) {
         const M3InsertExtra *ex = &fxi_m3_tab.extras[s->extra_idx];
         out->option_count = ex->option_count;
         memcpy(out->options, ex->options, sizeof(out->options));
+    } else if (s->kind == FX_Z63_MENU3_LIST_EXTEND && s->list_idx < M3_MAX_LISTS) {
+        out->option_count = fxi_m3_tab.lists[s->list_idx].total;
     }
 }
 
@@ -83,7 +85,9 @@ uint32_t fx_z63_menu3_collect_page_slots(uint32_t g, uint32_t p,
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         const M3Slot *s = &fxi_m3_tab.slots[i];
         if (!s->in_use || s->group != g || s->page_id != p) continue;
-        if (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER) continue;
+        if (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER &&
+            s->kind != FX_Z63_MENU3_MUTEX_OPTION && s->kind != FX_Z63_MENU3_LIST_EXTEND) continue;
+        if (conds_have_any_parent(s->cond) && !fxi_m3_eval_conds_locked(s->cond)) continue;
         insert_sorted_row(s, out, &n, cap);
     }
     fxi_m3_unlock();
@@ -92,15 +96,16 @@ uint32_t fx_z63_menu3_collect_page_slots(uint32_t g, uint32_t p,
 
 uint32_t fx_z63_menu3_collect_for_parent(uint32_t g, uint32_t p, uint32_t parent_row_id,
                                          FxZ63Menu3RenderRow *out, uint32_t cap) {
-    if (!out || !cap || !parent_row_id || !fxi_m3_lock()) return 0u;
+    if (!out || !cap || !fxi_m3_lock()) return 0u;
     uint32_t saved = fxi_m3_tab.parent_row_id;
-    fxi_m3_tab.parent_row_id = parent_row_id;
+    if (parent_row_id) fxi_m3_tab.parent_row_id = parent_row_id;
     uint32_t n = 0u;
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         const M3Slot *s = &fxi_m3_tab.slots[i];
         if (!s->in_use || s->group != g || s->page_id != p) continue;
-        if (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER) continue;
-        if (!conds_have_any_parent(s->cond)) continue;
+        if (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER &&
+            s->kind != FX_Z63_MENU3_MUTEX_OPTION && s->kind != FX_Z63_MENU3_LIST_EXTEND) continue;
+        if (conds_have_any_parent(s->cond) && !parent_row_id) continue;
         if (!fxi_m3_eval_conds_locked(s->cond)) continue;
         insert_sorted_row(s, out, &n, cap);
     }
@@ -158,10 +163,21 @@ int fx_z63_menu3_is_row_active(uint32_t handle, int *visible, int *enabled) {
         const M3Slot *s = &fxi_m3_tab.slots[i];
         if (s->in_use && s->handle == handle) {
             int ok = fxi_m3_eval_conds_locked(s->cond);
-            active = ok && s->visible;
-            if (visible) *visible = active;
-            if (enabled) *enabled = active && s->enabled &&
-                (s->kind == FX_Z63_MENU3_VALUE_SLIDER || s->control != 4u);
+            if (s->kind == FX_Z63_MENU3_MUTEX_OPTION) {
+                active = ok;
+                if (visible) *visible = active;
+                if (enabled) *enabled = active;
+            } else if (s->kind == FX_Z63_MENU3_LIST_EXTEND) {
+                active = ok;
+                if (visible) *visible = active;
+                if (enabled) *enabled = active && s->list_idx < M3_MAX_LISTS &&
+                                        fxi_m3_tab.lists[s->list_idx].total > 0u;
+            } else {
+                active = ok && s->visible;
+                if (visible) *visible = active;
+                if (enabled) *enabled = active && s->enabled &&
+                    (s->kind == FX_Z63_MENU3_VALUE_SLIDER || s->control != 4u);
+            }
             break;
         }
     }
@@ -174,7 +190,23 @@ int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
     int sent = 0;
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         M3Slot *s = &fxi_m3_tab.slots[i];
-        if (!s->in_use || s->handle != handle || !s->enabled || !s->visible) continue;
+        if (!s->in_use || s->handle != handle) continue;
+        if (s->kind == FX_Z63_MENU3_MUTEX_OPTION) {
+            if (!fxi_m3_eval_conds_locked(s->cond)) break;
+            for (uint32_t j = 0u; j < M3_MAX_BINDINGS; ++j) {
+                M3Slot *sib = &fxi_m3_tab.slots[j];
+                if (sib->in_use && sib->kind == FX_Z63_MENU3_MUTEX_OPTION &&
+                    sib->group == s->group && sib->page_id == s->page_id && sib->key0 == s->key0)
+                    sib->active = 0u;
+            }
+            s->active = 1u;
+            fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_MUTEX_SELECT,
+                           s->group, s->page_id, s->key1, 1u);
+            fxi_m3_tab.dirty = 1u;
+            sent = 1;
+            break;
+        }
+        if (!s->enabled || !s->visible) continue;
         if (s->kind == FX_Z63_MENU3_VALUE_SLIDER) {
             int32_t next = s->value + s->step;
             if (next > s->max_val) next = s->min_val;
@@ -220,7 +252,7 @@ int fx_z63_menu3_has_page_content(uint32_t g, uint32_t p) {
         if (s->kind == FX_Z63_MENU3_INSERT_ROW || s->kind == FX_Z63_MENU3_VALUE_SLIDER ||
             s->kind == FX_Z63_MENU3_MUTEX_OPTION || s->kind == FX_Z63_MENU3_ATTACH_SUBPAGE ||
             s->kind == FX_Z63_MENU3_OVERRIDE_TEXT || s->kind == FX_Z63_MENU3_ROW_STATE ||
-            s->kind == FX_Z63_MENU3_BADGE_BIND) {
+            s->kind == FX_Z63_MENU3_BADGE_BIND || s->kind == FX_Z63_MENU3_LIST_EXTEND) {
             hit = 1;
             break;
         }
@@ -297,4 +329,99 @@ uint32_t fx_z63_menu3_take_dirty(void) {
     fxi_m3_tab.dirty = 0u;
     fxi_m3_unlock();
     return d;
+}
+
+int fx_z63_menu3_has_mutex_on_page(uint32_t g, uint32_t p) {
+    if (!fxi_m3_lock()) return 0;
+    int hit = 0;
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *s = &fxi_m3_tab.slots[i];
+        if (s->in_use && s->kind == FX_Z63_MENU3_MUTEX_OPTION && s->group == g && s->page_id == p) {
+            hit = 1; break;
+        }
+    }
+    fxi_m3_unlock();
+    return hit;
+}
+
+int fx_z63_menu3_notify_stock_pick(uint32_t g, uint32_t p, uint32_t stock_row_id) {
+    if (!fxi_m3_lock()) return 0;
+    int sent = 0;
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        M3Slot *s = &fxi_m3_tab.slots[i];
+        if (!s->in_use || s->kind != FX_Z63_MENU3_MUTEX_OPTION || s->group != g || s->page_id != p)
+            continue;
+        if (s->active) {
+            s->active = 0u;
+            fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_STOCK_SELECT, g, p, stock_row_id,
+                           (s->flags & FX_Z63_M3_FLAG_KEEP_GATE) ? 1u : 0u);
+            fxi_m3_tab.dirty = 1u;
+            ++sent;
+        }
+    }
+    fxi_m3_unlock();
+    return sent;
+}
+
+int fx_z63_menu3_has_parent_cond(uint32_t g, uint32_t p) {
+    if (!fxi_m3_lock()) return 0;
+    int hit = 0;
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *s = &fxi_m3_tab.slots[i];
+        if (s->in_use && s->group == g && s->page_id == p && conds_have_any_parent(s->cond)) {
+            hit = 1; break;
+        }
+    }
+    fxi_m3_unlock();
+    return hit;
+}
+
+int fx_z63_menu3_get_list_meta(uint32_t handle, uint32_t *total, uint32_t *selected) {
+    if (!handle || !fxi_m3_lock()) return 0;
+    int ok = 0;
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *s = &fxi_m3_tab.slots[i];
+        if (s->in_use && s->handle == handle && s->kind == FX_Z63_MENU3_LIST_EXTEND &&
+            s->list_idx < M3_MAX_LISTS) {
+            if (total) *total = fxi_m3_tab.lists[s->list_idx].total;
+            if (selected) *selected = (uint32_t)s->value;
+            ok = 1; break;
+        }
+    }
+    fxi_m3_unlock();
+    return ok;
+}
+
+const uint16_t *fx_z63_menu3_list_label_at(uint32_t handle, uint32_t idx) {
+    if (!handle || idx >= M3_LIST_CAP || !fxi_m3_lock()) return u"";
+    const uint16_t *res = u"";
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *s = &fxi_m3_tab.slots[i];
+        if (s->in_use && s->handle == handle && s->kind == FX_Z63_MENU3_LIST_EXTEND &&
+            s->list_idx < M3_MAX_LISTS && idx < fxi_m3_tab.lists[s->list_idx].total) {
+            res = fxi_m3_tab.lists[s->list_idx].labels[idx];
+            break;
+        }
+    }
+    fxi_m3_unlock();
+    return res;
+}
+
+int fx_z63_menu3_pick_list_item(uint32_t handle, uint32_t idx) {
+    if (!handle || !fxi_m3_lock()) return 0;
+    int sent = 0;
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        M3Slot *s = &fxi_m3_tab.slots[i];
+        if (!s->in_use || s->handle != handle || s->kind != FX_Z63_MENU3_LIST_EXTEND ||
+            s->list_idx >= M3_MAX_LISTS) continue;
+        M3List *L = &fxi_m3_tab.lists[s->list_idx];
+        if (idx >= L->total || !fxi_m3_eval_conds_locked(s->cond)) break;
+        s->value = (int32_t)idx;
+        fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_LIST_PICK,
+                       s->group, s->page_id, s->key0, L->values[idx]);
+        fxi_m3_tab.dirty = 1u;
+        sent = 1; break;
+    }
+    fxi_m3_unlock();
+    return sent;
 }
