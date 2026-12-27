@@ -260,6 +260,9 @@ static uint8_t *plane(uint64_t bus, uint32_t stride, uint32_t pixel, const SgOve
 }
 int sg_cam_layer(uint64_t unit, const SgOverlay *o, SgLayer *l)
 {
+    /* Reports can outlive live view. Never paint or erase a layer now owned by the menu. */
+    DsArea picture;
+    if (!ds_cam_live(&picture)) return 0;
     const uint64_t u = unit ? unit : Z63_DS_REAR;
     const uint32_t size = LAYER_WIDTH | (LAYER_HEIGHT << 16);
     if ((u != Z63_DS_REAR && u != Z63_DS_FRONT) || !answers(u + 0x2200u, 0) || !answers(u + 0x2600u, 0)) return 0;
