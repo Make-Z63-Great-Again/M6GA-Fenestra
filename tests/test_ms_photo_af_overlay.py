@@ -898,6 +898,8 @@ static void test_photo_tools_and_nef(void) {
     puts("PASS photo_tools_and_nef");
 }
 
+static int ai_bridge_allowed(void *owner) { (void)owner; return 1; }
+
 static void test_af_overlay(void) {
     FxPlatformOwner own = {.owner = 7u, .generation = 3u};
     FxServiceReply rep;
@@ -1086,10 +1088,13 @@ static void test_af_overlay(void) {
         assert(toggle[i].event == g_af_template[i].event && toggle[i].next == 0x712u);
         assert(toggle[i].callback && !toggle[i].condition);
     }
-    /* The loader may initialize the AI projection after the AF worker. */
+    /* A read-only AI bridge must leave the AF worker's original callbacks in place. */
+    FxZ63AiNativeCallbacks bridge = {.is_allowed = ai_bridge_allowed};
+    fx_z63_ai_native_set_callbacks(&bridge);
     assert(fx_z63_ai_native_init());
     assert(fx_z63_menu_lookup_page_override(0, 2u, cfg.stock_page_id) == stock_proj);
     fx_z63_ai_native_stop();
+    fx_z63_ai_native_set_callbacks(0);
     assert(fx_z63_menu_lookup_page_override(0, 2u, cfg.stock_page_id) == stock_proj);
 
     const uint16_t *txt = 0;

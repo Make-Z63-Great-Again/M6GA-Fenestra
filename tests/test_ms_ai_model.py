@@ -540,6 +540,21 @@ int main(void) {
 
 
 class MsAiModelTests(unittest.TestCase):
+    def test_model_profiles(self) -> None:
+        from host.z63_ai_layout import _variant_files, VARIANT_FILES
+
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp)
+            self.assertEqual(_variant_files(models), VARIANT_FILES)
+            (models / 'BIRDFIND.BIN').touch()
+            (models / 'BIRDEXAM.BIN').touch()
+            files = _variant_files(models)
+            self.assertEqual([s for s, _, _ in files], list(range(5)))
+            self.assertEqual(files[2], (2, 3, 'BIRDFIND.BIN'))
+            (models / 'PCNNP744_V3.BIN').touch()
+            with self.assertRaisesRegex(ValueError, 'mix'):
+                _variant_files(models)
+
     def test_layout_input_guards(self) -> None:
         import struct
         import zlib
@@ -558,6 +573,8 @@ class MsAiModelTests(unittest.TestCase):
             model = Path(tmp) / 'fixture.dat'
             model.write_bytes(hdr + payload)
             self.assertEqual(_inspect_z8m1(model, slot), (4, zlib.crc32(payload)))
+            with self.assertRaisesRegex(ValueError, 'subject'):
+                _inspect_z8m1(model, dict(slot, slot=1))
             with self.assertRaisesRegex(ValueError, 'command prefix'):
                 _inspect_z8m1(model, dict(slot, cmd_head=bytes(16)))
             model.write_bytes(hdr + payload[:-1] + b'x')

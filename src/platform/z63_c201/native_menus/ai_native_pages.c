@@ -218,8 +218,8 @@ void fx_z63_ai_native_set_callbacks(const FxZ63AiNativeCallbacks *cbs) {
 int fx_z63_ai_native_init(void) {
     if (!ai_lock()) return 0;
     uint32_t n = (uint32_t)(sizeof(k_override_pages) / sizeof(k_override_pages[0]));
-    /* Without an AI provider the last override only hides AF overlay on 0x92. */
-    if (!s_ai_cbs.is_allowed) --n;
+    /* A read-only bridge must not shadow AF rows or add an inert second picker. */
+    if (!s_ai_cbs.is_allowed || !s_ai_cbs.on_variant_selected) n = 0u;
     if (!fx_z63_menu_register_page_override) {
         atomic_store_explicit(&s_ai_page_count, n, memory_order_release);
         ai_unlock();

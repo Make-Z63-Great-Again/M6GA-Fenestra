@@ -45,6 +45,16 @@ VARIANT_FILES = (
 _BIRD_VARIANT_FIELD = {2: 0, 3: 1, 4: 2, 5: 3}
 
 
+def _variant_files(models: Path) -> tuple[tuple[int, int, str], ...]:
+    # BIRDEXAM is a separate inference stage, never an IPU slot image.
+    if not any((models / name).exists() for name in ("BIRDFIND.BIN", "BIRDEXAM.BIN")):
+        return VARIANT_FILES
+    if any((models / name).exists() for slot, _, name in VARIANT_FILES if slot == 2):
+        raise ValueError("do not mix BIRDFIND and legacy bird models")
+    return tuple((2, 3, "BIRDFIND.BIN") if slot == 2 else (slot, variant, name)
+                 for slot, variant, name in VARIANT_FILES if slot != 2 or variant == 3)
+
+
 def _crc32(data: bytes) -> int:
     return zlib.crc32(data) & 0xFFFFFFFF
 
@@ -92,6 +102,8 @@ def _inspect_z8m1(path: Path, spec: dict[str, object]) -> tuple[int, int]:
     hdr_crc_stored = struct.unpack_from("<I", hdr, 0x3C)[0]
     if _crc32(hdr[:0x3C]) != hdr_crc_stored:
         raise ValueError(f"{path.name}: Z8M1 header CRC-32 mismatch")
+    if struct.unpack_from("<I", hdr, 8)[0] != (5, 6, 0, 7, 4)[spec["slot"]]:
+        raise ValueError(f"{path.name}: unexpected Z8M1 subject for slot {spec['slot']}")
     plen = struct.unpack_from("<I", hdr, 0x10)[0]
     expected_crc = struct.unpack_from("<I", hdr, 0x14)[0]
     hoff = struct.unpack_from("<I", hdr, 0x1C)[0]
@@ -158,13 +170,15 @@ def main() -> None:
     try:
         slots = _read_stock_slots(args.firmware.read_bytes())
         variants = []
-        for slot, variant, filename in VARIANT_FILES:
+        files = _variant_files(args.models_dir)
+        for slot, variant, filename in files:
             version, crc = _inspect_z8m1(args.models_dir / filename, slots[slot])
             model_id = slots[slot]["model_id"]
             expected = (2, 3, 3, 4)[variant - 2] if slot == 2 else model_id
             if version != expected or not crc or crc == slots[slot]["stock_crc"]:
                 raise ValueError(f"{filename}: unexpected model version or payload")
-            variants.append((slot, variant, version, crc, filename, f"TEST{model_id}.BIN"))
+            legacy = f"TEST{model_id}.BIN" if files == VARIANT_FILES else ""
+            variants.append((slot, variant, version, crc, filename, legacy))
         args.header.parent.mkdir(parents=True, exist_ok=True)
         args.header.write_text(_render_header(slots, variants), encoding="ascii")
     except (ValueError, OSError) as exc:
