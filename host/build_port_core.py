@@ -42,6 +42,7 @@ CARD_PORT_DEFSYMS = (
     '--defsym=fx_core_image_bounds=0',
     '--defsym=fx_core_boot_drive=0',
     '--defsym=fx_core_loader_version=0',
+    '--defsym=fx_core_boot_timing=0',
     '--defsym=fx_card_port_wait_boot=0',
     '--defsym=fx_card_port_notify_shutdown=0',
     '--defsym=fx_card_port_cancel_shutdown=0',
