@@ -12,32 +12,48 @@ DRIVER = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "fenestra_module.h"
-#include "fenestra_sha256.h"
+#include "fenestra_resources.h"
 #include "port_bootpkg.h"
 
-static unsigned char pkg[256 + 98304];
+static unsigned char file_data[256 + 98304];
 static unsigned file_bytes = 49152;
-static unsigned reads, pos, closes, cancel_at, polls, allocs, close_error, hashed;
+static unsigned reads, file_pos, closes, cancel_at, polls, allocs, close_error, hashed;
 static unsigned alloc_limit = UINT32_MAX, short_read, open_count, peak_request;
+static unsigned seeks, seek_error, read_start, read_end, transferred, fail_size;
 static int fx_card_port_boot_aborted(void) { return ++polls >= cancel_at; }
 static int legacy;
 static char fx_port_active_drive(void) { return 'B'; }
 static int32_t mock_open(const char *p, unsigned f, unsigned a) {
     if (legacy && !strcmp(p, "B:\\FENESTRA\\BOOTPKG.BIN")) return (int32_t)0x80000010;
     assert(!strcmp(p, legacy ? "B:\\FENESTRA\\PLUGINS\\BOOTPKG.BIN" : "B:\\FENESTRA\\BOOTPKG.BIN"));
-    ++open_count; pos = 0; return 1;
+    ++open_count; file_pos = 0; return 1;
 }
 static unsigned mock_close(int32_t fd) { ++closes; return close_error; }
+static uint32_t mock_seek(int32_t fd, int64_t off, uint32_t whence, uint64_t *result) {
+    assert(fd == 1 && (whence == FX_SEEK_SET || (whence == FX_SEEK_END && !off)));
+    ++seeks;
+    if (seek_error == 1) return 0;
+    file_pos = whence == FX_SEEK_END ? file_bytes : (unsigned)off;
+    *result = seek_error == 2 ? (uint64_t)file_pos + (UINT64_C(1) << 32) : file_pos;
+    return 1;
+}
+static FxNamedBinding binding = {.name="camera.card.seek64", .kind=FX_BIND_FUNCTION,
+                                .abi=FX_CALL_U64_8, .address=(uintptr_t)mock_seek};
+static const FxPlatform *fx_port_platform(void) {
+    static const FxPlatform platform = {.count=1, .bindings=&binding};
+    return &platform;
+}
 static unsigned mock_read(int32_t fd, void *dst, unsigned n, unsigned *got) {
     ++reads;
-    assert(n <= 32768 && pos <= file_bytes);
+    assert(n <= 32768 && file_pos <= file_bytes && !((uintptr_t)dst & 511u));
+    if (read_end) assert(file_pos >= read_start && file_pos <= read_end && n <= read_end - file_pos);
     if (short_read && n > short_read) n = short_read;
-    if (n > file_bytes - pos) n = file_bytes - pos;
-    memcpy(dst, pkg + pos, n); pos += n; *got = n;
+    if (n > file_bytes - file_pos) n = file_bytes - file_pos;
+    memcpy(dst, file_data + file_pos, n); file_pos += n; *got = n; transferred += n;
     return 0;
 }
 static void *fx_port_allocate(unsigned bytes) {
-    if (bytes > alloc_limit) return NULL;
+    if (bytes > alloc_limit || bytes == fail_size) return NULL;
     if (bytes > peak_request) peak_request = bytes;
     ++allocs; return malloc(bytes);
 }
@@ -50,14 +66,10 @@ static unsigned fx_port_card_dir_open(const char *p, int32_t *fd) { abort(); }
 static unsigned fx_port_card_dir_next(int32_t fd, void *p) { abort(); }
 static void fx_port_decode_module_dirent_name(void *p, char *d, unsigned n) { abort(); }
 int fx_service_name(const char *p, unsigned n, int file) { return *p != 0; }
-FxResult fx_module_preflight_metadata(const uint8_t *h, uint32_t n, uint64_t size,
-        const uint8_t id[32], uint64_t caps, FxModule *m, int *foreign) {
-    *m = (FxModule){.entry_abi = FX_MODULE_ENTRY_SERVICES}; return FX_OK;
+static void counted(const void *data, size_t n, uint8_t digest[32]) {
+    hashed += n; fx_sha256(data, n, digest);
 }
-static FxResult counted(FxSha256 *s, const void *data, size_t n) {
-    hashed += n; return fx_sha256_update(s, data, n);
-}
-#define fx_sha256_update counted
+#define fx_sha256 counted
 #define FENESTRA_PORT_STATE_H
 #define FX_BOOTPKG_SESSION_TEST 1
 #define FX_CARD_PORT_INPUTS 1
@@ -67,68 +79,229 @@ static FxResult counted(FxSha256 *s, const void *data, size_t n) {
 #define FX_PORT_CARD_DIR_CLOSE mock_close
 #define fx_port_card_open mock_open
 #include "port_bootpkg.c"
+#undef fx_sha256
+
+static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+static void module(uint8_t *p, unsigned bytes) {
+    memset(p, 0, 128); memcpy(p, "FENESTRA", 8);
+    put32(p+8, 2); put32(p+12, 128); put32(p+16, FX_ABI); put32(p+20, FX_ISA_AARCH64);
+    memcpy(p+24, fx_module_portable_identity, 32);
+    put32(p+88, bytes); put32(p+92, 4096); put32(p+100, 1); put32(p+116, FX_MODULE_ENTRY_SERVICES);
+}
+
+enum { MENU = 128+3*128, ROWS = MENU+24, PREFIX = ROWS+3*384 };
+static const uint8_t identity[32] = {42};
+
+static void seal_directory(void) {
+    put32(file_data+MENU+20, fx_card_payload_crc32(file_data+ROWS, PREFIX-ROWS));
+    fx_sha256(file_data+128, PREFIX-128, file_data+72);
+}
+
+static void make_static(unsigned middle) {
+    uint32_t h[] = {2,128,3,128,384,0,4,0}, sizes[] = {35001,middle,701};
+    memset(file_data, 0, sizeof(file_data));
+    memcpy(file_data, "FXBPKG02", 8); memcpy(file_data+8,h,sizeof(h)); memcpy(file_data+40,identity,32);
+    put32(file_data+116,MENU); put32(file_data+120,PREFIX-MENU);
+    memcpy(file_data+MENU,"FXMC02",6); put32(file_data+MENU+8,2); put32(file_data+MENU+12,3);
+    file_bytes = PREFIX;
+    for (unsigned i = 0; i < 3; ++i) {
+        uint8_t *e = file_data+128+i*128, *row = file_data+ROWS+i*384;
+        e[0] = row[0] = (uint8_t)"zab"[i];
+        memcpy(row+16, "org.x", 5); row[21] = row[53] = (uint8_t)('0'+i);
+        memcpy(row+48, "gate_", 5);
+        put32(row+80, i ? 18+i : 1); put32(row+84, (uint32_t)-4); put32(row+88, i == 1 ? 3 : 1);
+        row[92] = row[140] = row[188] = row[284] = 'A';
+        put32(e+32,file_bytes); put32(e+36,sizes[i]);
+        assert(file_bytes+sizes[i] <= sizeof(file_data));
+        module(file_data+file_bytes,sizes[i]); file_data[file_bytes+sizes[i]-1] = (uint8_t)(7+i);
+        fx_sha256(file_data+file_bytes,sizes[i],e+64);
+        file_bytes += (sizes[i]+3u)&~3u;
+    }
+    put32(file_data+28,file_bytes); seal_directory();
+    read_start = 0; read_end = PREFIX; transferred = hashed = peak_request = seeks = 0;
+}
+
+static void sparse_reads(void) {
+    FxBootPkg p; FxFileObserver obs = {0}; FxDiscoveredModule m;
+    make_static(51019); /* Middle entry exceeds the largest available allocation. */
+    file_data[fx_bootpkg_rd_u32(file_data+256+32)+200] ^= 1; /* Corrupt a disabled, always_keep entry. */
+    short_read = 113; alloc_limit = 40000;
+    assert(fx_port_bootpkg_load(&p,identity,obs) == FX_OK);
+    assert(p.static_gates && p.count == 3 && !p.raw && !p.window && !p.raw_bytes);
+    assert(seeks == 1 && transferred == PREFIX && hashed == PREFIX-128);
+    assert(peak_request == 32768+511 && !memcmp(p.menu_rows,file_data+ROWS,3*384));
+    const uint8_t *rows = p.menu_rows;
+    assert(!fx_port_bootpkg_entry_data(&p,1,NULL));
+    assert(fx_port_bootpkg_advance(&p,3) == FX_ARGUMENT);
+    for (unsigned k = 0; k < 3; ++k) {
+        unsigned i = k == 1 ? 0 : 2;
+        const FxBootPkgEntry *e = p.entries+i;
+        read_start = e->offset; read_end = read_start+e->size;
+        assert(fx_port_bootpkg_advance(&p,i) == FX_OK);
+        unsigned n;
+        const uint8_t *data = fx_port_bootpkg_entry_data(&p,i,&n);
+        assert(data && n == e->size && !memcmp(data,file_data+read_start,n));
+        assert(!fx_port_bootpkg_entry_data(&p,2-i,NULL));
+        assert(fx_port_bootpkg_preflight(&p,i,identity,FX_SDK_CAPS,&m) == FX_OK && m.preflight_only);
+        assert(fx_port_bootpkg_advance(&p,i) == FX_OK && seeks == 2+k);
+        assert(rows == p.menu_rows && !memcmp(rows,file_data+ROWS,3*384));
+    }
+    assert(transferred == PREFIX+2*701+35001 && p.position == transferred && hashed == transferred-128);
+    assert(peak_request == 35001);
+    assert(fx_port_bootpkg_finish(&p) == FX_OK && !memcmp(rows,file_data+ROWS,3*384));
+    uint8_t *pending = p.raw; p.raw = NULL;
+    fx_port_bootpkg_release(&p);
+    assert(!p.menu_rows && allocs == 1 && !memcmp(pending,file_data+read_start,701));
+    fx_port_release(pending);
+    assert(!allocs && open_count == closes);
+    short_read = 0; alloc_limit = UINT32_MAX;
+}
+
+static void rejected(FxResult expected) {
+    FxBootPkg p;
+    assert(fx_port_bootpkg_load(&p,identity,(FxFileObserver){0}) == expected);
+    assert(p.static_gates && !p.raw && !p.menu_rows && !p.directory && !p.count);
+    assert(!allocs && open_count == closes);
+    fx_port_bootpkg_release(&p);
+    assert(p.static_gates);
+}
+
+static void invalid_directory(void) {
+    FxBootPkg p;
+    make_static(221);
+    assert(fx_port_bootpkg_parse(file_data,file_bytes,identity,&p) == FX_OK);
+    assert(p.static_gates && p.menu_rows == file_data+ROWS && fx_port_bootpkg_entry_data(&p,0,NULL) == file_data+PREFIX);
+    p.entries[0].stem[0] = 'b';
+    assert(!fx_port_bootpkg_entry_data(&p,0,NULL) && fx_port_bootpkg_advance(&p,0) == FX_INTEGRITY);
+    p.entries[0].stem[0] = 'z';
+    file_data[PREFIX+200] ^= 1;
+    assert(!fx_port_bootpkg_entry_data(&p,0,NULL));
+    file_data[PREFIX+200] ^= 1;
+    fx_port_bootpkg_release(&p);
+    /* Recompute both checksums after each mutation so the field checks must reject it. */
+    const unsigned fields[] = {0,8,12,16,20,24,28,32,36,40,104,112,116,120,124,
+        128+32,128+40,128+44,128+48,128+56,128+96,256+32,384+36,
+        MENU, MENU+6, MENU+8, MENU+12, MENU+16, ROWS, ROWS+15, ROWS+23, ROWS+80,
+        ROWS+88, ROWS+139, ROWS+144, ROWS+283, ROWS+288, ROWS+380};
+    for (unsigned i=0; i<sizeof(fields)/sizeof(*fields); ++i) {
+        unsigned off = fields[i];
+        file_data[off] ^= 1; seal_directory();
+        assert(fx_port_bootpkg_parse(file_data,file_bytes,identity,&p) != FX_OK);
+        assert(p.static_gates && !p.menu_rows && !p.count);
+        file_data[off] ^= 1;
+    }
+    seal_directory(); file_data[72] ^= 1; rejected(FX_INTEGRITY);
+    file_data[MENU+20] ^= 1; fx_sha256(file_data+128,PREFIX-128,file_data+72); rejected(FX_INTEGRITY);
+    seal_directory();
+    for (unsigned off = 16; off <= 48; off += 32) {
+        memcpy(file_data+ROWS+384+off,file_data+ROWS+off,32); seal_directory(); rejected(FX_INTEGRITY);
+        file_data[ROWS+384+off+5] = '1';
+    }
+    file_data[ROWS] = 'a'; file_data[ROWS+384] = 'z'; seal_directory(); rejected(FX_INTEGRITY);
+    make_static(221);
+    put32(file_data+ROWS+80, 6); seal_directory(); rejected(FX_INTEGRITY);
+    put32(file_data+ROWS+80, 4); put32(file_data+128+32, PREFIX+4); seal_directory(); rejected(FX_BOUNDS);
+    make_static(221); file_bytes++; rejected(FX_BOUNDS);
+    file_bytes -= 2; rejected(FX_BOUNDS);
+    file_bytes = 8; rejected(FX_BOUNDS);
+}
+
+static void static_failures(void) {
+    FxBootPkg p; FxFileObserver obs = {0};
+    make_static(221); /* Even a small package must not go through the snapshot path. */
+    fail_size = 32768+511; rejected(FX_BUDGET);
+    fail_size = PREFIX; rejected(FX_BUDGET); fail_size = 0;
+    binding.abi = FX_CALL_BYTES; rejected(FX_CAPABILITY); binding.abi = FX_CALL_U64_8;
+    seek_error = 1; rejected(FX_IO); seek_error = 2; rejected(FX_BOUNDS); seek_error = 0;
+    assert(fx_port_bootpkg_load(&p,identity,obs) == FX_OK && !p.raw);
+    read_start = PREFIX; read_end = PREFIX+35001;
+    unsigned before = transferred;
+    seek_error = 2; assert(fx_port_bootpkg_advance(&p,0) == FX_IO); seek_error = 0;
+    fail_size = 35001; assert(fx_port_bootpkg_advance(&p,0) == FX_BUDGET); fail_size = 0;
+    cancel_at = polls+1; assert(fx_port_bootpkg_advance(&p,0) == FX_INTERRUPTED); cancel_at = UINT32_MAX;
+    assert(transferred == before && !p.raw);
+    file_data[read_end-1] ^= 1;
+    assert(fx_port_bootpkg_advance(&p,0) == FX_INTEGRITY && !fx_port_bootpkg_entry_data(&p,0,NULL));
+    file_data[read_end-1] ^= 1;
+    assert(fx_port_bootpkg_advance(&p,0) == FX_OK);
+    close_error = 1; assert(fx_port_bootpkg_finish(&p) == FX_CLOSE); close_error = 0;
+    fx_port_bootpkg_release(&p);
+    for (unsigned native=0; native<2; ++native) {
+        make_static(221);
+        if (native) { put32(file_data+PREFIX+8,4); put32(file_data+PREFIX+116,FX_MODULE_ENTRY_NATIVE); }
+        else memcpy(file_data+PREFIX+24,identity,32);
+        fx_sha256(file_data+PREFIX,35001,file_data+128+64); seal_directory();
+        assert(fx_port_bootpkg_load(&p,identity,obs) == FX_OK);
+        read_start = PREFIX; read_end = PREFIX+35001;
+        assert(fx_port_bootpkg_advance(&p,0) == FX_CAPABILITY && !fx_port_bootpkg_entry_data(&p,0,NULL));
+        fx_port_bootpkg_release(&p);
+    }
+    assert(!allocs && open_count == closes);
+}
 
 int main(void) {
     uint32_t hdr[] = {1, 128, 1, 128, 128, file_bytes}, entry[] = {256, file_bytes-256};
-    memcpy(pkg, "FXBPKG01", 8); memcpy(pkg+8, hdr, sizeof(hdr));
+    memcpy(file_data, "FXBPKG01", 8); memcpy(file_data+8, hdr, sizeof(hdr));
     uint8_t saved[FX_BOOTPKG_HEADER_BYTES] = {0};
-    assert(!package_changed(saved, NULL) && !package_changed(saved, pkg));
-    assert(!package_changed(saved, pkg) && package_changed(saved, NULL));
-    pkg[72]++;
-    assert(package_changed(saved, pkg) && !hashed && !reads);
-    pkg[72]--;
-    memcpy(pkg+128, "test", 4); memcpy(pkg+160, entry, sizeof(entry));
-    memset(pkg+192, 7, 32); /* Untrusted in-band digests are not package pins. */
+    assert(!package_changed(saved, NULL) && !package_changed(saved, file_data));
+    assert(!package_changed(saved, file_data) && package_changed(saved, NULL));
+    file_data[72]++;
+    assert(package_changed(saved, file_data) && !hashed && !reads);
+    file_data[72]--;
+    memcpy(file_data+128, "test", 4); memcpy(file_data+160, entry, sizeof(entry));
+    module(file_data+256, file_bytes-256);
+    memset(file_data+192, 7, 32); /* Untrusted in-band digests are not package pins. */
     FxBootPkg out; FxFileObserver obs = {0}; FxDiscoveredModule m;
     cancel_at = 1;
-    assert(fx_port_bootpkg_load(&out, pkg+40, obs) == FX_INTERRUPTED && !open_count && !closes);
+    assert(fx_port_bootpkg_load(&out, file_data+40, obs) == FX_INTERRUPTED && !open_count && !closes);
     polls = 0;
     cancel_at = 3;
-    assert(fx_port_bootpkg_load(&out, pkg+40, obs) == FX_INTERRUPTED);
+    assert(fx_port_bootpkg_load(&out, file_data+40, obs) == FX_INTERRUPTED);
     assert(!out.raw && !allocs && closes == 1 && reads < 4);
     cancel_at = UINT32_MAX; polls = 0; hashed = 0;
     uint8_t module_id[32] = {1};
     assert(fx_port_bootpkg_load(&out, module_id, obs) == FX_INTEGRITY);
     assert(!out.raw && !allocs && closes == 2 && !hashed);
-    assert(fx_port_bootpkg_load(&out, pkg+40, obs) == FX_OK);
-    assert(!hashed && out.count == 1 && pos == file_bytes);
+    assert(fx_port_bootpkg_load(&out, file_data+40, obs) == FX_OK);
+    assert(!hashed && out.count == 1 && file_pos == file_bytes);
     assert(fx_port_bootpkg_preflight(&out, 0, module_id, 0, &m) == FX_OK);
     assert(m.preflight_only && !m.digest[0]);
     assert(!strcmp(m.id, "test") && !memcmp(m.id, out.entries[0].stem, sizeof(m.id)));
     fx_port_bootpkg_release(&out);
     cancel_at = 1; polls = 0;
-    assert(fx_port_bootpkg_parse(pkg, file_bytes, pkg+40, &out) == FX_INTERRUPTED);
-    cancel_at = UINT32_MAX; pkg[160] = 1;
-    assert(fx_port_bootpkg_load(&out, pkg+40, obs) == FX_BOUNDS);
+    assert(fx_port_bootpkg_parse(file_data, file_bytes, file_data+40, &out) == FX_INTERRUPTED);
+    cancel_at = UINT32_MAX; file_data[160] = 1;
+    assert(fx_port_bootpkg_load(&out, file_data+40, obs) == FX_BOUNDS);
     close_error = 1; cancel_at = 3; polls = 0;
-    assert(fx_port_bootpkg_load(&out, pkg+40, obs) == FX_CLOSE);
+    assert(fx_port_bootpkg_load(&out, file_data+40, obs) == FX_CLOSE);
     assert(!out.raw && !allocs && closes == 5);
     /* Force bounded reads with a file larger than the largest free block. */
     close_error = 0; cancel_at = UINT32_MAX; short_read = 8191; peak_request = 0;
-    alloc_limit = 40000; hashed = 0; file_bytes = sizeof(pkg);
-    memset(pkg+128, 0, sizeof(pkg)-128);
-    uint32_t hdr4[] = {1,128,4,128,512,sizeof(pkg),4};
-    memcpy(pkg+8,hdr4,sizeof(hdr4));
-    uint32_t menu = sizeof(pkg)-24, menu_size = 24;
-    memcpy(pkg+116,&menu,4); memcpy(pkg+120,&menu_size,4);
-    memcpy(pkg+menu,"FXMC01",6);
+    alloc_limit = 40000; hashed = 0; file_bytes = sizeof(file_data);
+    memset(file_data+128, 0, sizeof(file_data)-128);
+    uint32_t hdr4[] = {1,128,4,128,512,sizeof(file_data),4};
+    memcpy(file_data+8,hdr4,sizeof(hdr4));
+    uint32_t menu = sizeof(file_data)-24, menu_size = 24;
+    memcpy(file_data+116,&menu,4); memcpy(file_data+120,&menu_size,4);
+    memcpy(file_data+menu,"FXMC01",6);
     for (uint32_t i = 0; i < 4; ++i) {
-        unsigned char *p = pkg+128*(i+1);
-        p[0] = 'a'+i;
+        unsigned char *p = file_data+128*(i+1);
+        p[0] = (uint8_t)('a'+i);
         uint32_t span[] = {640+24004*i,24001};
         memcpy(p+32,span,sizeof(span));
-        memset(pkg+span[0],10+i,span[1]);
-        fx_sha256(pkg+span[0],span[1],p+64);
+        memset(file_data+span[0],10+(int)i,span[1]);
+        module(file_data+span[0],span[1]);
+        fx_sha256(file_data+span[0],span[1],p+64);
     }
-    fx_sha256(pkg+128,sizeof(pkg)-128,pkg+72);
+    fx_sha256(file_data+128,sizeof(file_data)-128,file_data+72);
     unsigned before = open_count;
-    assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
-    assert(!hashed && out.count==4 && peak_request <= alloc_limit && out.position == 640 && pos == short_read);
+    assert(fx_port_bootpkg_load(&out,file_data+40,obs)==FX_OK);
+    assert(!hashed && out.count==4 && peak_request <= alloc_limit && out.position == 640 && file_pos == 128+short_read);
     for (uint32_t i = 0; i < 4; ++i) {
         assert(fx_port_bootpkg_advance(&out,i)==FX_OK);
         assert(fx_port_bootpkg_preflight(&out,i,module_id,0,&m)==FX_OK);
         const uint8_t *data=fx_port_bootpkg_entry_data(&out,i,NULL);
-        assert(m.bytes==24001 && data && data[0]==10+i && data[24000]==10+i);
+        assert(m.bytes==24001 && data && data[128]==10+i && data[24000]==10+i);
         assert(m.preflight_only && !m.digest[0]);
         if(i) assert(!fx_port_bootpkg_entry_data(&out,i-1,NULL));
     }
@@ -136,27 +309,31 @@ int main(void) {
     assert(fx_port_bootpkg_finish(&out)==FX_OK);
     fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
     short_read = 0; reads = 0;
-    assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK && reads==1);
+    assert(fx_port_bootpkg_load(&out,file_data+40,obs)==FX_OK && reads==2);
     for (uint32_t i=0; i<4; ++i) {
         assert(fx_port_bootpkg_advance(&out,i)==FX_OK);
-        assert(!memcmp(fx_port_bootpkg_entry_data(&out,i,NULL),pkg+640+24004*i,24001));
+        assert(!memcmp(fx_port_bootpkg_entry_data(&out,i,NULL),file_data+640+24004*i,24001));
     }
-    assert(reads==3 && allocs==2);
-    assert(fx_port_bootpkg_advance(&out,0)==FX_OK && reads==4);
-    assert(!memcmp(fx_port_bootpkg_entry_data(&out,0,NULL),pkg+640,24001));
+    assert(reads==4 && allocs==2 && !seeks);
+    assert(fx_port_bootpkg_advance(&out,0)==FX_OK && reads==5);
+    assert(!memcmp(fx_port_bootpkg_entry_data(&out,0,NULL),file_data+640,24001));
     fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
     legacy = 1;
     file_bytes = 800;
-    assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
+    assert(fx_port_bootpkg_load(&out,file_data+40,obs)==FX_OK);
     assert(fx_port_bootpkg_advance(&out,0)==FX_BOUNDS);
     fx_port_bootpkg_release(&out);
-    assert(!allocs && open_count==closes); file_bytes = sizeof(pkg);
-    assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
+    assert(!allocs && open_count==closes); file_bytes = sizeof(file_data);
+    assert(fx_port_bootpkg_load(&out,file_data+40,obs)==FX_OK);
     assert(fx_port_bootpkg_advance(&out,0)==FX_OK);
     cancel_at=polls+1;
     assert(fx_port_bootpkg_advance(&out,1)==FX_INTERRUPTED);
     close_error=1; assert(fx_port_bootpkg_finish(&out)==FX_CLOSE);
     fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
+    legacy = close_error = 0; cancel_at = UINT32_MAX;
+    sparse_reads();
+    invalid_directory();
+    static_failures();
 }
 '''
 
@@ -176,5 +353,6 @@ class BootPackageTests(unittest.TestCase):
             src.write_text(DRIVER, encoding='ascii')
             exe = src.with_suffix('.exe')
             subprocess.run([cc, '-std=c11', '-Iinclude', '-Isrc/platform/common', str(src),
-                            'src/sha256.c', 'src/memory.c', '-o', str(exe)], cwd=ROOT, check=True)
+                            'src/sha256.c', 'src/memory.c', 'src/card_payload.c', 'src/module.c',
+                            '-o', str(exe)], cwd=ROOT, check=True)
             subprocess.run([str(exe)], check=True, timeout=10)

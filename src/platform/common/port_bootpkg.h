@@ -12,6 +12,7 @@
 #define FX_BOOTPKG_MAX_BYTES         (4u * 1024u * 1024u)
 #define FX_BOOTPKG_FLAG_MENU_CACHE   4u
 #define FX_BOOTPKG_MENU_HEADER_BYTES 24u
+#define FX_BOOTPKG_MENU_ROW_BYTES    384u
 
 typedef struct {
     char stem[FX_BOOTPKG_NAME_BYTES];
@@ -27,7 +28,7 @@ typedef struct {
 typedef struct {
     uint8_t *raw;
     uint32_t raw_bytes, raw_offset;
-    /* A nonzero window owns one sequential reader and at most one live batch. */
+    /* V1 batches sequential reads. V2 position counts bytes read, excluding seeks. */
     uint32_t window, position, buffered, consumed;
     uint8_t *bounce_raw;
     int32_t fd;
@@ -37,9 +38,15 @@ typedef struct {
     uint32_t flags;
     uint32_t menu_offset;
     uint32_t menu_bytes;
+    uint32_t static_gates;
+    const uint8_t *menu_rows; /* Verified FXMC02 rows, in entry order, until release. */
+    uint8_t *directory;       /* Owned v2 prefix, separate from a worker's raw window. */
     uint8_t identity[32];
     FxBootPkgEntry entries[FX_BOOTPKG_MAX_ENTRIES];
 } FxBootPkg;
+
+struct FxPortState;
+FxResult fx_port_match_retained(struct FxPortState *s, FxBootPkg *pkg, FxDiscoveredModule *dir);
 
 /* Check the container identity and layout. Payloads are inspected when loaded.
  * Does not take ownership of raw; caller keeps raw alive while referencing entry data. */
@@ -63,9 +70,9 @@ FxResult fx_port_bootpkg_preflight(const FxBootPkg *pkg, uint32_t index,
 /* Populate a memory-backed FxModuleDirectory returning entry bytes from pkg->raw. */
 void fx_port_bootpkg_mem_io(const FxBootPkg *pkg, FxModuleDirectory *io);
 
-/* Read root BOOTPKG.BIN or the legacy module-directory copy using a 32 KiB 512 B-aligned heap
- * bounce buffer. On error, free temporary buffers and zero *out. Never fall back
- * to directory enumeration after FX_INTERRUPTED or FX_CLOSE. */
+/* After APP_READY, read BOOTPKG.BIN or the legacy module-directory copy.
+ * Never enumerate loose files after FX_INTERRUPTED, FX_CLOSE or static_gates.
+ * V2 load validates only the directory. No entry is staged until advance. */
 FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
                               FxFileObserver observer);
 
@@ -74,7 +81,7 @@ FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
 FxResult fx_port_bootpkg_advance(FxBootPkg *pkg, uint32_t index);
 FxResult fx_port_bootpkg_finish(FxBootPkg *pkg);
 
-/* Free pkg->raw (if allocated by fx_port_bootpkg_load) and zero *pkg. */
+/* Release owned storage. Keep static_gates even on failure to forbid fallback. */
 void fx_port_bootpkg_release(FxBootPkg *pkg);
 
 /* Shared card directory & bounced read helpers (used by fallback path in port_loader.c). */

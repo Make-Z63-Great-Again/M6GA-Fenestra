@@ -1,4 +1,5 @@
 #include "port_state.h"
+#include "port_bootpkg.h"
 #include "fenestra_memory.h"
 #include "fenestra_nvm_guard.h"
 #include "fenestra_nvm_virtual.h"
@@ -155,6 +156,29 @@ FxResult fx_port_alloc_module_slots(FxPortState *s, FxSharedAccounts *acc, uint3
     s->owners = (FxPlatformOwner **)(s->residents + count);
     s->capacity = count;
     fx_allocation_observe(observer, bytes, FX_ALLOC_PUBLISHED);
+    return FX_OK;
+}
+
+/* Directory order and BOOTPKG priority order need not match. Keep each parked
+ * task's owner slot, including holes left by an interrupted first boot. */
+FxResult fx_port_match_retained(FxPortState *s, FxBootPkg *pkg, FxDiscoveredModule *dir) {
+    if (!s->warm_count) return FX_OK;
+    for (uint32_t i = 0; i < s->capacity; ++i) {
+        if (s->residents[i]) return FX_STALE;
+        if (!s->workers[i]) continue;
+        const char *id = fx_port_worker_identity(s->workers[i]);
+        if (!id) return FX_STALE;
+        uint32_t j = 0u;
+        while (j < s->capacity && memcmp(id, pkg ? pkg->entries[j].stem : dir[j].id, FX_MODULE_ID_BYTES)) ++j;
+        if (j == s->capacity) return FX_STALE;
+        if (j == i) continue;
+        if (pkg && pkg->static_gates) return FX_STALE; /* Owner indices also address the verified switch table. */
+        if (pkg) {
+            FxBootPkgEntry tmp = pkg->entries[i]; pkg->entries[i] = pkg->entries[j]; pkg->entries[j] = tmp;
+        } else {
+            FxDiscoveredModule tmp = dir[i]; dir[i] = dir[j]; dir[j] = tmp;
+        }
+    }
     return FX_OK;
 }
 

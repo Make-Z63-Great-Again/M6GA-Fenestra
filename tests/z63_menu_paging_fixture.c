@@ -758,6 +758,68 @@ static uint32_t register_row(const char *id, uint32_t place, uint32_t options) {
     return (uint32_t)a.value[0];
 }
 
+static void test_static_switches(void) {
+    setup_common();
+    static const struct { const char *stem, *key; uint32_t place; } cases[] = {
+        {"pixshift", "pixel_shift", 1}, {"cfgmenu", "cfgmenu", 4}, {"safefmt", "safe_format", 4},
+        {"dbgbrdg", "debug_bridge", 19}, {"afoverly", "af_subject_overlay", 3},
+        {"gridunlk", "grid_unlock", 18}, {"nrawtier", "nraw_tier", 2},
+    };
+    uint8_t rows[7][384] = {0};
+    for (unsigned i = 0; i < 7; ++i) {
+        strcpy((char *)rows[i], cases[i].stem);
+        snprintf((char *)rows[i] + 16, 32, "%s%s", i == 4 ? "" : "org.m6ga.", cases[i].key);
+        strcpy((char *)rows[i] + 48, cases[i].key);
+        memcpy(rows[i] + 80, &cases[i].place, 4);
+        rows[i][88] = 1; rows[i][92] = 'T'; rows[i][188] = 'H';
+    }
+    uint64_t launch = UINT64_MAX;
+    rows[6][48] = 'X';
+    assert(fx_z63_install_switches(&g_port, *rows, 7, &launch) == FX_INTEGRITY);
+    assert(!g_fs.menu2.catalog_count && !g_fs.menu2.slots[0].in_use);
+    rows[6][48] = 'n';
+    g_fs.gate.enabled_mask = UINT64_C(0x01dfffff);
+    g_fs.gate.master_only = 1u;
+    assert(fx_z63_install_switches(&g_port, *rows, 7, &launch) == FX_OK && !launch);
+    assert(g_fs.gate.enabled_mask == Z63_GATE_DEFAULT_MASK);
+    g_fs.gate.master_only = 0u;
+    int handled = 0;
+    FxNativePage *page = fx_z63_lookup_page(&g_port, 2, Z63_PAGE_CAT_PHOTO, &handled);
+    assert(handled && page);
+    prepare_page(page, 99u);
+    assert(find_text_row(page, slot_text(0)) == 0);
+    assert(invoke_select(page, 0) && g_fs.gate.dirty);
+    assert(g_fs.gate.next_mask == (Z63_GATE_DEFAULT_MASK | (UINT64_C(1) << 23)));
+    assert(g_fs.gate.enabled_mask == Z63_GATE_DEFAULT_MASK && !g_fs.menu2.slots[0].event_count);
+    assert(invoke_select(page, 0) && g_fs.gate.next_mask == Z63_GATE_DEFAULT_MASK);
+    assert(!g_fs.gate.dev_mode && fx_z63_gate_safe_format(&g_port, 0));
+    g_fs.gate.enabled_mask |= (UINT64_C(1) << 45) | (UINT64_C(1) << 7) | 2u;
+    g_fs.gate.master_on = 0;
+    assert(fx_z63_install_switches(&g_port, *rows, 7, &launch) == FX_OK && !launch);
+    g_fs.gate.master_on = 1;
+    assert(fx_z63_install_switches(&g_port, *rows, 7, &launch) == FX_OK && launch == 0x60u);
+    memset(rows, 0, sizeof(rows));
+    assert(g_fs.menu2.slots[6].title[0][0] == 'T' && g_fs.menu2.slots[6].help[0][0] == 'H');
+    FxZ63Menu2Slot *shown[3];
+    uint32_t handle = register_row("nraw.gate", FX_Z63_MENU_PLACE_CAT_VIDEO, 0);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_VIDEO, shown, 3) == 1);
+    assert(shown[0] == &g_fs.menu2.slots[handle - 1]);
+    assert(!shown[0]->event_count && !shown[0]->value); /* No replay of an enable after registration. */
+    assert(fx_z63_dispatch_m2_locked(&g_fs, page, handle - 1));
+    assert(shown[0]->event_count == 1 && shown[0]->events[0].value == 1);
+    assert(fx_z63_dispatch_m2_locked(&g_fs, page, handle - 1));
+    assert(shown[0]->event_count == 2 && !shown[0]->events[1].value);
+    assert(!(g_fs.gate.next_mask & (UINT64_C(1) << 7)));
+    register_row("nraw.level", FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW, 2);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW, shown, 3) == 1);
+    uint64_t cookie = 1u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, 0, 42, &cookie, 0, 0) == FX_OK);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_VIDEO, shown, 3) == 1);
+    assert(shown[0] == &g_fs.menu2.slots[6] && !shown[0]->value);
+    assert(fx_z63_dispatch_m2_locked(&g_fs, page, 6) && shown[0]->value);
+    assert(!fx_z63_gate_restore_factory(&g_port) && !shown[0]->value && !g_fs.gate.next_mask);
+}
+
 static void test_protection_and_dynamic_gates(void) {
     setup_common();
     uint32_t h = register_row("safefmt.gate", FX_Z63_MENU_PLACE_CAT_SYSTEM, 0u);
@@ -1519,6 +1581,7 @@ static void test_dynamic_limits_and_static_mix(void) {
 }
 
 int main(void) {
+    test_static_switches();
     test_128_rows_with_builtins();
     test_dirty_hidden_and_row_values();
     test_rebind_subpage_and_list();

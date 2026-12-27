@@ -1,19 +1,22 @@
-"""Build the Fenestra boot package: all .wlm files concatenated into one read.
+"""Build the Fenestra boot package from byte-exact .wlm files.
 
-The package is only a cache. Each entry is the byte-exact source .wlm, so the
-camera-side loader verifies the same embedded body SHA-256 it checks when it
-loads a single file, and falls back to per-file loading whenever the package
-does not match what is on the card.
+The default FXBPKG01 cache keeps its optional trailing menu. --static-gates
+requires matching <stem>.manifest.json files and an application identity.
+It writes FXBPKG02 with a front FXMC02 directory for selective loading.
 
 Usage: python -B tools/make-boot-package.py --dir <FENESTRA dir> [--first a,b]
-       [--identity <64-hex> | --port <P_*.BIN>]
+       [--identity <64-hex> | --port <P_*.BIN>] [--static-gates]
 """
 import argparse
 import hashlib
 import json
+import re
 import struct
+import sys
 import zlib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
 
 MAGIC = b"FXBPKG01"
 MENU_MAGIC = b"FXMC01\x00\x00"
@@ -66,8 +69,8 @@ def _enc_u16(text, units):
     return raw.ljust(units * 2, b"\x00")
 
 
-def build_menu_cache(entries):
-    """Encode list of manifest dicts into an FXMC01 blob.
+def build_menu_cache(entries, *, static_gates=False):
+    """Encode manifest rows in caller order, with a shared FXMC01/02 layout.
 
     Each entry dict: {mod_id, feature_id, always_keep?, menu?: {id, place, order,
     title_zh, title_en, help_zh?, help_en?}}.
@@ -109,7 +112,8 @@ def build_menu_cache(entries):
         rec[284:380] = _enc_u16(help_en, 48)
         body += rec
     crc = zlib.crc32(body) & 0xFFFFFFFF
-    hdr = MENU_MAGIC + struct.pack("<IIII", MENU_VERSION, len(entries), 0, crc)
+    magic, version = (b"FXMC02\0\0", 2) if static_gates else (MENU_MAGIC, MENU_VERSION)
+    hdr = magic + struct.pack("<IIII", version, len(entries), 0, crc)
     return hdr + bytes(body)
 
 
@@ -138,6 +142,81 @@ def collect_menu_entries(directory, wlm_names):
     return out
 
 
+def static_menu_entry(stem, doc, data):
+    from module_header import PORTABLE_IDENTITY, validate_package
+    from module_manifest import validate_manifest
+
+    meta = validate_manifest(doc)
+    pid = meta["package_id"]
+    if (meta["target"] != "portable" or doc.get("portable") is not True or doc.get("entry_abi") != 1
+            or doc.get("kind", "portable") != "portable"):
+        raise ValueError("expected a portable EL0 module")
+    if meta["bytes"] != len(data) or meta["sha256"] != hashlib.sha256(data).hexdigest():
+        raise ValueError("WLM size or SHA-256 mismatch")
+    header = validate_package(data, PORTABLE_IDENTITY)
+    if (header["required"], header["optional"]) != (meta["required_capabilities"], meta["optional_capabilities"]):
+        raise ValueError("WLM capability mismatch")
+
+    switch = doc.get("switch")
+    menus = doc.get("menus")
+    ext = menus.get("extensions_switch") if isinstance(menus, dict) else None
+    if (pid == "burst_c40" or not isinstance(switch, dict) or switch.get("default") is not False
+            or not isinstance(ext, dict) or ext.get("control") != "toggle"):
+        raise ValueError("expected a default-off extensions toggle")
+    if (doc.get("id", pid) != pid or doc.get("file") != f"{pid}.wlm"
+            or doc.get("card_stem", switch.get("card_stem", pid)) != stem or switch.get("card_stem", stem) != stem):
+        raise ValueError("package_id, file or card_stem mismatch")
+    gate = switch.get("id")
+    if not isinstance(gate, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,30}", gate):
+        raise ValueError("invalid switch.id")
+    place = ext.get("place")
+    if isinstance(place, str):
+        place = PLACE_MAP.get(place)
+    if type(place) is not int or place not in (1, 2, 3, 4, 18, 19, 20):
+        raise ValueError("invalid extensions_switch.place")
+    menu = doc.get("menu")
+    if not isinstance(menu, dict) or not isinstance(doc.get("always_keep", False), bool):
+        raise ValueError("invalid menu or always_keep")
+    order = menu.get("order", 0)
+    if type(order) is not int or not -(1 << 31) <= order < (1 << 31):
+        raise ValueError("invalid menu.order")
+    row = dict(id=gate, place=place, order=order)
+    for lang in ("zh", "en"):
+        row[f"title_{lang}"] = menu.get(f"title_{lang}") or doc.get(f"name_{lang}")
+        row[f"help_{lang}"] = menu.get(f"help_{lang}")
+        for key, units in ((f"title_{lang}", 23), (f"help_{lang}", 30)):
+            text = row[key]
+            if (not isinstance(text, str) or not text.strip() or re.search(r"[\x00-\x1f]", text)
+                    or len(text.encode("utf-16-le")) > 2 * units):
+                raise ValueError(f"invalid menu.{key}")
+    return dict(mod_id=stem, feature_id=meta["feature_id"], menu=row, always_keep=doc.get("always_keep", False))
+
+
+def build_static_directory(directory, files):
+    expected = {f"{stem}.manifest.json" for stem, _ in files}
+    for path in directory.iterdir():
+        if path.name.lower().endswith(".manifest.json") and path.name not in expected:
+            raise ValueError(f"unmatched or duplicate manifest: {path.name}")
+    entries = []
+    seen = set()
+    for stem, data in files:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,7}", stem):
+            raise ValueError(f"invalid FAT32 stem: {stem!r}")
+        path = directory / f"{stem}.manifest.json"
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8-sig"))
+            entry = static_menu_entry(stem, doc, data)
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"{path.name}: {exc}") from exc
+        for field, value in (("package_id", doc["package_id"]), ("feature_id", entry["feature_id"]),
+                             ("switch.id", entry["menu"]["id"])):
+            if (field, value) in seen:
+                raise ValueError(f"{path.name}: duplicate {field} {value}")
+            seen.add((field, value))
+        entries.append(entry)
+    return build_menu_cache(entries, static_gates=True)
+
+
 def identity_of(wlm):
     """Fallback target identity from a .wlm header (bytes 24..56)."""
     if len(wlm) < 56:
@@ -153,7 +232,7 @@ def port_identity(port_path):
     return data[16:48]
 
 
-def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=None):
+def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=None, *, static_dir=None):
     """Return (bytes, identity). files: ordered [(name, data)].
 
     identity: 32-byte target firmware identity expected by the runtime platform
@@ -161,6 +240,7 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
     all modules to share the same wlm[24:56].
     mtimes: optional dict {name: int} used only when mtime_kind != MTIME_NONE.
     menu_blob: optional FXMC01 bytes appended after payloads and covered by digest.
+    static_dir: opt in to FXBPKG02, deriving FXMC02 from the staged manifests.
     """
     if not files:
         raise ValueError("no modules")
@@ -168,6 +248,14 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
         raise ValueError("too many modules (limit 64)")
     if mtime_kind not in (MTIME_NONE, MTIME_UNIX_S, MTIME_FAT_DOS):
         raise ValueError(f"unsupported mtime_kind: {mtime_kind}")
+    static = static_dir is not None
+    if static:
+        from module_header import PORTABLE_IDENTITY
+        if identity is None or identity == PORTABLE_IDENTITY:
+            raise ValueError("--static-gates needs an application identity via --port or --identity")
+        if menu_blob is not None or mtimes is not None or mtime_kind != MTIME_NONE:
+            raise ValueError("static gates cannot use a legacy menu or mtimes")
+        menu_blob = build_static_directory(static_dir, files)
     if identity is None:
         identities = {identity_of(data) for _, data in files}
         if len(identities) != 1:
@@ -180,6 +268,8 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
     table = b""
     payload = b""
     offset = HEADER + ENTRY * len(files)
+    if static:
+        offset += len(menu_blob)
     names = set()
     for name, data in files:
         if not name or len(name) >= NAME or not set(name) <= NAME_OK:
@@ -205,22 +295,25 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
         padded = data + b"\0" * (-len(data) % 4)
         payload += padded
         offset += len(padded)
-    flags_hdr = 0
-    menu_offset = 0
-    menu_bytes = 0
-    if menu_blob:
-        if len(menu_blob) < MENU_HEADER:
-            raise ValueError("menu_blob too short")
-        flags_hdr |= FLAG_MENU_CACHE
-        menu_offset = HEADER + len(table) + len(payload)
-        menu_bytes = len(menu_blob)
-        body = table + payload + menu_blob
+    if menu_blob and len(menu_blob) < MENU_HEADER:
+        raise ValueError("menu_blob too short")
+    menu_bytes = len(menu_blob) if menu_blob else 0
+    flags_hdr = FLAG_MENU_CACHE if menu_blob else 0
+    if static:
+        magic, version = b"FXBPKG02", 2
+        menu_offset = HEADER + len(table)
+        covered = table + menu_blob
+        body = covered + payload
+        if HEADER + len(body) > 4 * 1024 * 1024:
+            raise ValueError("static package exceeds Port limit (4 MiB)")
     else:
-        body = table + payload
-    header = MAGIC
-    header += struct.pack("<IIIIIIII", 1, HEADER, len(files), ENTRY, len(table),
+        magic, version = MAGIC, 1
+        menu_offset = HEADER + len(table) + len(payload) if menu_blob else 0
+        covered = body = table + payload + (menu_blob or b"")
+    header = magic
+    header += struct.pack("<IIIIIIII", version, HEADER, len(files), ENTRY, len(table),
                           HEADER + len(body), flags_hdr, 0)
-    header += identity + hashlib.sha256(body).digest()
+    header += identity + hashlib.sha256(covered).digest()
     header += struct.pack("<QIII", 0, 0, menu_offset, menu_bytes)
     header = header.ljust(HEADER, b"\0")
     return header + body, identity
@@ -238,7 +331,7 @@ def order(names, first):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dir", required=True, type=Path, help="FENESTRA directory holding .wlm files")
+    parser.add_argument("--dir", required=True, type=Path, help="directory holding .wlm files (e.g. FENESTRA/PLUGINS)")
     parser.add_argument("--first", default="cfgmenu,dbgbrdg",
                         help="comma-separated module names loaded first")
     parser.add_argument("--identity", help="32-byte target firmware identity as 64 hex chars")
@@ -250,14 +343,20 @@ def main():
                         help="comma-separated module names omitted from payload (kept in menu cache)")
     parser.add_argument("--no-menu-cache", action="store_true",
                         help="omit FXMC01 menu declaration cache section")
+    parser.add_argument("--static-gates", action="store_true",
+                        help="build FXBPKG02 from portable WLMs and matching <stem>.manifest.json files")
     args = parser.parse_args()
+    if args.static_gates and (args.exclude or args.no_menu_cache or args.mtime_kind != "none"):
+        parser.error("--static-gates forbids exclusions, --no-menu-cache and mtimes")
     directory = args.dir.resolve()
-    paths = sorted(directory.glob("*.wlm"))
+    paths = sorted(directory.glob("*.[wW][lL][mM]" if args.static_gates else "*.wlm"))
     if not paths:
         raise SystemExit(f"no .wlm files under {directory}")
     identity = None
     if args.identity:
         identity = bytes.fromhex(args.identity)
+        if args.static_gates and args.port and identity != port_identity(args.port):
+            parser.error("--identity does not match --port")
     elif args.port:
         identity = port_identity(args.port)
     else:
@@ -267,6 +366,8 @@ def main():
             if len(candidates) == 1:
                 identity = port_identity(candidates[0])
     by_name = {p.stem.lower(): p for p in paths}
+    if args.static_gates and len(by_name) != len(paths):
+        parser.error("duplicate WLM stem")
     excluded = {n.strip().lower() for n in args.exclude.split(",") if n.strip()}
     included = [n for n in by_name if n not in excluded]
     ordered = order(included, args.first.split(","))
@@ -278,13 +379,15 @@ def main():
         mtimes = {n: int(by_name[n].stat().st_mtime) for n in ordered}
     menu_blob = None
     menu_count = 0
-    if not args.no_menu_cache:
+    if args.static_gates:
+        menu_count = len(files)
+    elif not args.no_menu_cache:
         mentries = collect_menu_entries(directory, list(by_name))
         if mentries:
             menu_blob = build_menu_cache(mentries)
             menu_count = len(mentries)
     image, used_id = build(files, identity=identity, mtimes=mtimes, mtime_kind=kind,
-                           menu_blob=menu_blob)
+                           menu_blob=menu_blob, static_dir=directory if args.static_gates else None)
     out = args.out or directory / "BOOTPKG.BIN"
     tmp = out.with_suffix(".TMP")
     tmp.write_bytes(image)
@@ -293,4 +396,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"boot package: {exc}") from exc

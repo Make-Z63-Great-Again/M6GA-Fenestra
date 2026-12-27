@@ -145,11 +145,12 @@ typedef struct {
 typedef struct {
     _Atomic uint32_t master_on, dev_mode, booted, dirty, save_error, last_save_rc;
     _Atomic uint64_t enabled_mask;
+    _Atomic uint64_t catalog_mask, next_mask;
     uint64_t armed_mask, failed_rollback_mask;
     _Atomic uint32_t saving;
     uint32_t retry_ticks;
     uint8_t on_card[Z63_GATE_RECORD_BYTES];
-    uint32_t on_card_valid;
+    uint32_t on_card_valid, master_only;
     int32_t last_result;
     FxZ63GateEventRing events;
 } FxZ63GateState;
@@ -170,12 +171,27 @@ typedef struct {
     FxZ63Menu2Slot slots[Z63_MENU2_SLOTS];
     uint64_t gate_used[2], gate_live[2];
     uint8_t by_place[Z63_MENU2_SLOTS], place_count, indexed;
+    uint8_t boot_bits[FX_PORT_BOOT_ROWS];
+    uint64_t boot_mask;
+    _Atomic uint32_t catalog_count;
     _Atomic uint16_t own_title_id;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     /* Navigation survives slot removal, which clears list_parent to reject stale selections. */
     uint32_t own_origin, list_origin, own_parent_row, list_m3_handle;
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
+
+/* Only the category switch can change its owner's next-boot choice. */
+static inline uint32_t fx_z63_switch_index(const FxZ63Menu2State *m, uint32_t slot) {
+    uint32_t count = atomic_load(&m->catalog_count);
+    if (slot < count) return slot;
+    const FxZ63Menu2Slot *sl = &m->slots[slot];
+    if (sl->owner && sl->owner <= count && sl->control == FX_Z63_MENU2_CONTROL_TOGGLE &&
+        ((sl->place >= FX_Z63_MENU_PLACE_CAT_PHOTO && sl->place <= FX_Z63_MENU_PLACE_CAT_SYSTEM) ||
+         (sl->place >= FX_Z63_MENU_PLACE_CAT_ASSIST && sl->place <= FX_Z63_MENU_PLACE_CAT_OTHER)))
+        return sl->owner - 1u;
+    return UINT32_MAX;
+}
 
 #define Z63_SETUP_EXTRA_MAX 8u
 #define Z63_SETUP_ROW_CAP (FX_PORT_SETUP_STOCK_ROW_COUNT + 2u + Z63_SETUP_EXTRA_MAX)
@@ -259,12 +275,18 @@ static inline FxZ63FeatureState *fx_z63_fs(FxPortState *s) {
 
 /* --- z63_ext_gate.c --- */
 void fx_z63_gate_init(FxZ63FeatureState *fs);
+uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot);
+FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t count, uint64_t *launch);
 int fx_z63_gate_record_encode(int master_on, uint64_t enabled_mask,
                               uint8_t out[Z63_GATE_RECORD_BYTES]);
 int fx_z63_gate_record_decode(const uint8_t *raw, uint32_t bytes,
                               int *out_master_on, uint64_t *out_enabled_mask);
 uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id);
 int fx_z63_gate_code_bit(uint32_t id_code, uint32_t *out_bit);
+static inline int fx_z63_gate_volatile_dev(uint32_t id_code) {
+    return id_code == Z63_FEATURE_DEBUG_BRIDGE || id_code == Z63_FEATURE_CARD_WRITE;
+}
+
 static inline int fx_z63_gate_builtin_row(uint32_t code) {
     /* Legacy cfgmenu can still register and update, but Setup owns the permanent entry. */
     if (code == Z63_FEATURE_CFGMENU) return 1;

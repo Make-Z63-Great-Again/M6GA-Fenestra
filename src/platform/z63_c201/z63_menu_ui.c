@@ -93,8 +93,7 @@ uint32_t fx_z63_dispatch_m2_locked(FxZ63FeatureState *fs, const FxNativePage *cu
         !sl->in_use || !sl->visible || !sl->enabled || sl->control == FX_Z63_MENU2_CONTROL_STATUS)
         return 0u;
     if (sl->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
-        sl->value = sl->value ? 0u : 1u;
-        fx_z63_menu2_push_event_locked(sl, 1u, sl->value);
+        return fx_z63_toggle_locked(fs, slot);
     } else if (sl->control == FX_Z63_MENU2_CONTROL_CHOICE && sl->option_count > 1u) {
         sl->value = (sl->value + 1u) % sl->option_count;
         fx_z63_menu2_push_event_locked(sl, 1u, sl->value);

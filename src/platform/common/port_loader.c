@@ -290,28 +290,6 @@ static int load_one_entry(FxPortState *s, FxPortCardDir *dir, const FxModuleDire
     return 0;
 }
 
-/* Directory order and BOOTPKG priority order need not match. Keep each parked
- * task's owner slot, including holes left by an interrupted first boot. */
-static FxResult match_retained(FxPortState *s, FxBootPkg *pkg, FxDiscoveredModule *dir) {
-    if (!s->warm_count) return FX_OK;
-    for (uint32_t i = 0; i < s->capacity; ++i) {
-        if (s->residents[i]) return FX_STALE;
-        if (!s->workers[i]) continue;
-        const char *id = fx_port_worker_identity(s->workers[i]);
-        if (!id) return FX_STALE;
-        uint32_t j = 0u;
-        while (j < s->capacity && memcmp(id, pkg ? pkg->entries[j].stem : dir[j].id, FX_MODULE_ID_BYTES)) ++j;
-        if (j == s->capacity) return FX_STALE;
-        if (j == i) continue;
-        if (pkg) {
-            FxBootPkgEntry tmp = pkg->entries[i]; pkg->entries[i] = pkg->entries[j]; pkg->entries[j] = tmp;
-        } else {
-            FxDiscoveredModule tmp = dir[i]; dir[i] = dir[j]; dir[j] = tmp;
-        }
-    }
-    return FX_OK;
-}
-
 static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBootPkg *pkg) {
     FxLoadTiming *lt = fx_port_core_load_timing(s);
     FxStartupService *startup = fx_port_core_startup(s);
@@ -320,10 +298,21 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
     lt->modules_enumerated = pkg->count;
     lt->bootpkg_bytes = pkg->raw_bytes ? pkg->raw_bytes : pkg->position;
     FxResult r = fx_port_alloc_module_slots(s, fx_port_core_accounts(s), pkg->count);
-    if (r == FX_OK) r = match_retained(s, pkg, 0);
+    if (r == FX_OK) r = fx_port_match_retained(s, pkg, 0);
+    uint64_t launch = UINT64_MAX;
+    if (r == FX_OK && pkg->static_gates) {
+        const FxPortFeatureHooks *hooks = fx_port_hal()->features;
+        launch = 0u;
+        r = hooks && hooks->install_switches && pkg->count <= 64u
+            ? hooks->install_switches(s, pkg->menu_rows, pkg->count, &launch) : FX_CAPABILITY;
+    }
     if (r != FX_OK) { set_load_error(s, r); fx_port_bootpkg_release(pkg); return; }
     uint32_t started = 0u;
     for (uint32_t i = 0u; i < pkg->count && !fx_startup_service_shutting_down(startup); ++i) {
+        if (pkg->static_gates && !(launch & (UINT64_C(1) << i))) {
+            record_load(s, i, pkg->entries[i].stem, FX_EMPTY);
+            continue;
+        }
         if (!fx_port_bootpkg_entry_data(pkg, i, 0)) {
             if (wait_workers_ready(s, started)) {
                 if (!fx_startup_service_shutting_down(startup)) set_load_error(s, FX_BUSY);
@@ -362,8 +351,8 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
     int still_loading = wait_workers_ready(s, started);
     uint32_t loading = 1u;
     (void)atomic_compare_exchange_strong(&s->phase, &loading, 2u);
-    if (!still_loading) fx_port_bootpkg_release(pkg);
-    else s->pending_bootpkg = pkg->raw;
+    if (still_loading) { s->pending_bootpkg = pkg->raw; pkg->raw = 0; }
+    fx_port_bootpkg_release(pkg);
 }
 
 void fx_port_load_once(FxPortState *s) {
@@ -378,6 +367,7 @@ void fx_port_load_once(FxPortState *s) {
     FxResult bp_r = fx_port_bootpkg_load(&bootpkg, platform->identity,
                                          fx_capacity_file_observer(fx_port_core_capacity(s)));
     s->bootpkg_result = bp_r;
+    s->static_gates = bootpkg.static_gates;
     lt->discover_ticks = fx_load_ticks_now() - t_disc;
     if (bp_r == FX_CLOSE) {
         set_load_error(s, FX_CLOSE);
@@ -389,6 +379,10 @@ void fx_port_load_once(FxPortState *s) {
         return;
     } else if (bp_r == FX_OK) {
         load_from_bootpkg(s, platform, &bootpkg);
+    } else if (bootpkg.static_gates) {
+        /* Loose files have no trusted mapping to the gated catalog. */
+        fx_port_bootpkg_release(&bootpkg);
+        set_load_error(s, bp_r);
     } else {
         FxModuleInventory inventory = {0};
         uint8_t *bounce_raw = fx_port_allocate(32768u + 511u);
@@ -403,7 +397,7 @@ void fx_port_load_once(FxPortState *s) {
         lt->discover_ticks = fx_load_ticks_now() - t_disc;
         lt->modules_enumerated = inventory.count;
         if (r == FX_OK) r = fx_port_alloc_module_slots(s, acc, inventory.count);
-        if (r == FX_OK) r = match_retained(s, 0, inventory.entries);
+        if (r == FX_OK) r = fx_port_match_retained(s, 0, inventory.entries);
         if (r != FX_OK && r != FX_EMPTY) { set_load_error(s, r); }
         else {
             FxStartupService *startup = fx_port_core_startup(s);

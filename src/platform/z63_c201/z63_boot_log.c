@@ -76,7 +76,8 @@ static void diagnostics(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
     reason(t, " loader_rc=", atomic_load(&s->error));
 }
 static void records(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
-    uint32_t n = atomic_load(&s->modules);
+    uint32_t n = atomic_load(&fs->menu2.catalog_count);
+    if (!n) n = atomic_load(&s->modules);
     field(t, "count=", n);
     put(t, " worker=0:none,1:loading,2:active,3:stopping,4:stopped,5:fault,6:finished");
     for (uint32_t i = 0; i < n && i < FX_PORT_BOOT_ROWS; ++i) {
@@ -144,7 +145,7 @@ void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs) {
         }
         else {
             if (s->bootpkg_result == FX_OK) put(&t, " source=BOOTPKG.BIN");
-            else if (s->bootpkg_result == FX_CLOSE || s->bootpkg_result == FX_INTERRUPTED)
+            else if (s->static_gates || s->bootpkg_result == FX_CLOSE || s->bootpkg_result == FX_INTERRUPTED)
                 put(&t, " source=aborted");
             else put(&t, " source=directory");
             reason(&t, " package_rc=", s->bootpkg_result);

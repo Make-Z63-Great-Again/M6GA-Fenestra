@@ -50,6 +50,7 @@ typedef struct FxPortFeatureHooks {
     void (*on_loader_ready)(FxPortState *s);
     int (*safe_format)(FxPortState *s, int toggle);
     int (*skip_font_fallback)(FxPortState *s, const void *request);
+    FxResult (*install_switches)(FxPortState *s, const uint8_t *rows, uint32_t count, uint64_t *launch);
 } FxPortFeatureHooks;
 
 /* Grouped immutable display/UI HAL bundle (v3-ready). */

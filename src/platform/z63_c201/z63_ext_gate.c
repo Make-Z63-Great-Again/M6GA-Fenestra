@@ -1,4 +1,4 @@
-/* Z6III C2.01 extension gate, GATE.CFG (FXGT5/4/3/2/1) persistence, and z63.gate v1.
+/* Z6III C2.01 extension gate, GATE.CFG (FXGT6/5/4/3/2/1) persistence, and z63.gate v1.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
 #include "module_services/core/power_status.h"
@@ -126,18 +126,15 @@ int fx_z63_gate_code_bit(uint32_t id_code, uint32_t *out_bit) {
     return 0;
 }
 
-static int code_is_volatile_dev(uint32_t id_code) {
-    return id_code == Z63_FEATURE_DEBUG_BRIDGE || id_code == Z63_FEATURE_CARD_WRITE;
-}
-
 int fx_z63_gate_record_encode(int master_on, uint64_t enabled_mask,
                               uint8_t out[Z63_GATE_RECORD_BYTES]) {
     if (!out) return Z63_GATE_ERR_INVALID;
     enabled_mask &= ~Z63_GATE_VOLATILE_DEV_MASK;
     Z63GateRecV4 rec;
     memset(&rec, 0, sizeof(rec));
-    /* FXGT3/4 allowed dynamic rows to set any high bit. Only trust explicit v5 opt-ins. */
-    memcpy(rec.magic, (enabled_mask & Z63_GATE_V5_MASK) ? "FXGT5\0\0" : "FXGT4\0\0", 8u);
+    /* Older records could contain transient rows in newly reserved high bits. */
+    memcpy(rec.magic, (enabled_mask & Z63_GATE_V6_MASK) ? "FXGT6\0\0" :
+                      (enabled_mask & Z63_GATE_V5_MASK) ? "FXGT5\0\0" : "FXGT4\0\0", 8u);
     rec.master_on = master_on ? 1u : 0u;
     rec.enabled_mask = (uint32_t)enabled_mask;
     rec.enabled_mask_high = (uint32_t)(enabled_mask >> 32);
@@ -152,7 +149,8 @@ int fx_z63_gate_record_decode(const uint8_t *raw, uint32_t bytes,
     if (bytes == sizeof(Z63GateRecV4)) {
         Z63GateRecV4 rec;
         memcpy(&rec, raw, sizeof(rec));
-        int v5 = memcmp(rec.magic, "FXGT5\0\0", 8u) == 0;
+        int v6 = memcmp(rec.magic, "FXGT6\0\0", 8u) == 0;
+        int v5 = v6 || memcmp(rec.magic, "FXGT5\0\0", 8u) == 0;
         if (!v5 && memcmp(rec.magic, "FXGT4\0\0", 8u) != 0 && memcmp(rec.magic, "FXGT3\0\0", 8u) != 0)
             return Z63_GATE_ERR_STATE;
         if (rec.crc32 != gate_crc32(&rec, (uint32_t)offsetof(Z63GateRecV4, crc32)))
@@ -161,6 +159,7 @@ int fx_z63_gate_record_decode(const uint8_t *raw, uint32_t bytes,
         *out_enabled_mask = ((uint64_t)rec.enabled_mask | ((uint64_t)rec.enabled_mask_high << 32))
                             & ~Z63_GATE_VOLATILE_DEV_MASK;
         if (!v5) *out_enabled_mask &= ~Z63_GATE_V5_MASK;
+        if (!v6) *out_enabled_mask &= ~Z63_GATE_V6_MASK;
         return Z63_GATE_OK;
     }
     if (bytes == sizeof(Z63GateRecV2)) {
@@ -267,6 +266,7 @@ void fx_z63_gate_boot_from_card(FxPortState *s) {
         if (fx_port_media_removed()) return;
         (void)FX_PORT_CLOSE_FILE(fd);
         if (rc == 0u && fx_z63_gate_record_decode(raw, done, &master_on, &mask) == Z63_GATE_OK) {
+            fs->gate.master_only = done == sizeof(Z63GateRecV1);
             if (done == Z63_GATE_RECORD_BYTES) {
                 memcpy(fs->gate.on_card, raw, Z63_GATE_RECORD_BYTES);
                 fs->gate.on_card_valid = 1u;
@@ -286,7 +286,9 @@ static int save_record(FxZ63FeatureState *fs) {
     if (fx_port_media_removed()) return Z63_GATE_ERR_STORE;
     uint8_t rec[Z63_GATE_RECORD_BYTES];
     int master_on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
-    fx_z63_gate_record_encode(master_on, fs->gate.enabled_mask, rec);
+    /* A runtime gate update must not undo a pending choice for the next boot. */
+    uint64_t managed = atomic_load(&fs->gate.catalog_mask);
+    fx_z63_gate_record_encode(master_on, (fs->gate.enabled_mask & ~managed) | (fs->gate.next_mask & managed), rec);
     if (fs->gate.on_card_valid && memcmp(fs->gate.on_card, rec, Z63_GATE_RECORD_BYTES) == 0) {
         atomic_store_explicit(&fs->gate.save_error, 0u, memory_order_release);
         return Z63_GATE_OK;
@@ -347,7 +349,7 @@ int fx_z63_gate_save_to_card(FxPortState *s) {
 
 int fx_z63_gate_get_feature(FxZ63FeatureState *fs, uint32_t id_code) {
     if (!fs) return 0;
-    if (code_is_volatile_dev(id_code))
+    if (fx_z63_gate_volatile_dev(id_code))
         return atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) &&
                atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire);
     uint32_t bit = 0u;
@@ -420,7 +422,7 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
     if (id_code == Z63_FEATURE_SAFE_FORMAT &&
         (!atomic_load(&fs->gate.booted) || (!on && !atomic_load(&fs->gate.master_on))))
         return Z63_GATE_ERR_GATED;
-    if (code_is_volatile_dev(id_code)) return fx_z63_gate_set_dev_mode(s, on);
+    if (fx_z63_gate_volatile_dev(id_code)) return fx_z63_gate_set_dev_mode(s, on);
 #ifdef FX_CARD_PORT_INPUTS
     if (id_code == Z63_FEATURE_SAFE_FORMAT && (!atomic_load(&fs->gate.booted) || fx_port_media_removed()))
         return Z63_GATE_ERR_GATED;

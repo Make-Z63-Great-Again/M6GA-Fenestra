@@ -147,10 +147,11 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li, in
         return;
     }
     uint32_t count = atomic_load_explicit(&s->modules, memory_order_acquire);
+    uint32_t catalog = atomic_load(&fs->menu2.catalog_count);
     uint32_t pos = append_u16(buf, 64u, 0u, li ? u"狀態: " : u"状态: ");
-    pos = append_u32(buf, 64u, pos, count);
+    pos = append_u32(buf, 64u, pos, catalog ? catalog : count);
     pos = append_u16(buf, 64u, pos, li ? u" 個插件" : u" 个插件");
-    if (!count) {
+    if (!count && !catalog) {
         int font_on = atomic_load_explicit(&fs->font.font_active, memory_order_acquire) != 0u;
         (void)append_u16(buf, 64u, pos,
                          font_on ? (li ? u" / 自訂字體" : u" / 自定义字体")
@@ -178,7 +179,7 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li, in
         pos = append_u16(buf, 64u, 0u, li ? u"已載入模組: " : u"已加载插件: ");
         pos = append_u32(buf, 64u, pos, ok_n);
         pos = append_u16(buf, 64u, pos, u"/");
-        (void)append_u32(buf, 64u, pos, count);
+        (void)append_u32(buf, 64u, pos, catalog ? catalog : count);
         return;
     }
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
@@ -341,7 +342,18 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
         uint32_t pos = append_u16(sl->text_buf, 64u, 0u, t);
         if (sl->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
-            (void)append_u16(sl->text_buf, 64u, pos, sl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
+            pos = append_u16(sl->text_buf, 64u, pos, sl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
+            uint32_t index = fx_z63_switch_index(&fs->menu2, idx);
+            if (index != UINT32_MAX) {
+                uint64_t mask = UINT64_C(1) << fs->menu2.boot_bits[index];
+                uint64_t next = atomic_load(&fs->gate.next_mask);
+                if (atomic_load(&fs->gate.save_error))
+                    (void)append_u16(sl->text_buf, 64u, pos, li ? u" (未儲存)" : u" (未保存)");
+                else if ((fs->menu2.boot_mask ^ next) & mask & fs->gate.catalog_mask)
+                    (void)append_u16(sl->text_buf, 64u, pos, li ? u" (重啟生效)" : u" (重启生效)");
+                else if (idx != index && !sl->value && (next & mask))
+                    (void)append_u16(sl->text_buf, 64u, pos, li ? u" (已載入，待開啟)" : u" (已加载，待开启)");
+            }
         } else if ((sl->control == FX_Z63_MENU2_CONTROL_CHOICE ||
                     sl->control == FX_Z63_MENU2_CONTROL_RADIO ||
                     sl->control == FX_Z63_MENU2_CONTROL_STATUS) &&

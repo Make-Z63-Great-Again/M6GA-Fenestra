@@ -265,6 +265,7 @@ void stop(void) { fx_z63_fn3_service.stop(); }
                    MS.parent / "native_menus/menu2_projection.c",
                    ROOT / "src/memory.c", ROOT / "src/card_payload.c", MS.parent / "z63_core_svcs.c", MS / "fn3_svc.c",
                    MS.parent / "z63_ext_gate.c", MS.parent / "z63_menu_svc.c", MS.parent / "z63_menu_ui.c",
+                   MS.parent / "z63_plugin_catalog.c",
                    MS / "fn3_ops.c", MS / "fn3_settings.c", plugin / "src/module.c", plugin / "src/fn3_policy.c", "-o", exe]
             if not with_sites:
                 cmd.append("-DFN3_TEST_NO_SITES")

@@ -83,6 +83,7 @@ struct FxPortState {
     uint64_t guard_ticks, finish_ticks;
     uint32_t replay_pairs;
     FxResult bootpkg_result;
+    uint32_t static_gates;
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     uint8_t retained_header[128];
 #endif

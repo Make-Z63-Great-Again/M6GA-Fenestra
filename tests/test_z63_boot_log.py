@@ -80,6 +80,8 @@ int main(void) {
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.bootpkg_result=FX_CLOSE;
     tick(); assert(strstr(logs[0],"source=aborted package_rc=11/close"));
     assert(strstr(logs[0],"\r\nearly=unavailable\r\n") && !strstr(logs[0],"attach_to_loader_ms="));
+    memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.static_gates=1; state.bootpkg_result=FX_INTEGRITY;
+    tick(); assert(strstr(logs[0],"source=aborted package_rc=10/integrity"));
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.load_start=0; startup.config_error=FX_INTEGRITY;
     tick(); assert(strstr(logs[2],"source=not_started") && strstr(logs[2],"config_rc=10/integrity"));
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); startup.config_error=0;

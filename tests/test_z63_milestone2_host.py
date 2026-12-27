@@ -177,6 +177,13 @@ static void test_gate(void) {
     assert(mask == Z63_GATE_DEFAULT_MASK);
     assert((mask & Z63_GATE_VOLATILE_DEV_MASK) == 0u);
 
+    const uint64_t extra = (UINT64_C(1) << 40) | (UINT64_C(1) << 53);
+    assert(!fx_z63_gate_record_encode(1, Z63_GATE_V5_MASK | extra | Z63_GATE_VOLATILE_DEV_MASK, rec));
+    assert(!memcmp(rec, "FXGT6", 5) && !fx_z63_gate_record_decode(rec, sizeof(rec), &m, &mask));
+    assert(mask == (Z63_GATE_V5_MASK | extra));
+    set_record_version(rec, '5');
+    assert(!fx_z63_gate_record_decode(rec, sizeof(rec), &m, &mask) && mask == Z63_GATE_V5_MASK);
+
     /* Alpha 5 must recognize both WLM names without allocating a second gate. */
     uint32_t bit = 0u;
     assert(fx_z63_gate_lookup_code(&g_fs, "nraw_opengate") == 30u);
@@ -280,6 +287,29 @@ static void test_gate(void) {
     assert(!fx_z63_gate_restore_factory(&g_port));
     assert(fx_z63_gate_get_feature(&g_fs, req.id_code) && fx_z63_gate_safe_format(&g_port, 0));
     assert(g_fs.gate.enabled_mask == Z63_GATE_DEFAULT_MASK);
+
+    /* One static switch, with no WLM registered, survives a failed save and a reboot. */
+    uint8_t row[384] = "fn3";
+    strcpy((char *)row + 16, "org.m6ga.fn3"); strcpy((char *)row + 48, "fn3");
+    row[80] = 18; row[88] = 1;
+    uint64_t launch = 0;
+    assert(fx_z63_install_switches(&g_port, row, 1, &launch) == FX_OK && !launch);
+    assert(fx_z63_toggle_locked(&g_fs, 0) && g_fs.gate.dirty);
+    assert(g_fs.gate.enabled_mask == Z63_GATE_DEFAULT_MASK && !g_fs.menu2.slots[0].event_count);
+    g_fail_save = 1;
+    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STORE && g_fs.gate.dirty);
+    g_fail_save = 0;
+    assert(!fx_z63_gate_save_to_card(&g_port) && !g_fs.gate.save_error && g_mock_file[4] == '6');
+    fx_z63_gate_init(&g_fs);
+    fx_z63_gate_boot_from_card(&g_port);
+    assert(fx_z63_install_switches(&g_port, row, 1, &launch) == FX_OK && launch == 1);
+    assert(g_fs.menu2.slots[0].value && !g_fs.menu2.gate_live[0] && !g_fs.gate.dev_mode);
+    assert(fx_z63_toggle_locked(&g_fs, 0));
+    assert(!fx_z63_gate_save_to_card(&g_port));
+    assert(!fx_z63_gate_record_decode(g_mock_file, g_mock_file_len, &m, &mask));
+    assert(m && mask == Z63_GATE_DEFAULT_MASK);
+    fx_z63_gate_init(&g_fs);
+    fx_z63_gate_boot_from_card(&g_port);
 }
 
 static void test_menu2(void) {
@@ -609,6 +639,7 @@ class Z63Milestone2HostTests(unittest.TestCase):
                 str(ROOT / 'src/memory.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_ext_gate.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_plugin_catalog.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_core_svcs.c'),
                 str(ROOT / 'src/platform/z63_c201/module_services/core/power_status.c'),
                 '-o', str(exe),
