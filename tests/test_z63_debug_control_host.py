@@ -281,7 +281,8 @@ int main(void) {
     assert(fx_z63_debug_ctrl_init(&g_fs) == 1);
 
     uint8_t hello[64];
-    atomic_store(&g_fs.gate.dev_mode, 1u);
+    /* USB debug session works when master_on=1 and ptp.enabled=1 even with dev_mode=0. */
+    atomic_store(&g_fs.gate.dev_mode, 0u);
     assert(!fx_z63_debug_session());
     assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK);
     uint64_t first_session = fx_z63_debug_session();
@@ -303,8 +304,10 @@ int main(void) {
     atomic_store(&g_fs.gate.master_on, 0u);
     assert(!fx_z63_debug_session());
     atomic_store(&g_fs.gate.master_on, 1u);
-    atomic_store(&g_fs.gate.dev_mode, 0u);
+    fx_ptp_enable(&g_ptp, 0);
     assert(!fx_z63_debug_session());
+    fx_ptp_enable(&g_ptp, 1);
+    assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK && fx_z63_debug_session());
 
     /* 1. No owner attached: op 10 returns UNSUPPORTED cleanly, owns_queued fails closed. */
     int handled = 0; uint32_t out_n = 99u;
@@ -364,7 +367,29 @@ int main(void) {
 
     FxServiceRequest probe = {0};
     probe.arg[2] = FX_Z63_DBG_IO_PTP_NEXT;
+    assert(call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0).value[0] == FX_PTP_EMPTY);
+    /* Sensitive dev-only controls stay DENIED when dev_mode=0, while reads/status stay OK. */
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_TIME_MS, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_MENU, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_MODULES, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_GET, 7u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_STATE, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_REGISTERS, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_READ_MEMORY, 4u, 0, 0xa00000000ULL, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 7u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_REMOTE_KEY, FX_Z63_DEBUG_KEY_OK, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_GOTO, 0x7010u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_TAP, 500u, 500u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    /* Card FS read/write works with dev_mode=0 when USB debug is enabled. */
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "USB.TXT", 7u, &rep) == FX_Z63_DEBUG_OK);
+    uint32_t uh = (uint32_t)rep.data[0];
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_WRITE, uh, 0, 0, "ok", 2u, &rep) == FX_Z63_DEBUG_OK);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_CLOSE, uh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_UNLINK, 0, 0, 0, "USB.TXT", 7u, &rep) == FX_Z63_DEBUG_OK);
+    /* Turning master_on=0 or ptp.enabled=0 revokes session immediately. */
+    atomic_store(&g_fs.gate.master_on, 0u);
     assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_CALL, 0, 0, token, &cookie, &probe, &rep) == FX_STATE);
+    atomic_store(&g_fs.gate.master_on, 1u);
     atomic_store(&g_fs.gate.dev_mode, 1u);
     assert(call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0).value[0] == FX_PTP_EMPTY);
 
@@ -405,11 +430,12 @@ int main(void) {
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 7u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
     assert(g_last_gate_set_fid == 7 && g_last_gate_set_on == 1);
 
-    /* 4. Revoke even for an already attached owner. */
-    atomic_store(&g_fs.gate.dev_mode, 0u);
+    /* 4. Revoke even for an already attached owner when USB debug turns off. */
+    fx_ptp_enable(&g_ptp, 0);
     probe.arg[2] = FX_Z63_DBG_IO_FS_OPEN;
     assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_CALL, 0, 0, token, &cookie, &probe, &rep) == FX_STATE);
-    atomic_store(&g_fs.gate.dev_mode, 1u);
+    fx_ptp_enable(&g_ptp, 1);
+    assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK);
     assert(call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0).value[0] == FX_PTP_EMPTY);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "../X.TXT", 8u, &rep) == FX_Z63_DEBUG_DENIED);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "GATE.CFG", 8u, &rep) == FX_Z63_DEBUG_DENIED);

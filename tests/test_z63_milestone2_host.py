@@ -237,13 +237,18 @@ static void test_gate(void) {
     assert(!fx_z63_gate_set_feature(&g_port, 40u, 1));
     assert(!fx_z63_gate_set_feature(&g_port, Z63_FEATURE_CFGMENU, 1));
 
-    /* Master OFF skips unarmed rollbacks and clears dev_mode */
+    /* Master OFF skips unarmed rollbacks and clears dev_mode; disabling dev_mode keeps USB debug on. */
+    g_ptp_enabled = 1;
     assert(fx_z63_gate_set_dev_mode(&g_port, 1) == Z63_GATE_OK);
     assert(atomic_load(&g_fs.gate.dev_mode) == 1u);
+    g_linux_revoked = 0;
+    assert(fx_z63_gate_set_dev_mode(&g_port, 0) == Z63_GATE_OK);
+    assert(atomic_load(&g_fs.gate.dev_mode) == 0u && g_ptp_enabled == 1 && g_linux_revoked == 1);
+    assert(fx_z63_gate_set_dev_mode(&g_port, 1) == Z63_GATE_OK);
     g_font_detached = g_linux_revoked = 0;
     assert(fx_z63_gate_set_master(&g_port, 0) == Z63_GATE_OK);
     assert(g_fs.gate.failed_rollback_mask == 0u);
-    assert(atomic_load(&g_fs.gate.dev_mode) == 0u);
+    assert(atomic_load(&g_fs.gate.dev_mode) == 0u && g_ptp_enabled == 0);
     assert(g_linux_revoked == 1);
 
     FxServiceRequest q = {0}; FxServiceReply a = {0};
@@ -956,6 +961,27 @@ int main(void) {
     radio->control = FX_Z63_MENU2_CONTROL_SUBPAGE;
     assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_M2_BASE, &txt, &bytes));
     assert(txt[0] == 'Q' && !txt[1]);
+
+    /* Slider rows omit ": 开启" / ": 关闭", while native projected rows keep it. */
+    assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_DEV_MODE, &txt, &bytes));
+    assert(!u16_contains_ascii(txt, ": "));
+    radio->control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    radio->place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+    radio->value = 1u;
+    assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_M2_BASE, &txt, &bytes));
+    assert(txt[0] == 'Q' && !txt[1]);
+    atomic_store(&g_fs.menu2.catalog_count, 1u);
+    g_fs.menu2.boot_bits[0] = 7u;
+    g_fs.menu2.boot_mask = 0u;
+    atomic_store(&g_fs.gate.catalog_mask, UINT64_C(1) << 7);
+    atomic_store(&g_fs.gate.next_mask, UINT64_C(1) << 7);
+    atomic_store(&g_fs.gate.save_error, 0u);
+    assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_M2_BASE, &txt, &bytes));
+    assert(!u16_contains_ascii(txt, ": ") && u16_contains_ascii(txt, " ("));
+    atomic_store(&g_fs.menu2.catalog_count, 0u);
+    radio->place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE;
+    assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_M2_BASE, &txt, &bytes));
+    assert(u16_contains_ascii(txt, "Q: "));
 
     /* Without af_overlay linked, out-of-range text IDs still resolve to 0. */
     txt = 0; bytes = 0u;

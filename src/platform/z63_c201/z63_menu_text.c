@@ -210,7 +210,7 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"调整视频格式、码率、构图与录音相关扩展。",
         u"调整取景网格、手持提示、快门声等辅助。",
         u"调整主体识别、人脸登记与对焦模型扩展。",
-        u"调整菜单语言、字体主题与格卡保护设置。",
+        u"调整系统设置、USB 调试、插件管理与开发者选项。",
         u"查看运行状态、管理插件与开发者调试选项。",
         u"查看当前版本、许可证与开源说明信息。",
         u"开启或关闭全部扩展功能（不写入闪存）。",
@@ -222,7 +222,7 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"調整短片格式、碼率、構圖與錄音相關擴展。",
         u"調整取景格線、手持提示、快門聲等輔助。",
         u"調整主體識別、人臉登記與對焦模型擴展。",
-        u"調整選單語言、字體主題與格卡保護設定。",
+        u"調整系統設定、USB 偵錯、模組管理與開發者選項。",
         u"檢視執行狀態、管理模組與開發者偵錯選項。",
         u"檢視目前版本、授權條款與開源說明資訊。",
         u"開啟或關閉全部擴展功能（不寫入快閃記憶體）。",
@@ -241,8 +241,8 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"显示当前已加载的插件数量与运行状态。",
         u"查看并启用或停用存储卡中的各个插件。",
         u"开机时是否自动加载存储卡上的扩展功能。",
-        u"允许开启 USB 调试等高级工具，平时保持关闭。",
-        u"连接电脑调试接口，普通拍摄请保持关闭。",
+        u"允许远程操控菜单、按键、开关与内存探测，平时保持关闭。",
+        u"连接电脑读写扩展文件与查看日志（默认开启）。",
         u"格式化存储卡时保护扩展插件文件夹不被删除。",
         u"清除本次运行的虚拟修改，恢复默认状态。",
         u"重置启动配置，下次开机恢复正常启动。",
@@ -251,8 +251,8 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"顯示目前載入的模組數量與執行狀態。",
         u"檢視並啟用或停用記憶卡中的各個模組。",
         u"開機時是否自動載入記憶卡上的擴展功能。",
-        u"允許開啟 USB 偵錯等進階工具，平時請關閉。",
-        u"連接電腦偵錯介面，一般拍攝請保持關閉。",
+        u"允許遠端操控選單、按鍵、開關與記憶體探測，平時請關閉。",
+        u"連接電腦讀寫擴展檔案與檢視日誌（預設開啟）。",
         u"格式化記憶卡時保護擴展資料夾不被刪除。",
         u"清除本次執行的虛擬修改，恢復預設狀態。",
         u"重設啟動設定，下次開機恢復正常啟動。",
@@ -278,10 +278,8 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
     }
     if (off == 10u) {
         int m_on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
-        int d_on = atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire) != 0u;
-        if (!m_on) return (int)set_out(li ? u"開發者模式: 關閉 (需先開總開關)" : u"开发者模式: 关闭 (需先开总开关)", text, bytes);
-        return (int)set_out(d_on ? (li ? u"開發者模式: 開啟" : u"开发者模式: 开启")
-                                 : (li ? u"開發者模式: 關閉" : u"开发者模式: 关闭"), text, bytes);
+        return (int)set_out(m_on ? (li ? u"開發者模式" : u"开发者模式")
+                                 : (li ? u"開發者模式 (需先開總開關)" : u"开发者模式 (需先开总开关)"), text, bytes);
     }
     static const uint16_t *const cat_tw[4] = {
         u"相片功能", u"短片功能", u"對焦與識別", u"系統設定"
@@ -332,6 +330,30 @@ static const uint16_t *choice_label(const FxZ63Menu2Slot *sl) {
     return sl->options[0];
 }
 
+static int m2_uses_slider(const FxZ63Menu2Slot *sl) {
+    uint32_t p = sl->place;
+    return (p >= FX_Z63_MENU_PLACE_CAT_PHOTO && p <= FX_Z63_MENU_PLACE_OWN_PAGE) ||
+           (p >= FX_Z63_MENU_PLACE_CAT_ASSIST && p <= FX_Z63_MENU_PLACE_CAT_OTHER);
+}
+
+static void append_m2_toggle(FxZ63FeatureState *fs, FxZ63Menu2Slot *sl,
+                             uint32_t idx, uint32_t li, uint32_t pos) {
+    if (!m2_uses_slider(sl)) {
+        pos = append_u16(sl->text_buf, 64u, pos, u": ");
+        pos = append_u16(sl->text_buf, 64u, pos, sl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
+    }
+    uint32_t index = fx_z63_switch_index(&fs->menu2, idx);
+    if (index == UINT32_MAX) return;
+    uint64_t mask = UINT64_C(1) << fs->menu2.boot_bits[index];
+    uint64_t next = atomic_load(&fs->gate.next_mask);
+    if (atomic_load(&fs->gate.save_error))
+        (void)append_u16(sl->text_buf, 64u, pos, li ? u" (未儲存)" : u" (未保存)");
+    else if ((fs->menu2.boot_mask ^ next) & mask & fs->gate.catalog_mask)
+        (void)append_u16(sl->text_buf, 64u, pos, li ? u" (重啟生效)" : u" (重启生效)");
+    else if (idx != index && !sl->value && (next & mask))
+        (void)append_u16(sl->text_buf, 64u, pos, li ? u" (已載入，待開啟)" : u" (已加载，待开启)");
+}
+
 static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                             const uint16_t **text, uint32_t *bytes) {
     uint32_t idx = (off - Z63_TEXT_M2_OFFSET) / Z63_TEXT_M2_STRIDE;
@@ -361,19 +383,7 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
         const uint16_t *t = sl->title[li][0] ? sl->title[li] : sl->title[0];
         uint32_t pos = append_u16(sl->text_buf, 64u, 0u, t);
         if (sl->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
-            pos = append_u16(sl->text_buf, 64u, pos, u": ");
-            pos = append_u16(sl->text_buf, 64u, pos, sl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
-            uint32_t index = fx_z63_switch_index(&fs->menu2, idx);
-            if (index != UINT32_MAX) {
-                uint64_t mask = UINT64_C(1) << fs->menu2.boot_bits[index];
-                uint64_t next = atomic_load(&fs->gate.next_mask);
-                if (atomic_load(&fs->gate.save_error))
-                    (void)append_u16(sl->text_buf, 64u, pos, li ? u" (未儲存)" : u" (未保存)");
-                else if ((fs->menu2.boot_mask ^ next) & mask & fs->gate.catalog_mask)
-                    (void)append_u16(sl->text_buf, 64u, pos, li ? u" (重啟生效)" : u" (重启生效)");
-                else if (idx != index && !sl->value && (next & mask))
-                    (void)append_u16(sl->text_buf, 64u, pos, li ? u" (已載入，待開啟)" : u" (已加载，待开启)");
-            }
+            append_m2_toggle(fs, sl, idx, li, pos);
         } else if ((sl->control == FX_Z63_MENU2_CONTROL_CHOICE ||
                     sl->control == FX_Z63_MENU2_CONTROL_RADIO ||
                     sl->control == FX_Z63_MENU2_CONTROL_STATUS) &&

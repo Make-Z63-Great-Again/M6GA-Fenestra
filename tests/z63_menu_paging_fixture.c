@@ -10,9 +10,9 @@
 #include "src/platform/z63_c201/native_menus/menu2_projection.h"
 
 #ifdef FX_CARD_PORT_INPUTS
-#define SYSTEM_BUILTINS 3u
+#define SYSTEM_BUILTINS 11u
 #else
-#define SYSTEM_BUILTINS 2u
+#define SYSTEM_BUILTINS 8u
 #endif
 
 static FxPortState g_port;
@@ -71,7 +71,8 @@ void fx_port_release(void *p) { free(p); }
 FxNativeMenu *fx_port_core_menu(FxPortState *s) { (void)s; return &g_core; }
 FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
 FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
-int fx_port_menu_ptp_active(void) { return 0; }
+static int g_ptp_active;
+int fx_port_menu_ptp_active(void) { return g_ptp_active; }
 uint32_t fx_port_noop(void *p) { (void)p; return 1u; }
 uint32_t fx_port_page_opened(void *p) { (void)p; return 1u; }
 uint32_t fx_native_ui_page_close(void *p) { (void)p; return 1u; }
@@ -243,6 +244,7 @@ static void setup_common(void) {
     g_last_refresh_page = 0;
     g_expected_content = 0u;
     g_check_content = 0;
+    g_ptp_active = 0;
     reset_visibility_log();
 }
 
@@ -390,12 +392,26 @@ static void test_128_rows_with_builtins(void) {
     FxNativeRow saved[SYSTEM_BUILTINS];
     save_builtins(page, saved);
 #ifdef FX_CARD_PORT_INPUTS
-    assert(saved[0].word[6] == 0x7ff8u);
-    assert(saved[1].word[6] == Z63_ROW_CAT_DEBUG);
-    assert(saved[2].word[6] == Z63_ROW_ABOUT);
+    assert(saved[0].word[6] == 0x7ff8u && (saved[0].word[4] & 0x20800041u) == 0x20800001u && saved[0].word[5] == 0x125eu);
+    assert(saved[1].word[6] == 0x7ff7u && (saved[1].word[4] & 0x20800041u) == 0x20800001u && saved[1].word[5] == 0x125eu);
+    assert(saved[2].word[6] == Z63_ROW_DEV_MODE && (saved[2].word[4] & 0x20800041u) == 0x20800001u && saved[2].word[5] == 0x125eu);
+    assert(saved[3].word[6] == 0x7ff5u && (saved[3].word[4] & 0x20800041u) == 0x20800001u && saved[3].word[5] == 0x125eu);
+    assert(saved[4].word[6] == Z63_ROW_STATUS);
+    assert(saved[5].word[6] == 0x7ff4u);
+    assert(saved[6].word[6] == 0x7ffau && (saved[6].word[4] & 0x20800000u) == 0u);
+    assert(saved[7].word[6] == 0x7ffbu);
+    assert(saved[8].word[6] == Z63_ROW_RESTORE);
+    assert(saved[9].word[6] == 0x7ff9u);
+    assert(saved[10].word[6] == Z63_ROW_ABOUT);
 #else
-    assert(saved[0].word[6] == Z63_ROW_CAT_DEBUG);
-    assert(saved[1].word[6] == Z63_ROW_ABOUT);
+    assert(saved[0].word[6] == 0x7ff7u && (saved[0].word[4] & 0x20800041u) == 0x20800001u && saved[0].word[5] == 0x125eu);
+    assert(saved[1].word[6] == Z63_ROW_DEV_MODE && (saved[1].word[4] & 0x20800041u) == 0x20800001u && saved[1].word[5] == 0x125eu);
+    assert(saved[2].word[6] == 0x7ff5u && (saved[2].word[4] & 0x20800041u) == 0x20800001u && saved[2].word[5] == 0x125eu);
+    assert(saved[3].word[6] == Z63_ROW_STATUS);
+    assert(saved[4].word[6] == 0x7ff4u);
+    assert(saved[5].word[6] == Z63_ROW_RESTORE);
+    assert(saved[6].word[6] == 0x7ff9u);
+    assert(saved[7].word[6] == Z63_ROW_ABOUT);
 #endif
 
     const uintptr_t content = (uintptr_t)0x12345678u;
@@ -840,11 +856,10 @@ static void test_static_switches(void) {
     g_fs.gate.enabled_mask |= (UINT64_C(1) << 23) | (UINT64_C(1) << 41);
     assert(!fx_z63_install_switches(&g_port, *rows, 7, &launch) && !launch && g_port.deferred_slots == 9);
     assert(fx_z63_pixel_pending() == 1);
-    test_session = 13;
-    fx_z63_demand_tick(&g_port, start_requested);
     test_session = 0; g_fs.gate.dev_mode = 1;
     fx_z63_demand_tick(&g_port, start_requested);
     assert(!attempts);
+    g_fs.gate.dev_mode = 0;
     fx_z63_pixel_request(1); fx_z63_pixel_request(1);
     assert(fx_z63_pixel_pending() == 2);
     cancel_request = 1;
@@ -1925,9 +1940,174 @@ static void test_dynamic_limits_and_static_mix(void) {
     fx_z63_menu_svc_free(&g_fs);
 }
 
+typedef struct {
+    uint8_t row_buf[0x70];
+    uint8_t holder[0x120];
+    uint8_t icon[0xe8];
+    uint32_t row_id;
+    int active_holder, active_icon, disabled_holder, dirty_holder, dirty_icon;
+} MockSliderWidget;
+
+static MockSliderWidget g_sliders[FX_NATIVE_ROWS];
+static uint32_t g_slider_count;
+static uint32_t g_slider_draw_sentinel = 0x11223344u;
+static FxNativePage *g_slider_page;
+
+static void *slider_lookup_row(uint32_t id, void *content) {
+    (void)content;
+    for (uint32_t i = 0u; i < g_slider_count; ++i)
+        if (g_sliders[i].row_id == id) return g_sliders[i].row_buf;
+    return 0;
+}
+static void *slider_lookup_child(void *row, uint32_t child) {
+    if (child != 0x4dc0u) return 0;
+    for (uint32_t i = 0u; i < g_slider_count; ++i)
+        if (g_sliders[i].row_buf == row) return g_sliders[i].holder;
+    return 0;
+}
+static void slider_set_active(void *obj, uint32_t active) {
+    for (uint32_t i = 0u; i < g_slider_count; ++i) {
+        if (g_sliders[i].holder == obj) g_sliders[i].active_holder = (int)active;
+        if (g_sliders[i].icon == obj) g_sliders[i].active_icon = (int)active;
+    }
+}
+static void slider_set_disabled(void *obj, uint32_t dis) {
+    for (uint32_t i = 0u; i < g_slider_count; ++i)
+        if (g_sliders[i].holder == obj) g_sliders[i].disabled_holder = (int)dis;
+}
+static void slider_mark_dirty(void *obj, uint32_t dirty) {
+    assert(dirty == 1u);
+    for (uint32_t i = 0u; i < g_slider_count; ++i) {
+        if (g_sliders[i].holder == obj) ++g_sliders[i].dirty_holder;
+        if (g_sliders[i].icon == obj) ++g_sliders[i].dirty_icon;
+    }
+}
+static void *slider_current_page(void) { return g_slider_page; }
+static uint32_t slider_icon_word(const MockSliderWidget *w, uint32_t off) {
+    uint32_t v = 0u;
+    memcpy(&v, w->icon + off, 4u);
+    return v;
+}
+static void init_slider_widget(uint32_t idx, uint32_t row_id) {
+    MockSliderWidget *w = &g_sliders[idx];
+    memset(w, 0, sizeof(*w));
+    w->row_id = row_id;
+    w->active_holder = w->active_icon = w->disabled_holder = -1;
+    uintptr_t draw = (uintptr_t)&g_slider_draw_sentinel;
+    memcpy(w->row_buf + 0x48u, &draw, sizeof(draw));
+    void *icon = w->icon;
+    memcpy(w->holder + 0x118u, &icon, sizeof(icon));
+    uint32_t kind = 0x4debu;
+    memcpy(w->icon, &kind, 4u);
+}
+
+static void test_sliders_and_merged_system_menu(void) {
+    setup_common();
+    /* Old Z63_PAGE_CAT_DEBUG lookup redirects to Z63_PAGE_CAT_SYSTEM. */
+    int h = 0;
+    FxNativePage *sys = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_CAT_DEBUG, &h);
+    assert(h == 1 && sys == &g_fs.cat_menus[3].page);
+    /* Register one CAT_SYSTEM toggle, one CAT_DEBUG toggle, one SUBPAGE, and one STATUS. */
+    put_slot(0u, FX_Z63_MENU_PLACE_CAT_SYSTEM, 1u, FX_Z63_MENU2_CONTROL_TOGGLE, 10, 1u);
+    g_fs.menu2.slots[0].value = 1u;
+    put_slot(1u, FX_Z63_MENU_PLACE_CAT_DEBUG, 2u, FX_Z63_MENU2_CONTROL_TOGGLE, 5, 1u);
+    g_fs.menu2.slots[1].value = 0u;
+    put_slot(2u, FX_Z63_MENU_PLACE_CAT_SYSTEM, 3u, FX_Z63_MENU2_CONTROL_SUBPAGE, 20, 1u);
+    put_slot(3u, FX_Z63_MENU_PLACE_CAT_DEBUG, 4u, FX_Z63_MENU2_CONTROL_STATUS, 30, 1u);
+
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)sys->descriptor;
+    const FxNativeRow *rows = (const FxNativeRow *)d->rows;
+    g_slider_count = d->count;
+    for (uint32_t i = 0u; i < d->count; ++i) init_slider_widget(i, rows[i].word[6]);
+
+    FxNativeVisibilityProfile vis = {
+        .current_page = (uintptr_t)slider_current_page,
+        .row_lookup = (uintptr_t)slider_lookup_row,
+        .set_active = (uintptr_t)slider_set_active,
+        .row_draw = (uintptr_t)&g_slider_draw_sentinel,
+        .child_lookup = (uintptr_t)slider_lookup_child,
+        .row_bytes = 0x70u, .value_child = 0x4dc0u
+    };
+    FxNativeTextProfile txt = {.set_disabled = (uintptr_t)slider_set_disabled};
+    FxNativeTitleProfile ttl = {.mark_dirty = (uintptr_t)slider_mark_dirty};
+    FxNativeVisibilityProfile saved_vis = g_vis;
+    g_vis = vis;
+    g_hal.ui.text = &txt;
+    g_hal.ui.title = &ttl;
+    g_hal.ui.current_page = slider_current_page;
+    g_slider_page = sys;
+    g_current = sys;
+    static uint8_t content_mem[0x100];
+    sys->content = (uintptr_t)content_mem;
+    g_ptp_active = 1;
+    atomic_store(&g_ptp.enabled, 1u);
+    atomic_store(&g_fs.gate.dev_mode, 0u);
+    atomic_store(&g_startup.desired, FX_STARTUP_AUTO);
+    atomic_store(&g_startup.phase, FX_STARTUP_RUNNING);
+    fx_z63_prepare_menu_page(&g_port, sys);
+    g_vis = saved_vis;
+    g_hal.ui.text = 0;
+    g_hal.ui.title = 0;
+    g_hal.ui.current_page = test_current_page;
+
+    /* Fixed slider rows: USB=ON, DEV=OFF, ENABLE=ON, SAFE_FMT=ON. */
+    for (uint32_t i = 0u; i < SYSTEM_BUILTINS; ++i) {
+        uint32_t rid = rows[i].word[6];
+        MockSliderWidget *w = &g_sliders[i];
+        if (rid == 0x7ff7u) {
+            assert(w->active_holder == 1 && w->active_icon == 1 && w->disabled_holder == 0);
+            assert(slider_icon_word(w, 0x08u) == 0x125cu && slider_icon_word(w, 0xd0u) == 0x125cu &&
+                   slider_icon_word(w, 0xd4u) == 0x125du && slider_icon_word(w, 0xe0u) == 0u);
+            assert(w->dirty_holder == 1 && w->dirty_icon == 1);
+        } else if (rid == Z63_ROW_DEV_MODE) {
+            assert(w->active_holder == 1 && w->active_icon == 1 && w->disabled_holder == 0);
+            assert(slider_icon_word(w, 0x08u) == 0x125eu && slider_icon_word(w, 0xd0u) == 0x125eu &&
+                   slider_icon_word(w, 0xd4u) == 0x125fu && slider_icon_word(w, 0xe0u) == 0u);
+        } else if (rid == 0x7ff5u) {
+            assert(w->active_holder == 1 && w->active_icon == 1 && w->disabled_holder == 0);
+            assert(slider_icon_word(w, 0x08u) == 0x125cu);
+        }
+#ifdef FX_CARD_PORT_INPUTS
+        else if (rid == 0x7ff8u) {
+            assert(w->active_holder == 1 && w->active_icon == 1 && w->disabled_holder == 0);
+            assert(slider_icon_word(w, 0x08u) == 0x125cu);
+        }
+#endif
+    }
+    /* Dynamic order: slot 1 (CAT_DEBUG, order 5, OFF), slot 0 (CAT_SYSTEM, order 10, ON),
+     * slot 2 (SUBPAGE -> hidden slider), slot 3 (STATUS -> hidden slider), rest hidden. */
+    assert(slot_from_text(rows[SYSTEM_BUILTINS + 0u].word[0]) == 1);
+    assert(g_sliders[SYSTEM_BUILTINS + 0u].active_holder == 1 && slider_icon_word(&g_sliders[SYSTEM_BUILTINS + 0u], 0x08u) == 0x125eu);
+    assert(slot_from_text(rows[SYSTEM_BUILTINS + 1u].word[0]) == 0);
+    assert(g_sliders[SYSTEM_BUILTINS + 1u].active_holder == 1 && slider_icon_word(&g_sliders[SYSTEM_BUILTINS + 1u], 0x08u) == 0x125cu);
+    assert(slot_from_text(rows[SYSTEM_BUILTINS + 2u].word[0]) == 2);
+    assert(g_sliders[SYSTEM_BUILTINS + 2u].active_holder == 0 && g_sliders[SYSTEM_BUILTINS + 2u].active_icon == 0);
+    assert(slot_from_text(rows[SYSTEM_BUILTINS + 3u].word[0]) == 3);
+    assert(g_sliders[SYSTEM_BUILTINS + 3u].active_holder == 0 && g_sliders[SYSTEM_BUILTINS + 3u].active_icon == 0);
+    assert(g_sliders[SYSTEM_BUILTINS + 4u].active_holder == 0 && g_sliders[SYSTEM_BUILTINS + 4u].active_icon == 0);
+
+    /* Clicking CAT_DEBUG toggle row inside System page dispatches normally. */
+    assert(invoke_select(sys, SYSTEM_BUILTINS + 0u) == 1u);
+    assert(g_fs.menu2.slots[1].value == 1u && g_fs.menu2.slots[1].event_count == 1u);
+
+    /* Slider rows must return value=0 so fx_native_text_prepare never overwrites 0x4dc0. */
+    int en = 0, rh = 0;
+    assert(fx_z63_row_value(&g_port, sys, 0x7ff5u, &en, &rh) == 0u && rh == 1 && en == 1);
+    rh = 0; en = 0;
+    assert(fx_z63_row_value(&g_port, sys, Z63_ROW_DEV_MODE, &en, &rh) == 0u && rh == 1 && en == 1);
+    rh = 0; en = 0;
+    assert(fx_z63_row_value(&g_port, sys, 0x7ff7u, &en, &rh) == 0u && rh == 1 && en == 1);
+#ifdef FX_CARD_PORT_INPUTS
+    rh = 0; en = 0;
+    assert(fx_z63_row_value(&g_port, sys, 0x7ff8u, &en, &rh) == 0u && rh == 1 && en == 1);
+#endif
+    g_ptp_active = 0;
+}
+
 int main(void) {
     test_static_switches();
     test_128_rows_with_builtins();
+    test_sliders_and_merged_system_menu();
     test_dirty_hidden_and_row_values();
     test_rebind_subpage_and_list();
     test_setup_native_projection();

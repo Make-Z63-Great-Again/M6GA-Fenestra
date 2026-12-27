@@ -198,7 +198,7 @@ static int current_request(FxPortState *s, uint32_t i, uint32_t ticket) {
         fs->pixel_origin == (uintptr_t)fx_port_hal()->ui.current_page();
     if (fs->scene_slots & (UINT64_C(1) << i))
         return (fx_z63_scene_mask(s) & (UINT64_C(1) << fs->menu2.boot_bits[i])) != 0u;
-    return i + 1u == fs->debug_slot && fs->gate.dev_mode && ticket == fs->debug_ticket &&
+    return i + 1u == fs->debug_slot && ticket == fs->debug_ticket &&
         fx_z63_debug_session && fs->debug_session && fs->debug_session == fx_z63_debug_session();
 }
 
@@ -230,7 +230,7 @@ void fx_z63_demand_tick(FxPortState *s, FxZ63DemandStart start) {
     }
     slot = atomic_load(&fs->debug_slot);
     if (!slot || !(s->deferred_slots & (UINT64_C(1) << (slot - 1u))) || !fx_z63_debug_session) return;
-    uint64_t session = fs->gate.dev_mode && allowed(fs, slot) ? fx_z63_debug_session() : 0u;
+    uint64_t session = allowed(fs, slot) ? fx_z63_debug_session() : 0u;
     ticket = atomic_load(&fs->debug_ticket);
     if (!session || (fs->debug_session == session && fs->debug_attempt == ticket)) return;
     fs->debug_session = session;

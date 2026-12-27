@@ -1271,7 +1271,7 @@ class R544Stage2PortSymmetryTests(unittest.TestCase):
                 # One more than FX_MANAGED_ROWS. Short entries need no package reads.
                 vm.card_dir_entries = [(f'nav{i}.wlm', 1) for i in range(11)]
                 enter = self._find_manage_modules_cb(vm)
-                debug = 0x7018  # Z63_PAGE_CAT_DEBUG
+                debug = 0x7013  # Z63_PAGE_CAT_SYSTEM
                 root = FX_NATIVE_FENESTRA_PAGE
                 manager = FX_NATIVE_MANAGER_PAGE_BASE
 

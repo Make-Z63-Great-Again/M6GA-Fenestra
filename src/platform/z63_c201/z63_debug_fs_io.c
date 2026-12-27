@@ -34,8 +34,9 @@ static int ci_eq_c(const char *a, const char *b) {
 }
 
 /* Hard Port-side protection: GATE.CFG and S_236BBD.* are never mutated via raw FS syscalls.
- * BOOT.BIN, PORTS/P_236BBD.BIN, and BOOTPKG.BIN remain writable only under dev_mode=1
- * + card_write so devtools can stage card-side updates without flashing internal storage. */
+ * Card-side updates under <drive>:\FENESTRA\ (including BOOT.BIN, PORTS/P_236BBD.BIN,
+ * and BOOTPKG.BIN) are available when USB debug is enabled (independent of dev_mode)
+ * so devtools can stage updates without flashing internal storage. */
 static int rel_protected_for_write(const char *rel) {
     if (!rel || !rel[0]) return 1;
     if (ci_eq_c(rel, "GATE.CFG") || ci_eq_c(rel, "GATE.NEW")) return 1;

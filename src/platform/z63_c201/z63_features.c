@@ -230,7 +230,7 @@ void fx_z63_sync_text_styles(FxPortState *s) {
         bank->font_default = atomic_load_explicit(&fs->font.font_active, memory_order_acquire) ? compact : row;
         memset(bank->fonts + bank->stock, bank->font_default, bank->capacity - bank->stock);
         /* Match all menu row titles to the stock Setup row style; keep help & values compact. */
-        static const uint8_t labels[] = {0u, 1u, 2u, 4u, 7u, 11u, 12u, 16u, 21u, 22u, 23u, 25u};
+        static const uint8_t labels[] = {0u, 1u, 2u, 4u, 7u, 11u, 12u, 16u, 20u, 21u, 22u, 23u, 25u};
         for (uint32_t i = 0u; i < sizeof(labels); ++i) bank->fonts[FX_PORT_TEXT_BASE + labels[i]] = row;
         bank->fonts[Z63_TEXT_MASTER] = row;
         if (bank->capacity > Z63_TEXT_PLUGIN_COUNT) bank->fonts[Z63_TEXT_PLUGIN_COUNT] = row;
@@ -402,6 +402,7 @@ static void z63_on_loader_tick(FxPortState *s) {
     if (!fs || fx_port_media_removed()) return;
     FxStartupService *startup = fx_port_core_startup(s);
     if (fx_startup_service_shutting_down(startup)) return;
+    fx_z63_arm_usb_boot(s, fs);
     if (!atomic_load_explicit(&s->menu_attached, memory_order_acquire) &&
         fs->menu_ticks < 500u && fs->menu_ticks++ % 10u == 0u)
         fx_port_try_install_menu();
@@ -494,7 +495,7 @@ int fx_z63_resume(void) {
     atomic_store(&startup->command, 0u); atomic_store(&startup->phase, FX_STARTUP_UNCHECKED);
     atomic_store(&s->activation, 0u); atomic_store(&s->phase, 0u);
     atomic_store(&s->error, 0u); atomic_store(&s->modules, 0u); atomic_store(&s->boot_settled, 0u);
-    fs->plugins_dir_checked = fs->plugins_dir_exists = fs->first_boot_synced = 0u;
+    fs->plugins_dir_checked = fs->plugins_dir_exists = fs->first_boot_synced = fs->usb_boot_armed = 0u;
     fs->menu_ticks = 0u; fs->font.autoload_done = 0u;
     fs->font.attempts = fs->font.retry_ticks = 0u; fs->font.last_error = FX_OK;
     atomic_store(&fs->native_reset, 1u);

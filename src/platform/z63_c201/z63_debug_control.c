@@ -51,16 +51,15 @@ int fx_z63_dbg_power_ok(void) {
     return !FX_WEAK_HOOK_PRESENT(fx_z63_card_write_power_ok) || fx_z63_card_write_power_ok();
 }
 
-static int dev_mode_active(FxPortState *s) {
+static int master_active(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
-    return fs && atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u &&
-           atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire) != 0u;
+    return fs && atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
 }
 
 /* HELLO publishes generation:sequence. Disconnect advances generation but
  * leaves backend_session intact, including across endpoint re-enable. */
 static uint64_t debug_session(FxPortState *s) {
-    if (!s || !dev_mode_active(s) || !fx_port_menu_ptp_active()) return 0u;
+    if (!s || !master_active(s) || !fx_port_menu_ptp_active()) return 0u;
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (fs->debug_slot && !(fs->gate.next_mask & (UINT64_C(1) << 41))) return 0u;
     FxPtp *p = fx_port_core_ptp(s);

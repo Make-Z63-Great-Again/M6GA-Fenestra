@@ -403,11 +403,7 @@ int fx_z63_gate_set_dev_mode(FxPortState *s, int on) {
     if (on && !atomic_load_explicit(&fs->gate.master_on, memory_order_acquire))
         return Z63_GATE_ERR_GATED;
     atomic_store_explicit(&fs->gate.dev_mode, on ? 1u : 0u, memory_order_release);
-    if (!on) {
-        atomic_fetch_add(&fs->debug_ticket, 1u);
-        fx_ptp_enable(fx_port_core_ptp(s), 0);
-        fx_linux_revoke();
-    }
+    if (!on) fx_linux_revoke();
     fx_z63_gate_publish_setting(fs, Z63_FEATURE_DEBUG_BRIDGE, on ? 1u : 0u);
     return Z63_GATE_OK;
 }

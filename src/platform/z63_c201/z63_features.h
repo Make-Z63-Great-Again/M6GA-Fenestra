@@ -257,7 +257,7 @@ typedef struct FxZ63FeatureState {
     FxNativeMenu about_menu;
     uint8_t cat_built[7];
     uint8_t own_built, list_built, about_built;
-    uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced, fn3_edge_prev;
+    uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced, fn3_edge_prev, usb_boot_armed;
     uint8_t menu_page[8];
     _Atomic uint32_t native_reset;
     uint8_t native_ready;
@@ -298,6 +298,15 @@ void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs);
 /* Accessor helper */
 static inline FxZ63FeatureState *fx_z63_fs(FxPortState *s) {
     return s ? (FxZ63FeatureState *)s->feature_state : 0;
+}
+
+static inline void fx_z63_arm_usb_boot(FxPortState *s, FxZ63FeatureState *fs) {
+    if (fs->usb_boot_armed || !atomic_load_explicit(&fs->gate.booted, memory_order_acquire) ||
+        !atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) || !fx_port_menu_ptp_active())
+        return;
+    FxPtp *ptp = fx_port_core_ptp(s);
+    fs->usb_boot_armed = 1u;
+    if (ptp) fx_ptp_enable(ptp, 1);
 }
 
 /* --- z63_ext_gate.c --- */

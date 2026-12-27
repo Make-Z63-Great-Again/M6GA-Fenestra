@@ -1,0 +1,165 @@
+#ifndef Z63_MENU_SLIDER_H
+#define Z63_MENU_SLIDER_H
+
+#include "../z63_features.h"
+#include "../z63_menu_registry.h"
+#include "fenestra_startup_ui.h"
+#include "fenestra_memory.h"
+
+/* Native Z6III C2.01 ON/OFF slider widget helpers (Airplane/Silent style).
+ * Zero .data/.bss and zero raw firmware addresses. */
+static inline int fx_z63_slider_ram(const void *p, uint32_t n) {
+    uintptr_t a = (uintptr_t)p;
+    return p && !(a & 7u) && a >= (uintptr_t)FX_PORT_DDR_MIN &&
+           a <= (uintptr_t)FX_PORT_DDR_MAX && n <= (uintptr_t)FX_PORT_DDR_MAX - a;
+}
+
+static inline void fx_z63_make_slider_row(FxNativeRow *row, int keep_arrow) {
+    if (!row) return;
+    row->word[4] = (row->word[4] & ~(keep_arrow ? UINT32_C(0x01) : UINT32_C(0x41))) |
+                   UINT32_C(0x20800001);
+    row->word[5] = 0x125eu;
+}
+
+static inline void fx_z63_row_slider(const FxPortHal *hal, FxNativePage *page,
+                                     uint32_t row_id, int show, int on, int enabled) {
+    if (!hal || !hal->ui.visibility || !hal->ui.text) return;
+    const FxNativeVisibilityProfile *vis = hal->ui.visibility;
+    const FxNativeTextProfile *text = hal->ui.text;
+    if (!vis->current_page || !vis->row_lookup || !vis->child_lookup || !vis->set_active ||
+        !vis->row_draw || !text->set_disabled || !vis->value_child || vis->row_bytes < 0x70u)
+        return;
+    if (!fx_z63_slider_ram(page, (uint32_t)sizeof(*page)) ||
+        ((void *(*)(void))vis->current_page)() != page ||
+        !fx_z63_slider_ram(fx_native_page_rows(page), 0xd8u))
+        return;
+    void *row = ((void *(*)(uint32_t, void *))vis->row_lookup)(row_id, fx_native_page_rows(page));
+    uintptr_t draw = 0u;
+    if (!fx_z63_slider_ram(row, vis->row_bytes)) return;
+    memcpy(&draw, (const uint8_t *)row + 0x48u, sizeof(draw));
+    if (draw != vis->row_draw) return;
+    void *holder = ((void *(*)(void *, uint32_t))vis->child_lookup)(row, vis->value_child);
+    if (!fx_z63_slider_ram(holder, 0x120u)) return;
+    void *icon = 0;
+    uint32_t icon_kind = 0u;
+    memcpy(&icon, (const uint8_t *)holder + 0x118u, sizeof(icon));
+    if (!fx_z63_slider_ram(icon, 0xe8u)) return;
+    memcpy(&icon_kind, icon, sizeof(icon_kind));
+    if (icon_kind != 0x4debu) return;
+    if (show) {
+        static const uint32_t k_on[4]  = {0x125cu, 0x125du, 0x125du, 0x125cu};
+        static const uint32_t k_off[4] = {0x125eu, 0x125fu, 0x125fu, 0x125eu};
+        const uint32_t *ids = on ? k_on : k_off;
+        uint32_t zero = 0u;
+        memcpy((uint8_t *)icon + 0x08u, &ids[0], sizeof(ids[0]));
+        memcpy((uint8_t *)icon + 0xd0u, ids, 16u);
+        memcpy((uint8_t *)icon + 0xe0u, &zero, sizeof(zero));
+        ((void (*)(void *, uint32_t))vis->set_active)(holder, 1u);
+        ((void (*)(void *, uint32_t))vis->set_active)(icon, 1u);
+        ((void (*)(void *, uint32_t))text->set_disabled)(holder, (uint32_t)!enabled);
+    } else {
+        ((void (*)(void *, uint32_t))vis->set_active)(holder, 0u);
+        ((void (*)(void *, uint32_t))vis->set_active)(icon, 0u);
+    }
+    if (hal->ui.title && hal->ui.title->mark_dirty) {
+        ((void (*)(void *, uint32_t))hal->ui.title->mark_dirty)(holder, 1u);
+        ((void (*)(void *, uint32_t))hal->ui.title->mark_dirty)(icon, 1u);
+    }
+}
+
+static inline void fx_z63_prepare_sys_sliders(FxPortState *s, FxZ63FeatureState *fs,
+                                              FxNativePage *page) {
+    const FxPortHal *hal = fx_port_hal();
+    int master_on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
+    int dev_on = atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire) != 0u;
+    FxPtp *ptp = fx_port_core_ptp(s);
+    FxStartupService *startup = fx_port_core_startup(s);
+#ifdef FX_CARD_PORT_INPUTS
+    fx_z63_row_slider(hal, page, 0x7ff8u, 1, fx_z63_gate_safe_format(s, 0) != 0, 1);
+#endif
+    fx_z63_row_slider(hal, page, 0x7ff7u, 1, ptp && atomic_load(&ptp->enabled) != 0u,
+                      master_on && fx_port_menu_ptp_active());
+    fx_z63_row_slider(hal, page, Z63_ROW_DEV_MODE, 1, dev_on, master_on);
+    fx_z63_row_slider(hal, page, 0x7ff5u, 1,
+                      startup && (atomic_load(&startup->desired) & FX_STARTUP_AUTO) != 0u,
+                      startup && fx_startup_enable_interactive(
+                          fx_startup_service_shutting_down(startup), atomic_load(&startup->phase)));
+}
+
+static inline uint32_t fx_z63_collect_cat_slots(FxZ63FeatureState *fs, int c, uint32_t place,
+                                                FxZ63Menu2Slot **slots, uint32_t cap) {
+    if (c == 7) return fx_z63_menu2_own_slots(fs, fs->menu2.own_page_owner, slots, cap);
+    if (c != 3) return fx_z63_menu2_place_slots(fs, place, slots, cap);
+    if (!menu2_lock(&fs->menu2, 200u)) return 0u;
+    uint32_t n = fx_z63_menu2_collect_locked(&fs->menu2, FX_Z63_MENU_PLACE_CAT_SYSTEM, slots, 0u, cap);
+    n = fx_z63_menu2_collect_locked(&fs->menu2, FX_Z63_MENU_PLACE_CAT_DEBUG, slots, n, cap);
+    menu2_unlock(&fs->menu2);
+    return n;
+}
+
+static inline void fx_z63_prepare_m2_slider(const FxPortHal *hal, FxNativePage *page,
+                                            uint32_t row_id, const FxZ63Menu2Slot *sl,
+                                            int visible, int master_on) {
+    int show = visible && sl && sl->control == FX_Z63_MENU2_CONTROL_TOGGLE;
+    int en = show && master_on && sl->in_use && sl->visible && sl->enabled;
+    fx_z63_row_slider(hal, page, row_id, show, show && sl->value != 0u, en);
+}
+
+static inline uint32_t fx_z63_fill_system_entries(FxNativeEntry *entries, uint64_t stay,
+                                                  uint32_t (*usb_cb)(void *),
+                                                  uint32_t (*dev_cb)(void *),
+                                                  uint32_t (*en_cb)(void *),
+                                                  uint32_t (*mgr_cb)(void *),
+                                                  uint32_t (*rst_cb)(void *),
+                                                  uint32_t (*reset_cb)(void *),
+                                                  uint32_t (*fmt_cb)(void *),
+                                                  uint32_t (*clr_cb)(void *)) {
+    uint32_t n = 0u;
+#ifdef FX_CARD_PORT_INPUTS
+    entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 23u, 0x7ff8u, 0u, 0u, (uintptr_t)fmt_cb, stay};
+#else
+    (void)fmt_cb; (void)clr_cb;
+#endif
+    entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 20u, 0x7ff7u, 0u, 0u, (uintptr_t)usb_cb, stay};
+    entries[n++] = (FxNativeEntry){Z63_TEXT_DEV_MODE, Z63_ROW_DEV_MODE, 0u, 0u, (uintptr_t)dev_cb, stay};
+    entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 12u, 0x7ff5u, 0u, 0u, (uintptr_t)en_cb, stay};
+    entries[n++] = (FxNativeEntry){Z63_TEXT_STATUS, Z63_ROW_STATUS, 0u, 0u, (uintptr_t)fx_port_noop, stay};
+    entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 11u, 0x7ff4u, 1u, 0u, (uintptr_t)mgr_cb, FX_NATIVE_MANAGER_PAGE_BASE};
+#ifdef FX_CARD_PORT_INPUTS
+    entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 2u, 0x7ffau, 0u, 1u, (uintptr_t)fx_port_noop, stay};
+    entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 7u, 0x7ffbu, 0u, 0u, (uintptr_t)clr_cb, stay};
+#endif
+    entries[n++] = (FxNativeEntry){Z63_TEXT_RESTORE, Z63_ROW_RESTORE, 0u, 0u, (uintptr_t)rst_cb, stay};
+    entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 16u, 0x7ff9u, 0u, 0u, (uintptr_t)reset_cb, stay};
+    entries[n++] = (FxNativeEntry){Z63_TEXT_ABOUT_ENTRY, Z63_ROW_ABOUT, 1u, 0u, (uintptr_t)fx_port_noop, Z63_PAGE_ABOUT};
+    return n;
+}
+
+static inline void fx_z63_apply_cat_sliders(FxNativeMenu *menu, uint32_t cat_idx, uint32_t fixed) {
+    for (uint32_t r = 0u; cat_idx == 3u && r < fixed; ++r) {
+        uint32_t rid = menu->rows[r].word[6];
+        if (rid == 0x7ff8u || rid == 0x7ff7u || rid == Z63_ROW_DEV_MODE || rid == 0x7ff5u)
+            fx_z63_make_slider_row(&menu->rows[r], 0);
+    }
+    for (uint32_t r = fixed; r < FX_NATIVE_ROWS; ++r) fx_z63_make_slider_row(&menu->rows[r], 1);
+}
+
+static inline int fx_z63_sys_row_value(FxPortState *s, FxZ63FeatureState *fs, uint32_t row_id,
+                                       int *enabled) {
+    int master_on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
+    if (row_id == Z63_ROW_STATUS) { *enabled = 0; return 1; }
+    if (row_id == Z63_ROW_DEV_MODE) { *enabled = master_on; return 1; }
+    if (row_id == 0x7ff7u) { *enabled = master_on && fx_port_menu_ptp_active(); return 1; }
+    if (row_id == 0x7ff5u) {
+        FxStartupService *st = fx_port_core_startup(s);
+        *enabled = st && fx_startup_enable_interactive(
+            fx_startup_service_shutting_down(st), atomic_load(&st->phase));
+        return 1;
+    }
+#ifdef FX_CARD_PORT_INPUTS
+    if (row_id == 0x7ff8u) { *enabled = 1; return 1; }
+#endif
+    return 0;
+}
+
+#endif

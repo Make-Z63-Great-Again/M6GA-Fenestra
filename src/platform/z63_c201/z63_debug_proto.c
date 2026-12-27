@@ -157,7 +157,7 @@ static uint32_t sys_remote_key(FxZ63DebugControlState *d, const FxZ63DebugContro
 static uint32_t sys_ui_goto(FxZ63DebugControlState *d, const FxZ63DebugControlCall *c,
                             uint8_t *out, uint32_t cap, uint32_t *ob) {
     uint32_t pg = c->arg0;
-    if (pg != 690u && (pg < 0x7000u || pg > 0x7018u)) return FX_Z63_DEBUG_DENIED;
+    if (pg != 690u && (pg < 0x7000u || pg > 0x7019u)) return FX_Z63_DEBUG_DENIED;
     if (!d->preimage_ok || !fx_z63_debug_ctrl_runtime_words_ok()) {
         d->preimage_ok = 0u;
         return FX_Z63_DEBUG_INTEGRITY;
@@ -206,6 +206,12 @@ static uint32_t sys_ui_tap(const FxZ63DebugControlCall *c,
     return FX_Z63_DEBUG_OK;
 }
 
+static int dev_control_allowed(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    return fs && atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u &&
+           atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire) != 0u;
+}
+
 uint32_t fx_z63_dbg_exec_sys_io(FxPortState *s, FxZ63DebugControlState *d,
                                 const FxZ63DebugControlCall *c, uint8_t *out, uint32_t cap,
                                 uint32_t *out_bytes) {
@@ -217,8 +223,10 @@ uint32_t fx_z63_dbg_exec_sys_io(FxPortState *s, FxZ63DebugControlState *d,
         *out_bytes = 4u;
         return FX_Z63_DEBUG_OK;
     case FX_Z63_DBG_IO_STATUS: return sys_status(s, d, out, cap, out_bytes);
-    case FX_Z63_DBG_IO_REGISTERS: return sys_registers(out, cap, out_bytes);
-    case FX_Z63_DBG_IO_READ_MEMORY: return sys_read_memory(c, out, cap, out_bytes);
+    case FX_Z63_DBG_IO_REGISTERS:
+        return dev_control_allowed(s) ? sys_registers(out, cap, out_bytes) : FX_Z63_DEBUG_DENIED;
+    case FX_Z63_DBG_IO_READ_MEMORY:
+        return dev_control_allowed(s) ? sys_read_memory(c, out, cap, out_bytes) : FX_Z63_DEBUG_DENIED;
     case FX_Z63_DBG_IO_MENU:
         if (cap < 32u) return FX_Z63_DEBUG_ARGUMENT;
         dbg_put32(out + 0, atomic_load_explicit(&s->menu_attached, memory_order_acquire) != 0u);
@@ -235,12 +243,16 @@ uint32_t fx_z63_dbg_exec_sys_io(FxPortState *s, FxZ63DebugControlState *d,
         dbg_put32(out + 4, 0u);
         *out_bytes = 8u;
         return FX_Z63_DEBUG_OK;
-    case FX_Z63_DBG_IO_GATE_GET:
-    case FX_Z63_DBG_IO_GATE_SET: return sys_gate_get_set(s, c, out, cap, out_bytes);
-    case FX_Z63_DBG_IO_REMOTE_KEY: return sys_remote_key(d, c, out, cap, out_bytes);
-    case FX_Z63_DBG_IO_UI_GOTO: return sys_ui_goto(d, c, out, cap, out_bytes);
+    case FX_Z63_DBG_IO_GATE_GET: return sys_gate_get_set(s, c, out, cap, out_bytes);
+    case FX_Z63_DBG_IO_GATE_SET:
+        return dev_control_allowed(s) ? sys_gate_get_set(s, c, out, cap, out_bytes) : FX_Z63_DEBUG_DENIED;
+    case FX_Z63_DBG_IO_REMOTE_KEY:
+        return dev_control_allowed(s) ? sys_remote_key(d, c, out, cap, out_bytes) : FX_Z63_DEBUG_DENIED;
+    case FX_Z63_DBG_IO_UI_GOTO:
+        return dev_control_allowed(s) ? sys_ui_goto(d, c, out, cap, out_bytes) : FX_Z63_DEBUG_DENIED;
     case FX_Z63_DBG_IO_UI_STATE: return sys_ui_state(s, d, out, cap, out_bytes);
-    case FX_Z63_DBG_IO_UI_TAP: return sys_ui_tap(c, out, cap, out_bytes);
+    case FX_Z63_DBG_IO_UI_TAP:
+        return dev_control_allowed(s) ? sys_ui_tap(c, out, cap, out_bytes) : FX_Z63_DEBUG_DENIED;
     default: return FX_Z63_DEBUG_UNSUPPORTED;
     }
 }

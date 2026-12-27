@@ -245,9 +245,20 @@ class Z63Milestone2BHostTests(unittest.TestCase):
 
 static FxNamedBinding g_base_bindings[3];
 static FxPortState st;
+static FxPtp g_ptp;
+static int g_ptp_enable_calls;
+static int g_ptp_last_on;
 static uint32_t power[35], opens, writes, closes;
 static int ready;
 FxPortState *fx_port_state(void) { return &st; }
+FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
+int fx_port_menu_ptp_active(void) { return 1; }
+void fx_ptp_enable(FxPtp *p, int on) {
+    (void)p;
+    ++g_ptp_enable_calls;
+    g_ptp_last_on = on;
+    atomic_store(&g_ptp.enabled, on ? 1u : 0u);
+}
 int fx_z63_app_ready(void) { return ready; }
 uint32_t fx_z63_gate_lookup_code(struct FxZ63FeatureState *state, const char *id) {
     (void)state; (void)id; return 0u;
@@ -440,6 +451,7 @@ static void test_menu_styles(FxPortState *s) {
     fx_z63_feature_hooks.on_menu_attached(s);
     assert(styles[FX_PORT_TEXT_BASE] == 0u);
     assert(styles[FX_PORT_TEXT_BASE + 11u] == 0u && styles[FX_PORT_TEXT_BASE + 10u] == 2u);
+    assert(styles[FX_PORT_TEXT_BASE + 20u] == 0u);
     assert(styles[Z63_TEXT_CAT_PHOTO] == 0u && styles[Z63_TEXT_CAT_OTHER] == 0u);
     assert(styles[Z63_TEXT_STATUS] == 2u && styles[Z63_TEXT_HELP_BASE] == 2u);
     assert(styles[Z63_TEXT_M2_BASE] == 0u && styles[Z63_TEXT_M2_BASE + 1u] == 2u && styles[Z63_TEXT_LIST_BASE] == 0u);
@@ -521,6 +533,12 @@ int main(void) {
     assert(!video_calls && !photo_calls);
     fx_z63_feature_hooks.on_loader_tick(&st);
     assert(!font_calls);
+    assert(g_ptp_enable_calls == 1 && g_ptp_last_on == 1 && atomic_load(&g_ptp.enabled) == 1u);
+    /* Manual disable stays off on subsequent ticks. */
+    fx_ptp_enable(&g_ptp, 0);
+    fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(g_ptp_enable_calls == 2 && atomic_load(&g_ptp.enabled) == 0u);
+    fs->native_ticks = 0u;
     assert(fs->first_boot_synced == 0u && g_last_startup_cmd == 0u);
     assert(g_startup.automatic_attempted == 1u);
 
