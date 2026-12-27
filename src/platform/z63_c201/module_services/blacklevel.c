@@ -4,6 +4,7 @@
 #include "services.h"
 #include "firmware.h"
 #include "blacklevel_addrs.h"
+#include "../native_menus/monitor_native_pages_addrs.h"
 #include "port_blacklevel.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
@@ -339,6 +340,9 @@ void *fx_z63_bl_menu_row_value(uint64_t window, uint32_t id, uint32_t widget)
 
 void fx_z63_bl_menu_offset(uint32_t group, uint32_t offset)
 {
+    /* Projected rows may disappear before the next stock Custom Settings open. */
+    if (group == Z63_MNP_LAST_GROUP && offset >= Z63_MNP_MONITOR_STOCK_ROWS - Z63_MNP_LAST_GROUP_FIRST)
+        return;
     FxZ63BlacklevelSet cfg;
     if (policy_active(&cfg) &&
         group == cfg_word(&cfg, offsetof(FxZ63BlacklevelSet, offset_group)) &&
