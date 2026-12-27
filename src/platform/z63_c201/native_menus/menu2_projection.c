@@ -5,7 +5,7 @@
 #include "native_page_override.h"
 #include "photo_sdr_slot.h"
 #include "video_native_pages_addrs.h"
-#include "monitor_native_pages_addrs.h"
+#include "monitor_cursor.h"
 #include "ai_native_pages_addrs.h"
 #include "fenestra_memory.h"
 
@@ -182,28 +182,6 @@ static void reflow_setup_rows(const FxPortHal *hal, FxNativePage *page, const Z6
     ((void (*)(void *))lay->resize_canvas)(page);
     if (lay->prepare_viewport) ((void (*)(void *))lay->prepare_viewport)(page);
     ((void (*)(void *))lay->scrollbar)(page);
-}
-
-/* Setup navigation skips the Custom Settings header on wraparound. Keep the
- * projected select/back actions, but use the monitor's stock cursor events. */
-static uintptr_t projected_events(FxZ63FeatureState *fs, uint32_t identity,
-                                  const FxNativeDescriptor *d, uint32_t link) {
-    const FxNativeEvent *src = fs->projection.handlers[link];
-    if (identity != Z63_MNP_MONITOR_IDENTITY || d->count < Z63_MNP_MONITOR_STOCK_ROWS ||
-        ((const uintptr_t *)d->events)[Z63_MNP_VIEW_ASSIST_ROW] != Z63_MNP_MONITOR_ROW88_EVENTS)
-        return (uintptr_t)src;
-    static FxNativeEvent monitor[3][FX_NATIVE_EVENTS];
-    FxNativeEvent *out = monitor[link];
-    if (!out[0].event) {
-        const FxNativeEvent *stock = (const FxNativeEvent *)(uintptr_t)Z63_MNP_MONITOR_ROW88_EVENTS;
-        memcpy(out, src, sizeof(monitor[link]));
-        for (uint32_t i = 0; i < FX_NATIVE_EVENTS && out[i].event != Z63_MNP_EV_TERMINAL; ++i) {
-            uint32_t e = (uint32_t)out[i].event;
-            if ((e == 0x2b0u || e == 0x2b1u || e == 0x2cau || e == 0x2cbu) && stock[i].event == e)
-                out[i] = stock[i];
-        }
-    }
-    return (uintptr_t)out;
 }
 
 /* The common page refresh also resets stock disabled states and check marks. */
@@ -440,9 +418,7 @@ static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t gro
                                 Z63ProjectedPage *p, const FxNativePage *base,
                                 const FxNativeDescriptor *bd, const FxNativeMenuProfile *profile,
                                 uint32_t identity, int setup, int preserve_base) {
-    uint32_t cursor = fx_native_page_row_index(&p->page);
-    uint32_t old_row = identity == Z63_MNP_MONITOR_IDENTITY && cursor >= base_n && cursor < p->descriptor.count
-        ? ((const FxNativeRow *)p->descriptor.rows)[cursor].word[6] : 0u;
+    uint32_t old_row = monitor_cursor_id(p, identity, base_n);
     if (setup && dst_rows[0].word[0] == FX_PORT_TEXT_BASE) dst_rows[0].word[4] &= ~UINT32_C(0x80);
     FxNativeRow tmpl = fs->donor_row.word[6] ? fs->donor_row : dst_rows[0];
     tmpl.word[7] = dst_rows[0].word[7];
@@ -461,14 +437,7 @@ static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t gro
     if (p->page.identity != identity) p->page = *base;
     bind_callbacks(p, base); p->descriptor = *bd;
     p->descriptor.rows = (uintptr_t)dst_rows; p->descriptor.events = (uintptr_t)dst_events;
-    /* A neighboring plugin can hide its row between visits. Keep the selected row by ID. */
-    if (old_row) {
-        uint32_t i = base_n;
-        while (i < total && dst_rows[i].word[6] != old_row) ++i;
-        if (i == total) i = base_n - 1u;
-        if ((uint16_t)p->page.tail > i) p->page.tail &= ~UINT64_C(0xffff);
-        p->page.selected = (uint16_t)(i - (uint16_t)p->page.tail);
-    }
+    restore_monitor_cursor(&p->page, old_row, dst_rows, base_n, total);
     p->descriptor.count = (uint16_t)total; p->page.descriptor = (uintptr_t)&p->descriptor;
 }
 
