@@ -112,6 +112,35 @@ class StaticGatePackTests(unittest.TestCase):
             path.write_text(json.dumps({**second, **{k: first[k] for k in keys}}), encoding="utf-8")
             self.pack("--static-gates", fail=True)
 
+    def test_static_deployment_includes_status_page_sound_and_initial_fn3_config(self):
+        self.module("burstc40", "burst_c40")
+        self.module("shutter", "shutter")
+        self.module("fn3", "fn3")
+        stage = self.folder / "PLUGINS"
+        stage.mkdir()
+        for path in self.folder.glob("*.*"):
+            if path.name != "port.bin":
+                path.rename(stage / path.name)
+        self.out = self.folder / "FENESTRA" / "BOOTPKG.BIN"
+        self.out.parent.mkdir()
+        self.out.write_bytes(b"previous")
+        args = ("--static-gates", "--dir", str(stage), "--out", str(self.out))
+        self.pack(*args, fail=True)  # Don't publish a package missing the default sound.
+        wav = Path("SHUTTER_SOUND/HAJIMI.WAV")
+        (self.folder / wav).parent.mkdir()
+        (self.folder / wav).write_bytes(b"sample")
+        raw = self.pack(*args)
+        self.assertEqual(struct.unpack_from("<I", raw, 16)[0], 3)
+        sound = self.out.parent / wav
+        config = self.out.parent / "FN3.CFG"
+        self.assertEqual(sound.read_bytes(), b"sample")
+        self.assertEqual(config.read_bytes(), b"0")
+        sound.write_bytes(b"custom")
+        config.write_bytes(b"assigned")
+        self.pack(*args)
+        self.assertEqual(sound.read_bytes(), b"custom")
+        self.assertEqual(config.read_bytes(), b"assigned")
+
     def test_legacy_keeps_trailing_cache_and_optional_manifests(self):
         path, _ = self.module("zed", "long_plugin")
         raw = self.pack()
