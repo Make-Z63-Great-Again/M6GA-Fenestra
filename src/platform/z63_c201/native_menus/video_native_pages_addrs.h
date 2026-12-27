@@ -38,9 +38,11 @@
 #define Z63_VN_TONE_EXTRA_B2            VN_U32(11828)  /* H.265 Log row 2 */
 #define Z63_VN_STOCK_PR_HQ              VN_U32(0x31b9)
 #define Z63_VN_STOCK_HV10               VN_U32(0x31ba)
+#define Z63_VN_STOCK_HV8                VN_U32(0x31bb)
 #define Z63_VN_STOCK_RAW_A              VN_U32(0x3184)
 #define Z63_VN_STOCK_RAW_B              VN_U32(0x3185)
 #define Z63_VN_FILE_SINGLE_ID           VN_U32(0x31e1) /* Single extra row (e.g. R3D NE) */
+#define Z63_VN_M3_GROUP_SINGLE          VN_U32(2)
 
 /* --- Projected row counts --- */
 #define Z63_VN_FILE_STOCK_COUNT         VN_U32(10)

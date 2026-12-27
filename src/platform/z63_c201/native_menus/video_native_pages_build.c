@@ -109,13 +109,17 @@ FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_entry(FxNativePage *p) {
     return VN_FN(Z63_VN_STOCK_FILE_ENTRY, uint64_t (*)(FxNativePage *))(p);
 }
 
-FXI_VN_HIDDEN void fxi_vn_stock_prores(const FxNativePage *page) {
+FXI_VN_HIDDEN void fxi_vn_stock_file_pick(FxNativePage **nav, int prores) {
+    if (!prores) {
+        VN_FN(Z63_VN_STOCK_FILE_PICK, void (*)(FxNativePage **))(nav);
+        return;
+    }
     /* The stock picker maps an unknown row ID to H.265 8-bit. Give it HQ. */
-    FxNativePage view = *page;
-    FxNativePage *nav = &view;
+    FxNativePage view = **nav;
+    FxNativePage *page = &view;
     view.selected = Z63_VN_FILE_DONOR_INDEX;
     view.tail = 0u;
-    VN_FN(Z63_VN_STOCK_FILE_PICK, void (*)(FxNativePage **))(&nav);
+    VN_FN(Z63_VN_STOCK_FILE_PICK, void (*)(FxNativePage **))(&page);
 }
 
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_refresh(FxNativePage *p) {
@@ -169,7 +173,7 @@ FXI_VN_HIDDEN void fxi_vn_stock_badge_draw(FxNativePage *p, const char *badge) {
     (void)p; (void)badge;
 }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_entry(FxNativePage *p) { (void)p; return 0u; }
-FXI_VN_HIDDEN void fxi_vn_stock_prores(const FxNativePage *page) { (void)page; }
+FXI_VN_HIDDEN void fxi_vn_stock_file_pick(FxNativePage **nav, int prores) { (void)nav; (void)prores; }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_refresh(FxNativePage *p) { (void)p; return 0u; }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_base(FxNativePage *p) { (void)p; return 0u; }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_active(FxNativePage *p) { (void)p; return 0u; }
@@ -289,12 +293,8 @@ FXI_VN_HIDDEN void fxi_vn_build_list(FxVideoList *v, const FxNativePage *p,
         if (!tone && e->callback == (uintptr_t)Z63_VN_STOCK_FILE_PICK)
             e->callback = pick;
     }
-    memcpy(v->log_events, v->actions, sizeof(v->log_events));
-    if (!tone) {
-        /* Only the separate single-format row takes OK to its tone page. */
-        for (unsigned i = 0u; i < Z63_VN_EVENT_COUNT; ++i)
-            if (v->log_events[i].callback == pick) v->log_events[i].next = Z63_VN_PAGE_TONE;
-    } else {
+    if (tone) {
+        memcpy(v->log_events, v->actions, sizeof(v->log_events));
         for (unsigned i = 0u; i < Z63_VN_EVENT_COUNT; ++i) {
             uint32_t ev = (uint32_t)v->log_events[i].event & 0xffffu;
             if (ev == Z63_VN_EV_RIGHT_0 || ev == Z63_VN_EV_RIGHT_1) {
@@ -308,7 +308,7 @@ FXI_VN_HIDDEN void fxi_vn_build_list(FxVideoList *v, const FxNativePage *p,
     for (unsigned i = 0u; i < d->count; ++i) {
         unsigned j = (!tone && i > donor) ? (i + 3u) : i;
         v->rows[j] = rows[i];
-        v->events[j] = (tone ? (i >= 4u) : (i == donor))
+        v->events[j] = (tone || i == donor)
             ? (uintptr_t)v->actions : events[i];
         if (tone && (i == 5u || i == 8u)) {
             v->rows[j].word[4] |= UINT32_C(0x40);
@@ -332,19 +332,25 @@ FXI_VN_HIDDEN void fxi_vn_build_list(FxVideoList *v, const FxNativePage *p,
     if (!tone) {
         unsigned j = Z63_VN_FILE_PROJ_COUNT - 1u;
         v->rows[j] = rows[donor];
+        v->rows[j].word[0] = v->rows[j].word[1] = 0u;
         v->rows[j].word[4] = (v->rows[j].word[4] & ~UINT32_C(0x221d)) | UINT32_C(0x0d);
         v->rows[j].word[6] = Z63_VN_FILE_SINGLE_ID;
-        v->events[j] = (uintptr_t)v->log_events;
+        v->events[j] = (uintptr_t)v->actions;
+        /* Both stock event families must report a confirmed return from R3D. */
+        memcpy(v->stock[0], (const void *)v->events[0], sizeof(v->actions));
+        memcpy(v->stock[1], (const void *)v->events[9], sizeof(v->actions));
+        for (unsigned k = 0u; k < 2u; ++k)
+            for (unsigned i = 0u; i < Z63_VN_EVENT_COUNT; ++i)
+                if (v->stock[k][i].callback == (uintptr_t)Z63_VN_STOCK_FILE_PICK)
+                    v->stock[k][i].callback = pick;
     }
     v->desc.count = (uint16_t)(tone ? Z63_VN_TONE_PROJ_COUNT : Z63_VN_FILE_PROJ_COUNT);
 }
 
 FXI_VN_HIDDEN void fxi_vn_bind_moves(FxVideoList *v, int tone, uintptr_t move) {
     if (!tone) {
-        memcpy(v->stock[0], (const void *)v->events[0], sizeof(v->actions));
-        memcpy(v->stock[1], (const void *)v->events[9], sizeof(v->actions));
         for (unsigned i = 0u; i < v->desc.count; ++i) {
-            if (v->events[i] != (uintptr_t)v->actions && v->events[i] != (uintptr_t)v->log_events)
+            if (v->events[i] != (uintptr_t)v->actions)
                 v->events[i] = (uintptr_t)v->stock[i >= 9u ? 1u : 0u];
         }
     }
