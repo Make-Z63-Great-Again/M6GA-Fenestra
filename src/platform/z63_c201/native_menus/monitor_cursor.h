@@ -13,11 +13,10 @@ static inline uintptr_t projected_events(FxZ63FeatureState *fs, uint32_t identit
     if (identity != Z63_MNP_MONITOR_IDENTITY || !d->events || d->count < Z63_MNP_MONITOR_STOCK_ROWS ||
         ((const uintptr_t *)d->events)[Z63_MNP_VIEW_ASSIST_ROW] != Z63_MNP_MONITOR_ROW88_EVENTS)
         return (uintptr_t)src;
-    static FxNativeEvent monitor[3][FX_NATIVE_EVENTS];
-    FxNativeEvent *out = monitor[link];
+    FxNativeEvent *out = fs->projection.monitor_handlers[link];
     if (!out[0].event) {
         const FxNativeEvent *stock = (const FxNativeEvent *)(uintptr_t)Z63_MNP_MONITOR_ROW88_EVENTS;
-        memcpy(out, src, sizeof(monitor[link]));
+        memcpy(out, src, sizeof(fs->projection.monitor_handlers[link]));
         for (uint32_t i = 0; i < FX_NATIVE_EVENTS && out[i].event != Z63_MNP_EV_TERMINAL; ++i) {
             uint32_t e = (uint32_t)out[i].event;
             if ((e == 0x2b0u || e == 0x2b1u || e == 0x2cau || e == 0x2cbu) && stock[i].event == e)
