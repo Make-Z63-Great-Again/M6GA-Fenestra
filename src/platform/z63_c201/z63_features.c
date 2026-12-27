@@ -230,6 +230,7 @@ void fx_z63_sync_text_styles(FxPortState *s) {
         static const uint8_t labels[] = {0u, 1u, 2u, 4u, 7u, 11u, 12u, 16u, 21u, 22u, 23u, 25u};
         for (uint32_t i = 0u; i < sizeof(labels); ++i) bank->fonts[FX_PORT_TEXT_BASE + labels[i]] = row;
         bank->fonts[Z63_TEXT_MASTER] = row;
+        if (bank->capacity > Z63_TEXT_PLUGIN_COUNT) bank->fonts[Z63_TEXT_PLUGIN_COUNT] = row;
         memset(bank->fonts + Z63_TEXT_CAT_PHOTO, row, Z63_TEXT_CAT_SYSTEM_T - Z63_TEXT_CAT_PHOTO + 1u);
         bank->fonts[Z63_TEXT_DEV_MODE] = row;
         bank->fonts[Z63_TEXT_RESTORE] = row;

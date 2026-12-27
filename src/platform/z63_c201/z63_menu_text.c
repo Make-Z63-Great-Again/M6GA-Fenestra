@@ -124,7 +124,7 @@ static int resolve_base_label(FxPortState *s, uint32_t off, uint32_t li,
     return 0;
 }
 
-static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
+static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li, int summary) {
     uint16_t *buf = fs->status_buf;
     if (atomic_load_explicit(&fs->gate.save_error, memory_order_acquire)) {
         uint32_t pos = append_u16(buf, 64u, 0u, li ? u"狀態: 儲存失敗 r" : u"状态: 保存失败 r");
@@ -166,6 +166,13 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
         } else if (ph == FX_OWNER_RUNNING || ph == FX_OWNER_FINISHED) {
             ++ok_n;
         }
+    }
+    if (summary) {
+        pos = append_u16(buf, 64u, 0u, li ? u"已載入模組: " : u"已加载插件: ");
+        pos = append_u32(buf, 64u, pos, ok_n);
+        pos = append_u16(buf, 64u, pos, u"/");
+        (void)append_u32(buf, 64u, pos, count);
+        return;
     }
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
         if (fs->menu2.slots[i].in_use) ++m2_n;
@@ -244,6 +251,8 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"清除本次執行的虛擬修改，恢復預設狀態。",
         u"重設啟動設定，下次開機恢復正常啟動。",
     };
+    if (off == Z63_TEXT_NATIVE_HELP - Z63_TEXT_BASE)
+        return (int)set_out(li ? u"請在原廠選單中設定。" : u"请在原厂菜单中设置。", text, bytes);
     if (off >= 50u && off < 58u)
         return (int)set_out((li ? builtin_tw : builtin_zh)[off - 50u], text, bytes);
     return 0;
@@ -256,7 +265,10 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         return (int)set_out(on ? (li ? u"擴展功能 總開關: 開啟" : u"扩展功能 总开关: 开启")
                                : (li ? u"擴展功能 總開關: 關閉" : u"扩展功能 总开关: 关闭"), text, bytes);
     }
-    if (off == 1u) { format_status(s, fs, li); return (int)set_out(fs->status_buf, text, bytes); }
+    if (off == 1u || off == Z63_TEXT_PLUGIN_COUNT - Z63_TEXT_BASE) {
+        format_status(s, fs, li, off != 1u);
+        return (int)set_out(fs->status_buf, text, bytes);
+    }
     if (off == 10u) {
         int m_on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
         int d_on = atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire) != 0u;
@@ -269,6 +281,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
     };
     if (li && off >= 2u && off <= 9u)
         return (int)set_out(cat_tw[(off - 2u) & 3u], text, bytes);
+    if (li && off == 26u) return (int)set_out(u"本頁無可用項目", text, bytes);
     if (li && off == 29u) return (int)set_out(u"通用功能", text, bytes);
     if (li && off == 30u) return (int)set_out(u"偵錯功能", text, bytes);
     if (li && off == 31u) return (int)set_out(u"其他功能", text, bytes);
@@ -282,7 +295,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         u"机型: Z6III C2.01", u"只适用于这个机型和固件版本",
         u"许可证: PolyForm NC 1.0.0", u"全文在项目的 LICENSE 文件",
         u"版权: Fenestra contributors", u"与 Nikon、RED 无关，未获其认可",
-        u"无已加载的插件", u"上一页", u"下一页",
+        u"本页暂无项目", u"上一页", u"下一页",
         u"通用功能", u"调试功能", u"其他功能"
     };
     if (off == 14u) {

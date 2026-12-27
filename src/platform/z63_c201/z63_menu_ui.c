@@ -128,6 +128,7 @@ static uint32_t m2_row_action(void *p) {
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)cur->descriptor;
     if (!d || !d->rows || idx >= d->count) return 0u;
     const FxNativeRow *rows = (const FxNativeRow *)d->rows;
+    if (rows[idx].word[1] == Z63_TEXT_NATIVE_HELP) return 0u;
     uint32_t text = rows[idx].word[0];
     (void)p;
     int c = menu_index(fs, cur);
@@ -212,7 +213,7 @@ int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *profile
                               uint32_t capacity, uint32_t *count_out) {
     (void)callbacks;
     FxZ63FeatureState *fs = fx_z63_fs(s);
-    if (!fs || capacity < 6u) return 0;
+    if (!fs || capacity < 7u) return 0;
     fs->donor_row = *profile->row;
     /* Stock Setup row[47] is the only row with bit 0x80 set, which shifts text upward. */
     fs->donor_row.word[4] &= ~UINT32_C(0x80);
@@ -223,6 +224,7 @@ int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *profile
     out[n++] = (FxNativeEntry){Z63_TEXT_CAT_FOCUS, Z63_ROW_CAT_FOCUS, 1u, 0u, (uintptr_t)fx_port_noop, Z63_PAGE_CAT_FOCUS};
     out[n++] = (FxNativeEntry){Z63_TEXT_CAT_OTHER, Z63_ROW_CAT_OTHER, 1u, 0u, (uintptr_t)fx_port_noop, Z63_PAGE_CAT_OTHER};
     out[n++] = (FxNativeEntry){Z63_TEXT_CAT_SYSTEM, Z63_ROW_CAT_SYSTEM, 1u, 0u, (uintptr_t)fx_port_noop, Z63_PAGE_CAT_SYSTEM};
+    out[n++] = (FxNativeEntry){Z63_TEXT_PLUGIN_COUNT, Z63_ROW_STATUS, 0u, 0u, (uintptr_t)fx_port_noop, profile->stay};
     *count_out = n;
     return 1;
 }
@@ -334,7 +336,7 @@ int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page) {
     FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
     uint32_t count = c == OWN_INDEX
         ? fx_z63_menu2_own_slots(fs, fs->menu2.own_page_owner, slots, Z63_MENU2_SLOTS)
-        : fx_z63_menu2_place_slots(fs, k_cats[c].place, slots, Z63_MENU2_SLOTS);
+        : fx_z63_category_slots(fs, k_cats[c].place, slots);
     uint32_t step = count > cap ? cap - 2u : cap;
     uint32_t last = count ? (count - 1u) / step : 0u;
     if (fs->menu_page[c] > last) fs->menu_page[c] = (uint8_t)last;
@@ -351,9 +353,12 @@ int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page) {
             FxZ63Menu2Slot *sl = slots[j];
             uint32_t idx = (uint32_t)(sl - fs->menu2.slots);
             text = Z63_TEXT_M2_BASE + idx * Z63_TEXT_M2_STRIDE;
-            help = row_help_text_id(fs, Z63_ROW_M2_BASE + idx);
-            if (sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) next = Z63_PAGE_OWN;
-            if (sl->control == FX_Z63_MENU2_CONTROL_LIST) next = Z63_PAGE_LIST;
+            if (sl->place != k_cats[c].place) help = Z63_TEXT_NATIVE_HELP;
+            else {
+                help = row_help_text_id(fs, Z63_ROW_M2_BASE + idx);
+                if (sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) next = Z63_PAGE_OWN;
+                if (sl->control == FX_Z63_MENU2_CONTROL_LIST) next = Z63_PAGE_LIST;
+            }
         } else if (j == end && end < count) text = Z63_TEXT_LIST_NEXT;
         else visible = !i && !count;
         menu->rows[i].word[0] = text;
@@ -474,14 +479,9 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
         if (page) *handled = 1;
         return page;
     }
-    if (id >= Z63_PAGE_CAT_PHOTO && id <= Z63_PAGE_CAT_SYSTEM) {
+    for (uint32_t c = 0u; c < OWN_INDEX; ++c) {
+        if (id != k_cats[c].page_id) continue;
         *handled = 1;
-        uint32_t c = id - Z63_PAGE_CAT_PHOTO;
-        return fs->cat_built[c] ? &fs->cat_menus[c].page : build_category_page(s, fs, c);
-    }
-    if (id == Z63_PAGE_CAT_ASSIST || id == Z63_PAGE_CAT_DEBUG || id == Z63_PAGE_CAT_OTHER) {
-        *handled = 1;
-        uint32_t c = (id == Z63_PAGE_CAT_ASSIST) ? 4u : (id == Z63_PAGE_CAT_DEBUG ? 5u : 6u);
         return fs->cat_built[c] ? &fs->cat_menus[c].page : build_category_page(s, fs, c);
     }
     if (id == Z63_PAGE_OWN) {
@@ -521,10 +521,11 @@ uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *page, uint32_t row
     }
     if (row_id >= Z63_ROW_M2_BASE && row_id < Z63_ROW_M2_BASE + FX_NATIVE_ROWS && menu_index(fs, page) >= 0) {
         const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
-        uint32_t text = ((const FxNativeRow *)d->rows)[row_id - Z63_ROW_M2_BASE].word[0];
+        const FxNativeRow *row = &((const FxNativeRow *)d->rows)[row_id - Z63_ROW_M2_BASE];
+        uint32_t text = row->word[0];
         uint32_t idx = slot_index(text);
         *enabled = text == Z63_TEXT_LIST_PREV || text == Z63_TEXT_LIST_NEXT;
-        if (idx < Z63_MENU2_SLOTS) {
+        if (idx < Z63_MENU2_SLOTS && row->word[1] != Z63_TEXT_NATIVE_HELP) {
             const FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
             *enabled = master_on && sl->in_use && sl->visible && sl->enabled &&
                        sl->control != FX_Z63_MENU2_CONTROL_STATUS;

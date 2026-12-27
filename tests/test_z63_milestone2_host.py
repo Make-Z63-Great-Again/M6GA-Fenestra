@@ -649,6 +649,8 @@ int main(void) {
     const uint16_t *txt = 0; uint32_t bytes = 0u;
     assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)Z63_TEXT_STATUS, &txt, &bytes) == 1);
     assert(u16_contains_ascii(txt, "(A2 M5)"));
+    assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_PLUGIN_COUNT, &txt, &bytes));
+    assert(u16_contains_ascii(txt, "2/2"));
 
     /* 1 faulted owner (FX_INTEGRITY=10) at slot 1, 2 menu2 slots -> (A1 F1-1 E10 M2). */
     atomic_store(&o1.phase, FX_OWNER_FAULT);
@@ -657,6 +659,8 @@ int main(void) {
     assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)Z63_TEXT_STATUS, &txt, &bytes) == 1);
     assert(u16_contains_ascii(txt, "(A1 F1-1 E10 M2)"));
     assert(!u16_contains_ascii(txt, "@"));
+    assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_PLUGIN_COUNT, &txt, &bytes));
+    assert(u16_contains_ascii(txt, "1/2"));
 
     printf("Z63 MENU2 CONCURRENCY & STATUS DIAG PASS\n");
     return 0;
