@@ -227,16 +227,12 @@ static int resolve_help_label(uint32_t off, uint32_t li,
     };
     if (off >= 32u && off < 42u)
         return (int)set_out((li ? help_tw : help_zh)[off - 32u], text, bytes);
-    static const uint16_t *const photo_nat_zh[8] = {
+    static const uint16_t *const photo_native[8] = {
         u"RAW（未裁切）", u"4:3 (24×18)", u"2.39:1", u"65:24",
-        u"SDR 模式", u"SDR 色调模式", u"JPEG", u"HEIF"
-    };
-    static const uint16_t *const photo_nat_tw[8] = {
-        u"RAW（未裁切）", u"4:3 (24×18)", u"2.39:1", u"65:24",
-        u"SDR 模式", u"SDR 色調模式", u"JPEG", u"HEIF"
+        u"SDR 模式", u"SDR 格式", u"JPEG", u"HEIF"
     };
     if (off >= 42u && off < 50u)
-        return (int)set_out((li ? photo_nat_tw : photo_nat_zh)[off - 42u], text, bytes);
+        return (int)set_out(photo_native[off - 42u], text, bytes);
     static const uint16_t *const builtin_zh[8] = {
         u"显示当前已加载的插件数量与运行状态。",
         u"查看并启用或停用存储卡中的各个插件。",

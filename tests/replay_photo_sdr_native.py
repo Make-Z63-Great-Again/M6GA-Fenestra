@@ -74,9 +74,9 @@ def install(joint):
             self.put(PAGE + 0x2000 + 80, 0xa028d8600, 8)
             self.put(S + 0x48, 1)  # menu_attached in this Alpha 5 Port
 
-        def text(self, tid):
+        def text(self, tid, language=0):
             buf = BUF + 0x2820
-            assert self.call('fx_z63_lookup_text_lang', S, 0, tid, buf, buf + 8) == 1
+            assert self.call('fx_z63_lookup_text_lang', S, language, tid, buf, buf + 8) == 1
             return bytes(self.vm.mem_read(self.get(buf, 8), self.get(buf + 8))).decode('utf-16le')
 
         def label(self, key='sdr'):
@@ -135,6 +135,9 @@ def install(joint):
             nxt = self.fire(rows, 0, ev)
             assert nxt == 0x700d, nxt
             child = self.menu(nxt)
+            header = self.get(self.get(self.current + 80, 8) + 8, 8)
+            title = self.get(header + 68)
+            assert self.text(title) == self.text(title, 9) == 'SDR 格式'
             assert [(self.text(t), i) for t, i, _ in child] == [('JPEG', 0x7f73), ('HEIF', 0x7f74)]
             callbacks = self.get(self.current + 40, 8)
             assert self.get(callbacks + 16, 8) == 0x403c32c8
