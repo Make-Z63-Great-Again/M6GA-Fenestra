@@ -313,7 +313,7 @@ void fx_z63_refresh_pending_menu(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || !atomic_exchange_explicit(&fs->menu2.dirty, 0u, memory_order_acq_rel)) return;
     FxNativePage *page = fx_port_hal()->ui.current_page();
-    if (menu_index(fs, page) >= 0) fx_port_refresh_page(s, page);
+    if (page == &fs->list_menu.page || menu_index(fs, page) >= 0) fx_port_refresh_page(s, page);
     else fx_z63_refresh_projection(s, page);
 }
 
