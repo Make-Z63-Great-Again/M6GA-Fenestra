@@ -28,7 +28,11 @@ IDLE, PREPARE, ACTIVE, FINISHING = range(4)
 
 
 @unittest.skipUnless(Uc and os.getenv('FENESTRA_Z63_ORIGINAL'), 'needs Unicorn and local original')
-class RecordingGates(unittest.TestCase):
+class RecorderReplay(unittest.TestCase):
+    @classmethod
+    def extra_hooks(cls, out):
+        return [], []
+
     @classmethod
     def setUpClass(cls):
         if not all(shutil.which(t) for t in ('clang', 'ld.lld', 'llvm-nm')):
@@ -40,14 +44,20 @@ class RecordingGates(unittest.TestCase):
             out = Path(directory)
             objs = build.compile_pie_sources(out, 'rec', [MS / 'recording_state.c', MS / 'recording_state_gates.S'],
                                              defines=('FX_CARD_PORT_INPUTS=1',))
-            _, cls.pie, cls.symbols = build.link_pie(out, 'rec', objs, 'fx_z63_recording_start_gate',
-                                                     flags=('--undefined=fx_z63_recording_snapshot',))
+            extra, symbols = cls.extra_hooks(out)
+            symbols.append('fx_z63_recording_snapshot')
+            _, cls.pie, cls.symbols = build.link_pie(out, 'rec', objs + extra, 'fx_z63_recording_start_gate',
+                                                     flags=['--undefined=' + name for name in symbols])
 
     def setUp(self):
-        self.assertFalse(self.pie['relocs'])
+        self.assertLessEqual(self.pie['total_mem_bytes'], 0xf000)
         self.cpu = u = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
-        u.mem_map(PIE, 0x3000)
+        u.mem_map(PIE, 0x10000)
         u.mem_write(PIE, self.pie['image'])
+        for offset in self.pie['relocs']:  # service descriptors contain pointers to their handlers
+            value, = struct.unpack_from('<Q', self.pie['image'], offset)
+            self.assertLess(value, self.pie['total_mem_bytes'])
+            u.mem_write(PIE + offset, struct.pack('<Q', PIE + value))
         u.mem_map(STACK - 0x8000, 0x10000)
         u.reg_write(SP, STACK)
         for page in (0xa0331b000, 0xa03325000, 0xa048bb000, 0xa048c2000, 0xa048c3000):
@@ -67,10 +77,10 @@ class RecordingGates(unittest.TestCase):
             u.mem_write(site, build.branch(site, PIE + self.symbols[row['symbol']][0], True))
         self.assertEqual(len(self.targets), 8)
 
-    def run_to(self, start, end):
+    def run_to(self, start, end, count=400):
         # A previous run may have translated through this run's stop address.
         self.cpu.ctl_flush_tb()
-        self.cpu.emu_start(start, end, count=400)
+        self.cpu.emu_start(start, end, count=count)
         self.assertEqual(self.cpu.reg_read(PC), end)
 
     def snapshot(self):
@@ -145,6 +155,12 @@ class RecordingGates(unittest.TestCase):
         self.cpu.reg_write(X0 + 21, state)
         self.run_to(0x4075691c, 0x40756924)
         self.gate(0x40756924, (state, STACK + 0x4c), during)
+
+
+class RecordingGates(RecorderReplay):
+    def setUp(self):
+        self.assertFalse(self.pie['relocs'])
+        super().setUp()
 
     def test_writer_ack_and_final_stop(self):
         for prores in (False, True):

@@ -87,9 +87,9 @@ static bool image_as_expected(void) {
 
 static RwprFieldState field_state(void) {
     if (!RWPR_WRITER_FACTS_VERIFIED) return RWPR_FIELD_STOCK;
+    if (!fw_view(RWPR_ENCODER_GRADE_FIELD, sizeof(uint32_t))) return RWPR_FIELD_FOREIGN;
     uint32_t now = rw_read32(RWPR_ENCODER_GRADE_FIELD);
-    /* Above the 422 range is what a stock ProRes RAW recording leaves behind (4). */
-    if (now == RWPR_ENCODER_GRADE_STOCK || now > RWPR_ENCODER_422_MAX) return RWPR_FIELD_STOCK;
+    if (now == RWPR_ENCODER_GRADE_STOCK || now == 4u || now == 5u) return RWPR_FIELD_STOCK;
     return now == atomic_load_explicit(&field_value, memory_order_acquire) ? RWPR_FIELD_OWN : RWPR_FIELD_FOREIGN;
 }
 /* May files of this recording carry its grade? The first call per recording
@@ -98,7 +98,10 @@ static RwprFieldState field_state(void) {
 static bool encoder_kept_grade(const RwprChoice *choice) {
     uint32_t v = atomic_load_explicit(verdict_of(choice), memory_order_acquire);
     if (v == tag(choice->start, VERDICT_PENDING)) {
-        bool kept = rw_read32(RWPR_ENCODER_GRADE_COPY) == choice->row.encoder_value;
+        const volatile uint8_t *dispatch = fw_view(RWPR_DISPATCH_GRADE, 1u);
+        bool kept = dispatch && *dispatch == choice->row.encoder_value &&
+                    fw_view(RWPR_ENCODER_GRADE_COPY, sizeof(uint32_t)) &&
+                    rw_read32(RWPR_ENCODER_GRADE_COPY) == choice->row.encoder_value;
         uint32_t decided = tag(choice->start, kept ? VERDICT_KEPT : VERDICT_LOST);
         if (atomic_compare_exchange_strong(verdict_of(choice), &v, decided)) {
             v = decided;
@@ -117,7 +120,16 @@ static void put_field_back(void) {
     uint32_t before = atomic_load(&starts);
     atomic_store(&restoring, 1u);
     if (idle() && atomic_load(&starts) == before) {
-        if (field_state() == RWPR_FIELD_OWN) rw_write32(RWPR_ENCODER_GRADE_FIELD, RWPR_ENCODER_GRADE_STOCK);
+        uint32_t ours = atomic_load(&field_value);
+        if (ours) {
+            if (!fw_view(RWPR_ENCODER_GRADE_FIELD, sizeof ours) || !fw_writable(RWPR_ENCODER_GRADE_FIELD, sizeof ours)) {
+                atomic_store(&failed, 1u);
+                atomic_store(&restoring, 0u);
+                return;
+            }
+            _Atomic uint32_t *field = rw_at(RWPR_ENCODER_GRADE_FIELD, sizeof ours);
+            (void)atomic_compare_exchange_strong(field, &ours, RWPR_ENCODER_GRADE_STOCK);
+        }
         atomic_store(&field_value, 0u);
     }
     atomic_store(&restoring, 0u);
@@ -128,12 +140,16 @@ static void put_field_back(void) {
 FxResult rwpr_writer_precheck(void) {
     if (!RWPR_WRITER_FACTS_VERIFIED || !fx_z63_service_master_allowed() || !video_recorder_ready())
         return FX_CAPABILITY;
-    if (!image_as_expected() || field_state() == RWPR_FIELD_FOREIGN) return FX_INTEGRITY;
+    if (!image_as_expected() || !fw_writable(RWPR_ENCODER_GRADE_FIELD, sizeof(uint32_t)) ||
+        !fw_view(RWPR_DISPATCH_GRADE, 1u) ||
+        !fw_view(RWPR_ENCODER_GRADE_COPY, sizeof(uint32_t)) || field_state() == RWPR_FIELD_FOREIGN)
+        return FX_INTEGRITY;
     return atomic_load(&failed) ? FX_STATE : FX_OK;
 }
 
 FxResult rwpr_writer_enable(const RwprPolicyRecord *policy, uint32_t grade) {
-    if (!rwpr_policy_valid(policy) || !rwpr_policy_offers(policy, grade)) return FX_ARGUMENT;
+    if (!rwpr_policy_valid(policy) || !rwpr_policy_offers(policy, grade) ||
+        policy->row[grade].encoder_value != grade) return FX_ARGUMENT;
     if (grade == RWPR_HQ) return rwpr_writer_disable();
     if (!idle()) return FX_BUSY;
     FxResult r = rwpr_writer_precheck();
@@ -163,6 +179,10 @@ RwprWriterState rwpr_writer_state(void) {
     RwprChoice selected;
     snapshot(&selection, &selected);
     bool ready = rwpr_writer_precheck() == FX_OK;
+    if (!ready && selected.grade != RWPR_HQ) {
+        selected = (RwprChoice){0};
+        publish(&selection, &selected);
+    }
     return (RwprWriterState){.ready = ready, .active = ready && selected.grade != RWPR_HQ,
                              .grade = selected.grade, .field = field_state()};
 }
@@ -178,15 +198,19 @@ void rwpr_on_encoder_start(RwRegs *regs) {
     RwprChoice choice = {0};
     atomic_thread_fence(memory_order_seq_cst);
     const uint32_t session = fx_z63_recording_preset_session();
-    if (stock_hq && session && rwpr_port_can_start()) snapshot(&selection, &choice);
-    if (choice.grade != RWPR_HQ && (rwpr_writer_precheck() != FX_OK || session != fx_z63_recording_preset_session()))
-        choice = (RwprChoice){0};
+    if (stock_hq && session) snapshot(&selection, &choice);
+    if (choice.grade != RWPR_HQ) {
+        if (rwpr_writer_precheck() != FX_OK) atomic_store(&failed, 1u);
+        if (atomic_load(&failed) || !rwpr_port_can_start() || session != fx_z63_recording_preset_session())
+            choice = (RwprChoice){0};
+    }
     if (choice.grade != RWPR_HQ) {
         choice.session = session;
         choice.start = atomic_fetch_add(&starts, 1u) + 1u;
         if (atomic_load(&restoring)) choice = (RwprChoice){0};
     }
     if (choice.grade == RWPR_HQ) {
+        atomic_store(&field_value, 0u); /* the displaced store now belongs to stock */
         publish(&recording, &choice);           /* also ends the previous recording's grade */
         return;
     }
@@ -203,14 +227,24 @@ uint32_t rwpr_on_describe(uint64_t object) {
     const uint32_t session = fx_z63_recording_session();
     RwprChoice choice;
     snapshot(&recording, &choice);
-    if (choice.grade == RWPR_HQ || (session && session != choice.session))
+    if (!session || session != choice.session || choice.grade == RWPR_HQ)
         return stock_prores422_describe(object);
-    uint64_t to = rw_read64(object + RWPR_DESCRIBE_BUFFER);
     uint32_t result = stock_prores422_describe(object);
-    if (!encoder_kept_grade(&choice)) return result;
-    if (!fw_view(to, sizeof(RwprVideoDescription)) || !fw_writable(to, sizeof(RwprVideoDescription)) ||
-        rwpr_relabel(rw_at(to, sizeof(RwprVideoDescription)), choice.row.format, choice.row.compressor) != RWPR_RELABEL_DONE)
+    /* Only the complete stock path returns success or the final size warning. */
+    if (session != fx_z63_recording_session()) return result;
+    if (result != 0u && result != 8u) {
         atomic_store(&failed, 1u);
+        return result;
+    }
+    if (!encoder_kept_grade(&choice)) return result;
+    uint64_t to = rw_read64(object + RWPR_DESCRIBE_BUFFER);
+    if (!fw_view(to, sizeof(RwprVideoDescription)) || !fw_writable(to, sizeof(RwprVideoDescription)) ||
+        rwpr_relabel(rw_at(to, sizeof(RwprVideoDescription)), choice.row.format, choice.row.compressor) != RWPR_RELABEL_DONE) {
+        atomic_store(&failed, 1u);
+    } else {
+        /* The stock copy already cleaned its lines before we changed the description. */
+        fw_flush(to, sizeof(RwprVideoDescription));
+    }
     return result;
 }
 
@@ -220,7 +254,7 @@ uint64_t rwpr_current_rate(uint64_t stock) {
     RwprChoice choice;
     if (phase == RWPR_PHASE_RECORDING || phase == RWPR_PHASE_FINISHING) {
         snapshot(&recording, &choice);
-        if (verdict_is(&choice, VERDICT_LOST)) return stock;
+        if (choice.session != fx_z63_recording_session() || verdict_is(&choice, VERDICT_LOST)) return stock;
     } else {
         if (rwpr_writer_precheck() != FX_OK) return stock;
         snapshot(&selection, &choice);

@@ -64,6 +64,8 @@
 /* PC [medium to high]: the encoder takes the grade from this copy (0x40CB42F8).
  * Cleared when the encoder stops or is initialised, not when the grade is taken. */
 #define RWPR_ENCODER_GRADE_COPY   0xA030585A0
+/* The encoder normalizes its start copy before both frame dispatchers read this byte. */
+#define RWPR_DISPATCH_GRADE       0xA03059CEC
 
 /* ---- ProRes 422 MOV video description ---- */
 #define RWPR_DESCRIBE_FUNCTION    0x40CEFC9C  /* spec and PC */
