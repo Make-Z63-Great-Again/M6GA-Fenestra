@@ -142,6 +142,11 @@ uint32_t test_card_dir_close(int32_t fd);
 '''
 
 MAIN_TEST = r'''
+FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return 0; }
+void fx_port_worker_park(FxPortModuleWorker *w, int paused) { (void)w; (void)paused; }
+FxResult fx_port_start_deferred(FxPortState *s, uint32_t i, uint32_t t, FxDemandCheck v) {
+    (void)s; (void)i; (void)t; (void)v; return FX_CAPABILITY;
+}
 int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open(p, f, a); }
 uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
 uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
