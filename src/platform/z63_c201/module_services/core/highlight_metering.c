@@ -31,7 +31,11 @@ FxResult fx_highlight_call(FxPlatformOwner *owner, uint32_t op, const FxServiceR
         if (q->bytes != sizeof(set)) return FX_ARGUMENT;
         memcpy(&set, q->data, sizeof(set));
         if (set.reserved || set.extra > status.extra_max || set.extra < -status.extra_max) return FX_ARGUMENT;
-        if (status.reason != HIGHLIGHT_READY) return FX_STATE;
+        if (status.reason != HIGHLIGHT_READY) {
+            /* A missing route must not leave an old offset on the remaining routes. */
+            if (!set.extra) fx_highlight_stop();
+            return FX_STATE;
+        }
         atomic_store_explicit(&extra, set.extra, memory_order_release);
     } else if (op != HIGHLIGHT_STATUS || q->bytes) return FX_ARGUMENT;
     status.extra = atomic_load_explicit(&extra, memory_order_acquire);

@@ -24,8 +24,12 @@ int fx_grid_is_extension(uint32_t mode, uint32_t value)
 
 void fx_grid_select_from_menu(uint32_t mode, uint32_t value)
 {
-    if (mode > 1u || value >= GRID_COUNT) return;
-    atomic_store_explicit(mode ? &video_sel : &photo_sel, value, memory_order_release);
+    if (mode > 1u || value >= GRID_COUNT || !fx_grid_is_unlocked()) return;
+    _Atomic uint32_t *sel = mode ? &video_sel : &photo_sel;
+    uint32_t previous = atomic_load_explicit(sel, memory_order_acquire);
+    /* A late menu callback must not undo STOP's GRID_OFF. */
+    if (previous < GRID_COUNT)
+        (void)atomic_compare_exchange_strong_explicit(sel, &previous, value, memory_order_release, memory_order_relaxed);
 }
 
 int fx_grid_override(uint32_t mode, uint32_t *out_value)
