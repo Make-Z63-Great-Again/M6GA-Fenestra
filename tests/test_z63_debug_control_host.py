@@ -28,7 +28,8 @@ STUB_PROFILE = r'''
 #define FX_PORT_CARD_RENAME 0x1005u
 #define FX_PORT_CARD_DIR_OPEN 0x1006u
 #define FX_PORT_CARD_DIR_NEXT 0x1007u
-#define FX_PORT_CARD_DIR_CLOSE 0x1008u
+uint32_t test_card_dir_close(int32_t fd);
+#define FX_PORT_CARD_DIR_CLOSE ((uintptr_t)test_card_dir_close)
 #define FX_PORT_CARD_SEEK64 0x1009u
 #define FX_TARGET_BOOT_FLAG_PATH "A:\\FENESTRA\\B_236BBD.FLG"
 #define FX_TARGET_STARTUP_SLOT0_PATH "A:\\FENESTRA\\S_236BBD.0"
@@ -184,24 +185,45 @@ int fx_z63_test_raw_rename(const char *from, const char *to) {
     strncpy(g_files[i].name, to, sizeof(g_files[i].name) - 1u); return 0;
 }
 int fx_z63_test_raw_mkdir(const char *rel) { return alloc_file(rel, 1) >= 0 ? 0 : -1; }
-int fx_z63_test_raw_dir(const char *dir, uint32_t idx, char *name, uint32_t cap, uint64_t *size, uint32_t *is_dir) {
-    uint32_t dlen = dir ? (uint32_t)strlen(dir) : 0u, seen = 0u;
-    for (int i = 0; i < 16; ++i) {
-        if (!g_files[i].used) continue;
-        const char *n = g_files[i].name;
-        if (dlen && (strncmp(n, dir, dlen) != 0 || n[dlen] != '/')) continue;
-        const char *rest = dlen ? n + dlen + 1u : n;
-        if (strchr(rest, '/')) continue;
-        if (seen == idx) {
-            strncpy(name, rest, cap - 1u); name[cap - 1u] = '\0';
-            *size = g_files[i].is_dir ? 0u : g_files[i].size;
-            *is_dir = (uint32_t)g_files[i].is_dir;
-            return 0;
-        }
-        ++seen;
-    }
-    return -1;
+static unsigned dir_index;
+static int empty_dir;
+
+uint32_t fx_port_shim_test_dir_open(const char *path, int32_t *fd) {
+    empty_dir = strcmp(path, "A:\\FENESTRA\\EMPTY") == 0;
+    assert(empty_dir || strcmp(path, "A:\\FENESTRA") == 0);
+    dir_index = 0;
+    *fd = 10;
+    return 0;
 }
+
+uint32_t fx_port_shim_test_dir_next(int32_t fd, void *data) {
+    assert(fd == 10);
+    uint8_t *raw = data;
+    const unsigned idx = dir_index++;
+    if (idx == 0) {
+        memcpy(raw, ".", 2);
+        raw[0x20e] = 0x10u;
+    } else if (empty_dir || idx > 13) {
+        return 0x80000030u;
+    } else if (idx == 1) {
+        /* SFN-only and a size whose high word is nonzero. */
+        memcpy(raw, "BOOTREC.TXT", 12);
+        raw[0x20e] = 0x20u;
+        raw[0x218] = 7u;
+        raw[0x21c] = 1u;
+    } else if (idx == 2) {
+        static const uint16_t lfn[] = u"LogsArchive";
+        memcpy(raw + 14, lfn, sizeof(lfn));
+        raw[0x20e] = 0x10u;
+    } else {
+        snprintf((char *)raw, 13, "PAGE%02u.TXT", idx);
+        raw[0x20e] = 0x20u;
+        raw[0x218] = (uint8_t)idx;
+    }
+    return 0;
+}
+
+uint32_t test_card_dir_close(int32_t fd) { assert(fd == 10); return 0; }
 
 int fx_port_menu_ptp_active(void) { return 1; }
 FxPortState *fx_port_state(void) { return &g_port; }
@@ -329,8 +351,23 @@ int main(void) {
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_STAT, 0, 0, 0, "HI.TXT", 6u, &rep) == FX_Z63_DEBUG_OK);
     assert(rep.data[0] == 5u && rep.data[8] == 1u);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_DIR, 0, 0, 0, "", 0, &rep) == FX_Z63_DEBUG_OK);
-    FxZ63DebugRawDirPage dp; memcpy(&dp, rep.data, sizeof(dp));
-    assert(dp.total == 1u && dp.count == 1u && strcmp(dp.entries[0].name, "HI.TXT") == 0);
+    assert(rep.bytes == 712u);
+    FxZ63DebugRawDirPage dp;
+    memcpy(&dp, rep.data, rep.bytes);
+    assert(dp.total == 13u && dp.count == 11u);
+    assert(strcmp(dp.entries[0].name, "bootrec.txt") == 0);
+    assert(dp.entries[0].flags == 0u && dp.entries[0].size == UINT64_C(0x100000007));
+    assert(strcmp(dp.entries[1].name, "logsarchive") == 0);
+    assert(dp.entries[1].flags == 1u && dp.entries[1].size == 0u);
+
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_DIR, 11, 0, 0, "", 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(rep.bytes == 136u); /* 8-byte header and two 64-byte entries. */
+    memcpy(&dp, rep.data, rep.bytes);
+    assert(dp.total == 13u && dp.count == 2u);
+    assert(strcmp(dp.entries[0].name, "page12.txt") == 0 && dp.entries[0].size == 12u);
+
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_DIR, 0, 0, 0, "EMPTY", 5, &rep) == FX_Z63_DEBUG_OK);
+    assert(rep.bytes == 8u && fx_ptp_get64(rep.data) == 0u);
 
     /* 6. Remote key & UI goto check 20 stock words; UI tap fails closed. */
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_REMOTE_KEY, FX_Z63_DEBUG_KEY_OK, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
@@ -502,7 +539,7 @@ class Z63DebugControlHostTests(unittest.TestCase):
             src.write_text(HARNESS, encoding="utf-8")
             exe = tdir / ("harness.exe" if os.name == "nt" else "harness")
             cmd = [
-                cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-DFX_Z63_SHUTDOWN_CLEANUP=1",
+                cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-DFX_Z63_SHUTDOWN_CLEANUP=1", "-DFX_PORT_SHIM_TEST",
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 f"-I{tdir}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src/platform/common'}",
                 f"-I{ROOT / 'src/platform/z63_c201'}",
