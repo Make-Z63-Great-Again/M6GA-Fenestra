@@ -65,8 +65,8 @@ static uint32_t set(void *ctx, uint32_t key, uint32_t value) {
     return 1;
 }
 
-enum { CFG = 1, NEW, BAK };
-static struct { uint8_t data[64]; uint32_t len, pos; } files[4];
+enum { CFG = 1, NEW, BAK, GATE };
+static struct { uint8_t data[64]; uint32_t len, pos; } files[GATE + 1];
 static int opened;
 static unsigned opens, closes, revoked;
 static void flag(char value) { files[CFG].data[0] = (uint8_t)value; files[CFG].len = 1; }
@@ -75,6 +75,7 @@ static void record(const Fn3PolicyCfg *cfg) {
 }
 static void io_check(void) { assert(ready && mounted && !fx_port_media_lost); ++io; }
 static int file(const char *path) {
+    if (!strcmp(path, "B:\\FENESTRA\\GATE.CFG")) return GATE;
     if (!strcmp(path, "B:\\FENESTRA\\FN3.CFG")) return CFG;
     if (!strcmp(path, "B:\\FENESTRA\\FN3.NEW")) return NEW;
     assert(!strcmp(path, "B:\\FENESTRA\\FN3.BAK")); return BAK;
@@ -93,7 +94,7 @@ uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
     if (fault == READ_FAIL && files[fd].pos) return 1;
     uint32_t got = files[fd].len - files[fd].pos;
     if (got > n) got = n;
-    if (got > 5) got = 5;
+    if (fd != GATE && got > 5) got = 5;
     memcpy(buf, files[fd].data + files[fd].pos, got);
     if (fd == NEW && fault == VERIFY && got) ((uint8_t *)buf)[0] ^= 1u;
     files[fd].pos += got; *done = got; return 0;
@@ -492,7 +493,8 @@ static void check_sequences(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc >= 2) {
+    int restored = argc == 2 && !strcmp(argv[1], "--restored");
+    if (argc >= 2 && !restored) {
         trace = fopen(argv[1], "wb");
         assert(trace);
     }
@@ -504,6 +506,30 @@ int main(int argc, char **argv) {
     FxZ63Fn3Ops ops = {.setting_get = get, .setting_set = set};
     fx_z63_fn3_set_ops(&ops);
     assert(!fx_z63_gate_lookup_code(fs, "fn3.gate"));
+    if (restored) {
+        uint8_t row[384] = "fn3";
+        strcpy((char *)row + 16, "org.m6ga.fn3"); strcpy((char *)row + 48, "fn3");
+        row[80] = FX_Z63_MENU_PLACE_CAT_ASSIST;
+        ready = 1;
+        assert(!fx_z63_gate_record_encode(1, Z63_GATE_DEFAULT_MASK | (UINT64_C(1) << 44), files[GATE].data));
+        files[GATE].len = Z63_GATE_RECORD_BYTES;
+        fx_z63_gate_boot_from_card(fx_port_state());
+        uint64_t launch = 0;
+        assert(fx_z63_install_switches(fx_port_state(), row, 1, &launch) == FX_OK && launch == 1);
+        Fn3PolicyCfg assignment;
+        fn3_cfg_build(&assignment, 1, 1, (const uint32_t[]){4, 0, 0});
+        record(&assignment);
+        run(80);
+#ifdef FN3_TEST_NO_SITES
+        assert(!writes && failures);
+#else
+        assert(!failures && fx_z63_fn3_report_slot()[0] && settings[0] == 4);
+        toggle(0); run(32);
+        assert(settings[0] == 9);
+#endif
+        check_off();
+        return 0;
+    }
     run(32);
     check_status(u"未开启");
     assert(fx_z63_gate_lookup_code(fs, "fn3.gate") != Z63_MENU2_GATE_BASE + Z63_GATE_NRAW_OPENGATE_INDEX);

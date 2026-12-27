@@ -7,30 +7,10 @@
 #include "native_menus/photo_sdr_slot.h"
 #include "fenestra_memory.h"
 
-#define Z63_MENU2_SUPPORTED_PLACES ( \
-    (1u << FX_Z63_MENU_PLACE_CAT_PHOTO) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_VIDEO) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_FOCUS) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_SYSTEM) | \
-    (1u << FX_Z63_MENU_PLACE_OWN_PAGE) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_SETUP) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST) | \
-    (1u << FX_Z63_MENU_PLACE_RETIRED_12) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_AF_ROW) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_ASSIST) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_DEBUG) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_OTHER))
-
 static int place_ok(const FxZ63Menu2Row *row) {
     uint32_t place = row->place;
+    if (place == FX_Z63_MENU_PLACE_NATIVE_RELEASE)
+        return row->control == FX_Z63_MENU2_CONTROL_SUBPAGE && id_eq(row->id, "burstc40.page");
     if (id_eq(row->id, "phototls.sdr"))
         return place == FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE &&
                row->control == FX_Z63_MENU2_CONTROL_CHOICE && row->option_count == 2u && row->value <= 1u;
@@ -86,6 +66,10 @@ void fx_z63_menu_svc_free(FxZ63FeatureState *fs) {
     if (!fs) return;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
         if (fs->menu2.slots[i].in_use) free_slot(fs, i);
+    if (fs->release_storage) {
+        fx_port_release(fs->release_storage);
+        fs->release_storage = 0;
+    }
     for (uint32_t i = 0u; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
         struct Z63DynamicPage *page = atomic_exchange(&fs->projection.dynamic[i], 0);
         if (page) fx_port_release(page);
@@ -94,6 +78,8 @@ void fx_z63_menu_svc_free(FxZ63FeatureState *fs) {
 
 void fx_z63_menu2_push_event_locked(FxZ63Menu2Slot *slot, uint32_t event, uint32_t value) {
     if (!fx_z63_photo_event_locked(slot, value)) return;
+    /* A newer OFF must cancel an ON the WLM hasn't consumed yet. */
+    if (slot->preference_bit && !value) slot->event_head = slot->event_count = 0u;
     uint32_t pos = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
     if (slot->event_count == Z63_MENU2_EVENTS)
         slot->event_head = (slot->event_head + 1u) % Z63_MENU2_EVENTS;
@@ -214,9 +200,16 @@ int fx_z63_menu2_gate(FxZ63FeatureState *fs, uint32_t code, const int *set) {
 int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs) {
     if (!menu2_lock(&fs->menu2, 200u)) return Z63_GATE_ERR_STATE;
     memset(fs->menu2.gate_live, 0, sizeof(fs->menu2.gate_live));
+    fs->gate.restore_mask = 0u;
     atomic_store(&fs->gate.next_mask, 0u);
     for (uint32_t i = 0; i < fs->menu2.catalog_count; ++i)
         fs->menu2.slots[i].value = fs->menu2.boot_bits[i] == 31u;
+    for (uint32_t i = fs->menu2.catalog_count; i < Z63_MENU2_SLOTS; ++i) {
+        FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
+        if (!sl->preference_bit) continue;
+        sl->value = 0u;
+        fx_z63_menu2_push_event_locked(sl, FX_Z63_MENU2_CONTROL_TOGGLE, 0u);
+    }
     atomic_store(&fs->menu2.dirty, 1u);
     menu2_unlock(&fs->menu2);
     return Z63_GATE_OK;
@@ -291,6 +284,7 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     if (fx_z63_gate_builtin_row(cat_code)) sl->visible = 0u;
     bind_switch(&fs->menu2, (uint32_t)idx, sl->visible);
     memcpy(sl->id, row.id, sizeof(sl->id));
+    restore_switch(fs, sl);
     memcpy(sl->title[0], row.title_zh, sizeof(row.title_zh));
     memcpy(sl->title[1], row.title_en, sizeof(row.title_en));
     memcpy(sl->help[0], row.help_zh, sizeof(row.help_zh));
@@ -332,6 +326,7 @@ static FxResult menu2_update(FxZ63FeatureState *fs, uint64_t token,
     }
     if (fx_z63_gate_builtin_row(sl->gate_code)) upd.visible = 0u;
     bind_switch(&fs->menu2, upd.handle - 1u, upd.visible);
+    if (sl->preference_bit && sl->event_count) upd.value = sl->value;
     if (sdr) {
         if (!upd.visible || !upd.enabled) {
             sl->event_head = sl->event_count = 0u;

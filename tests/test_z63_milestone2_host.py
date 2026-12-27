@@ -312,6 +312,111 @@ static void test_gate(void) {
     fx_z63_gate_boot_from_card(&g_port);
 }
 
+static uint32_t register_switch(FxPlatformOwner *owner, const char *id, uint32_t place) {
+    uint64_t cookie = 1;
+    FxZ63Menu2Row row = {.size = sizeof(row), .version = FX_Z63_MENU2_VERSION, .place = place,
+        .control = FX_Z63_MENU2_CONTROL_TOGGLE, .visible = 1, .enabled = 1};
+    strcpy(row.id, id);
+    FxServiceRequest q = {.bytes = sizeof(row)};
+    FxServiceReply a = {0};
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+    memcpy(q.data, &row, sizeof(row));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, owner, 99, &cookie, &q, &a) == FX_OK);
+    return (uint32_t)a.value[0];
+}
+
+static int poll_switch(FxPlatformOwner *owner, uint32_t h) {
+    uint64_t cookie = 1;
+    FxServiceRequest q = {.bytes = 8};
+    FxServiceReply a = {0};
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_EVENT;
+    memcpy(q.data, &h, sizeof(h));
+    FxResult rc = fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, owner, 99, &cookie, &q, &a);
+    if (rc == FX_EMPTY) return -1;
+    FxZ63Menu2Event ev;
+    assert(rc == FX_OK && a.bytes == sizeof(ev));
+    memcpy(&ev, a.data, sizeof(ev));
+    assert(ev.handle == h && ev.event == FX_Z63_MENU2_CONTROL_TOGGLE);
+    return (int)ev.value;
+}
+
+static void test_switch_restart(void) {
+    static const struct { const char *stem, *key, *id; uint32_t place, bit; } cases[] = {
+        {"fn3", "fn3", "fn3.gate", FX_Z63_MENU_PLACE_CAT_ASSIST, 44},
+        {"vidrate", "vidrate", "vidrate.gate", FX_Z63_MENU_PLACE_CAT_VIDEO, 52},
+        {"desq", "desqueeze", "desq.gate", FX_Z63_MENU_PLACE_CAT_VIDEO, 42},
+    };
+    FxPlatformOwner owner = {.owner = 1, .generation = 1};
+    for (unsigned catalog = 0; catalog <= 1; ++catalog) for (unsigned i = 0; i < 3; ++i) {
+        uint8_t row[384] = {0};
+        strcpy((char *)row, cases[i].stem);
+        snprintf((char *)row + 16, 32, "org.m6ga.%s", cases[i].key);
+        strcpy((char *)row + 48, cases[i].key);
+        memcpy(row + 80, &cases[i].place, 4);
+        strcpy(g_port.boot_rows[0].id, cases[i].stem);
+        uint64_t launch = 0;
+        g_mock_file_len = 0;
+        for (unsigned boot = 0; boot < 3; ++boot) {
+            fx_z63_menu_svc_init(&g_fs);
+            fx_z63_gate_init(&g_fs);
+            fx_z63_gate_boot_from_card(&g_port);
+            if (catalog) {
+                assert(fx_z63_install_switches(&g_port, row, 1, &launch) == FX_OK);
+                assert(launch == (boot == 1));
+            }
+            uint32_t slot = 0;
+            if (launch || !catalog) {
+                uint32_t h = register_switch(&owner, cases[i].id, cases[i].place);
+                slot = h - 1;
+                if (cases[i].bit == 42 && boot == 1) {
+                    /* Desqueeze publishes its initial OFF before polling the switch. */
+                    FxZ63Menu2Update upd = {.handle = h, .visible = 1, .enabled = 1};
+                    FxServiceRequest q = {.bytes = sizeof(upd)};
+                    FxServiceReply a = {0};
+                    uint64_t cookie = 1;
+                    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UPDATE;
+                    memcpy(q.data, &upd, sizeof(upd));
+                    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner, 99, &cookie, &q, &a) == FX_OK);
+                }
+                assert(g_fs.menu2.slots[slot].value == (boot == 1));
+                assert(!fx_z63_gate_get_feature(&g_fs, g_fs.menu2.slots[slot].gate_code));
+                if (boot == 1) assert(poll_switch(&owner, h) == 1);
+                assert(poll_switch(&owner, h) == -1);
+            }
+            if (boot == 2) break;
+            assert(fx_z63_toggle_locked(&g_fs, slot) && g_fs.gate.dirty);
+            assert(!fx_z63_gate_save_to_card(&g_port));
+            int master; uint64_t mask;
+            assert(!fx_z63_gate_record_decode(g_mock_file, g_mock_file_len, &master, &mask));
+            assert(master && mask == (Z63_GATE_DEFAULT_MASK | ((uint64_t)!boot << cases[i].bit)));
+        }
+    }
+}
+
+static void test_switch_override(void) {
+    FxPlatformOwner owner = {.owner = 1, .generation = 1};
+    uint64_t cookie = 1;
+    const uint64_t fn3 = UINT64_C(1) << 44;
+    assert(!fx_z63_gate_record_encode(1, Z63_GATE_DEFAULT_MASK | fn3, g_mock_file));
+    g_mock_file_len = Z63_GATE_RECORD_BYTES;
+    for (unsigned reset = 0; reset < 2; ++reset) {
+        fx_z63_menu_svc_init(&g_fs);
+        fx_z63_gate_init(&g_fs);
+        fx_z63_gate_boot_from_card(&g_port);
+        strcpy(g_port.boot_rows[0].id, "fn3");
+        uint32_t h = register_switch(&owner, "fn3.gate", FX_Z63_MENU_PLACE_CAT_ASSIST);
+        assert(g_fs.menu2.slots[h - 1].value);
+        /* OFF before the WLM's first poll must supersede the saved ON. */
+        if (reset) assert(!fx_z63_gate_restore_factory(&g_port));
+        else assert(fx_z63_toggle_locked(&g_fs, h - 1));
+        assert(poll_switch(&owner, h) == 0 && poll_switch(&owner, h) == -1);
+        assert(!g_fs.menu2.slots[h - 1].value);
+        assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &owner, 99, &cookie, 0, 0) == FX_OK);
+        h = register_switch(&owner, "fn3.gate", FX_Z63_MENU_PLACE_CAT_ASSIST);
+        assert(poll_switch(&owner, h) == -1);
+    }
+}
+
 static void test_menu2(void) {
     fx_z63_menu_svc_init(&g_fs);
     uint64_t cookie = 0u;
@@ -326,6 +431,8 @@ static void test_menu2(void) {
     assert((a.value[0] & (1u << FX_Z63_MENU_PLACE_CAT_SYSTEM)) != 0u);
     assert((a.value[0] & (1u << FX_Z63_MENU_PLACE_CAT_ASSIST)) != 0u);
     assert((a.value[0] & (1u << FX_Z63_MENU_PLACE_CAT_DEBUG)) != 0u);
+
+    assert((a.value[0] & (1u << FX_Z63_MENU_PLACE_NATIVE_RELEASE)) != 0u);
 
     /* REGISTER 488 B */
     FxZ63Menu2Row row;
@@ -513,6 +620,20 @@ static void test_menu2(void) {
     memcpy(q.data, &r_extra, sizeof(r_extra));
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
 
+    /* The dedicated release slot is a page link, never a stock-speed toggle. */
+    r_extra.place = FX_Z63_MENU_PLACE_NATIVE_RELEASE;
+    r_extra.control = FX_Z63_MENU2_CONTROL_SUBPAGE;
+    memcpy(q.data, &r_extra, sizeof(r_extra));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_ARGUMENT);
+    strcpy(r_extra.id, "burstc40.page");
+    r_extra.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    memcpy(q.data, &r_extra, sizeof(r_extra));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_ARGUMENT);
+    r_extra.control = FX_Z63_MENU2_CONTROL_SUBPAGE;
+    memcpy(q.data, &r_extra, sizeof(r_extra));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+    assert(g_fs.menu2.slots[a.value[0]-1u].place == FX_Z63_MENU_PLACE_NATIVE_RELEASE);
+
     /* DETACH cleans up slots & frees list buffer */
     assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own, 99u, &cookie, 0, 0) == FX_OK);
     assert(!g_fs.menu2.slots[0].in_use && !g_fs.menu2.slots[0].list_labels);
@@ -610,6 +731,8 @@ static void test_file_and_callbacks(void) {
 
 int main(void) {
     test_gate();
+    test_switch_restart();
+    test_switch_override();
     test_menu2();
     test_power();
     test_file_and_callbacks();

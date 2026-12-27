@@ -16,11 +16,12 @@ static int boot_bit(const uint8_t *row) {
         {"opengate", "opengate", Z63_GATE_NRAW_OPENGATE_INDEX}, {"photenh", "photo_enhance", 29},
         {"safefmt", "safe_format", 31}, {"rawprec", "raw_precapture", Z63_GATE_RAW_PRECAPTURE_INDEX},
         {"nlog_nr", "nlog_nr", Z63_GATE_NLOG_NR_INDEX},
-        {"blklvl", "blacklevel", 40}, {"dbgbrdg", "debug_bridge", 41}, {"desq", "desqueeze", 42},
-        {"facereg", "facereg", 43}, {"fn3", "fn3", 44}, {"gridunlk", "grid_unlock", 45},
+        {"blklvl", "blacklevel", 40}, {"dbgbrdg", "debug_bridge", 41}, {"desq", "desqueeze", Z63_GATE_DESQ_INDEX},
+        {"facereg", "facereg", 43}, {"fn3", "fn3", Z63_GATE_FN3_INDEX}, {"gridunlk", "grid_unlock", 45},
         {"guide", "guide", 46}, {"hlrange", "hlrange", 47}, {"langsw", "lang_switch", 48},
         {"photlook", "photo_look", 49}, {"recfx", "recfx", 50}, {"theme", "theme", 51},
-        {"vidrate", "vidrate", 52}, {"vorient", "vorient", 53},
+        {"vidrate", "vidrate", Z63_GATE_VIDRATE_INDEX}, {"vorient", "vorient", 53},
+        {"burstc40", "burst_c40", 54}, /* Status page only. Never reuse the C60 divider bit (34). */
     };
     const char *feature = (const char *)row + 16u;
     for (uint32_t i = 0; i < sizeof(map) / sizeof(map[0]); ++i) {
@@ -102,9 +103,9 @@ uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
     FxZ63Menu2Slot *sl = &fs->menu2.slots[slot];
     uint32_t next = !sl->value;
     uint32_t index = fx_z63_switch_index(&fs->menu2, slot);
-    if (index != UINT32_MAX) {
+    if (index != UINT32_MAX || sl->preference_bit) {
         if (!atomic_load(&fs->gate.booted) || fx_port_media_removed()) return 0u;
-        uint32_t bit = fs->menu2.boot_bits[index];
+        uint32_t bit = index != UINT32_MAX ? fs->menu2.boot_bits[index] : sl->preference_bit;
 #ifdef FX_CARD_PORT_INPUTS
         if (bit == Z63_GATE_NRAW_OPENGATE_INDEX && !fx_z63_opengate_can_toggle()) return 0u;
 #endif
@@ -113,11 +114,13 @@ uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
             if (fx_z63_gate_set_feature(fx_port_state(), code, (int)next) != Z63_GATE_OK) return 0u;
         } else {
             uint64_t mask = UINT64_C(1) << bit;
-            if (next) atomic_fetch_or(&fs->gate.next_mask, mask);
-            else atomic_fetch_and(&fs->gate.next_mask, ~mask);
+            fs->gate.restore_mask &= ~mask;
+            _Atomic uint64_t *target = index != UINT32_MAX ? &fs->gate.next_mask : &fs->gate.enabled_mask;
+            if (next) atomic_fetch_or(target, mask);
+            else atomic_fetch_and(target, ~mask);
             atomic_store(&fs->gate.dirty, 1u);
         }
-        fs->menu2.slots[index].value = next;
+        if (index != UINT32_MAX) fs->menu2.slots[index].value = next;
         if (slot == index) return 1u; /* Never replay the press in another session. */
     }
     sl->value = next;

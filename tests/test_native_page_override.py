@@ -105,8 +105,65 @@ static FxNativePage *override_reentrant(void *owner, uint32_t page_id)
     return &g_page_b;
 }
 
+#include "release_mode.h"
+static void test_release_menu(void) {
+    static const uint32_t ids[] = {0x2e11,0x2e12,0x2e13,0x2e14,0x2ece,0x2e15,0x2ea7,0x2ea8,0x2e16};
+    static const uint32_t nav[] = {0x2ab,0x2ac,0x2b0,0x2b1,0x2b2,0x2b3,0x2b8,0x2ca,
+                                   0x2cb,0x2cc,0x2cd,0x2db,0x2ae,0x338,0x3f2};
+    FxNativeRow rows[9] = {0};
+    FxNativeEvent actions[9][15] = {0};
+    uintptr_t ev[9];
+    for (unsigned i=0; i<9; ++i) {
+        rows[i].word[6] = ids[i];
+        ev[i] = (uintptr_t)actions[i];
+        for (unsigned j=0; j<15; ++j) {
+            actions[i][j].event = nav[j];
+            actions[i][j].callback = j==5 || j==6 || j==11 ? 100+i : j;
+        }
+    }
+    FxNativeDescriptor d = {.flags=0x80001008u, .rows=(uintptr_t)rows,
+        .events=(uintptr_t)ev, .count=9, .header=1};
+    FxNativePage stock = {.identity=0x008d0002u, .descriptor=(uintptr_t)&d, .selected=6};
+    FxZ63ReleaseMenu projected = {0};
+    FxNativePage *p = fx_z63_release_project(&projected, &stock, 3400, 0x7e45, 42, 0x7014);
+    assert(p && p!=&stock && p->descriptor==(uintptr_t)&projected.desc);
+    assert(d.count==9 && projected.desc.count==10 && stock.selected==6 && p->selected==7);
+    assert(projected.desc.rows==(uintptr_t)projected.rows && projected.desc.events==(uintptr_t)projected.events);
+    for (unsigned i=0; i<9; ++i) {
+        unsigned j = i + (i>=6);
+        assert(!memcmp(&projected.rows[j], &rows[i], sizeof(*rows)));
+        assert(projected.events[j]==ev[i] && rows[i].word[6]==ids[i]);
+    }
+    assert(projected.rows[6].word[0]==3400 && projected.rows[6].word[1]==3401);
+    assert(projected.rows[6].word[6]==0x7e45 && projected.events[6]==(uintptr_t)projected.actions);
+    for (unsigned j=0; j<15; ++j) {
+        if (j==5 || j==6 || j==9 || j==11) {
+            assert(projected.actions[j].callback==42 && projected.actions[j].next==0x7014);
+        } else assert(!memcmp(&projected.actions[j], &actions[5][j], sizeof(FxNativeEvent)));
+    }
+    assert(!fx_z63_release_project(&projected, p, 3400, 0x7e45, 42, 0x7014));
+    stock.tail = 6; stock.selected = 0; stock.count = 9;
+    assert(fx_z63_release_project(&projected, &stock, 3400, 0x7e45, 42, 0x7014));
+    assert(p->tail == 7 && p->selected == 0 && p->count == 10 && stock.count == 9);
+    stock.selected = 3;
+    assert(!fx_z63_release_project(&projected, &stock, 3400, 0x7e45, 42, 0x7014));
+    stock.tail = 0;
+    rows[6].word[6] = 0;
+    assert(!fx_z63_release_project(&projected, &stock, 3400, 0x7e45, 42, 0x7014));
+    rows[6].word[6] = ids[6];
+    actions[5][14].event = 0;
+    assert(!fx_z63_release_project(&projected, &stock, 3400, 0x7e45, 42, 0x7014));
+    actions[5][14].event = 0x3f2;
+    actions[5][0].event = actions[6][0].event = 0x2b3;
+    assert(!fx_z63_release_project(&projected, &stock, 3400, 0x7e45, 42, 0x7014));
+    actions[5][0].event = actions[6][0].event = nav[0];
+    actions[5][0].callback = actions[6][0].callback = 105;
+    assert(!fx_z63_release_project(&projected, &stock, 3400, 0x7e45, 42, 0x7014));
+}
+
 int main(void)
 {
+    test_release_menu();
     int sentinel = 0x1234;
     void *owner = &sentinel;
 
@@ -269,7 +326,7 @@ class NativePageOverrideTests(unittest.TestCase):
             cmd = [
                 clang, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                 *inc_flags,
-                str(NM_DIR / 'native_page_override.c'),
+                str(NM_DIR / 'native_page_override.c'), str(ROOT / 'src/native_menu.c'), str(ROOT / 'src/memory.c'),
                 str(harness),
                 '-o', str(exe),
             ]

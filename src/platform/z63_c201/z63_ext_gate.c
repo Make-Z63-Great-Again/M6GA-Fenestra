@@ -276,8 +276,8 @@ void fx_z63_gate_boot_from_card(FxPortState *s) {
     atomic_store_explicit(&fs->gate.master_on, master_on ? 1u : 0u, memory_order_release);
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
     fs->gate.enabled_mask = mask & ~Z63_GATE_VOLATILE_DEV_MASK;
-    fs->gate.armed_mask = 0u;
-    fs->gate.failed_rollback_mask = 0u;
+    fs->gate.restore_mask = master_on ? mask & Z63_GATE_V6_MASK : 0u;
+    fs->gate.armed_mask = fs->gate.failed_rollback_mask = 0u;
     atomic_store_explicit(&fs->gate.booted, 1u, memory_order_release);
     fs->gate.last_result = Z63_GATE_OK;
 }
