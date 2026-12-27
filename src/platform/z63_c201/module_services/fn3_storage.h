@@ -111,16 +111,17 @@ static FxResult cfg_load_native(FxServiceReply *reply)
 }
 
 static FxResult cfg_store_native(const FxZ63Fn3Ops *ops, uint32_t ops_set,
-                                 const FxServiceRequest *q, FxZ63Fn3SaveDiag *diag)
+                                 const uint8_t *record, uint32_t bytes, uint32_t confirmed,
+                                 FxZ63Fn3SaveDiag *diag)
 {
     char cfg[] = "A:\\" Z63_FN3_CFG_REL_PATH;
     char tmp[] = "A:\\FENESTRA\\FN3.NEW";
     char bak[] = "A:\\FENESTRA\\FN3.BAK";
     cfg[0] = tmp[0] = bak[0] = fx_port_active_drive();
     diag->step = diag->bytes = 0u;
-    if (q->bytes != 28u || !record_enabled(q->data, q->bytes)) return FX_ARGUMENT;
+    if (bytes != 28u || !record_enabled(record, bytes)) return FX_ARGUMENT;
     if (!loaded_bytes) return FX_STATE;
-    FxResult r = check_assignments(ops, ops_set, q->data, 1);
+    FxResult r = check_assignments(ops, ops_set, record, 1, confirmed);
     if (r != FX_OK) return r;
     if (!cfg_can_write()) return FX_INTERRUPTED;
     if (!matches_record(cfg, loaded, loaded_bytes)) return FX_STALE;
@@ -130,22 +131,22 @@ static FxResult cfg_store_native(const FxZ63Fn3Ops *ops, uint32_t ops_set,
     if (!cfg_ready()) return FX_INTERRUPTED;
     if (fd < 0) return FX_IO;
     _Alignas(512) uint8_t data[512];
-    memcpy(data, q->data, q->bytes);
-    fx_port_dma_sync_buf(data, q->bytes);
+    memcpy(data, record, bytes);
+    fx_port_dma_sync_buf(data, bytes);
     uint32_t rc = 1u, done = 0u;
     if (cfg_can_write()) {
         rc = FX_PORT_FN(FX_PORT_CARD_WRITE,
-            uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, data, q->bytes, &done, 0);
+            uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, data, bytes, &done, 0);
     }
     if (!cfg_ready()) return FX_INTERRUPTED;
     diag->bytes = done;
     if (FX_PORT_CLOSE_FILE(fd)) return FX_CLOSE;
-    if (rc || done != q->bytes) return FX_IO;
+    if (rc || done != bytes) return FX_IO;
     diag->step = 2u;
     uint32_t size = 0u;
     r = read_record(tmp, data, &size);
     if (r != FX_OK) return r;
-    if (size != q->bytes || memcmp(data, q->data, size)) return FX_INTEGRITY;
+    if (size != bytes || memcmp(data, record, size)) return FX_INTEGRITY;
     if (!matches_record(cfg, loaded, loaded_bytes)) return FX_STALE;
     diag->step = 3u;
     if (!cfg_can_write()) return FX_INTERRUPTED;
@@ -158,13 +159,13 @@ static FxResult cfg_store_native(const FxZ63Fn3Ops *ops, uint32_t ops_set,
     /* The primary or the assignment may have changed during the write. */
     if (!cfg_can_write()) return FX_STALE;
     int current = matches_record(bak, loaded, loaded_bytes) &&
-                  check_assignments(ops, ops_set, q->data, 1) == FX_OK;
+                  check_assignments(ops, ops_set, record, 1, confirmed) == FX_OK;
     if (current) {
         if (read_record(cfg, data, &size) != FX_EMPTY || !cfg_can_write()) return FX_STALE;
         if (!fx_port_card_rename(tmp, cfg)) {
-            if (!matches_record(cfg, q->data, q->bytes)) return FX_STALE;
-            memcpy(loaded, q->data, q->bytes);
-            loaded_bytes = q->bytes;
+            if (!matches_record(cfg, record, bytes)) return FX_STALE;
+            memcpy(loaded, record, bytes);
+            loaded_bytes = bytes;
             diag->step = 0u;
             return FX_OK;
         }

@@ -16,6 +16,9 @@
 /* Opaque v1 input contract. Only REPORT_SIZE on a verified live route may
  * advertise it. Older length-only responses leave value[1] zero. */
 #define FX_Z63_FN3_INPUT_ROUTE_V1 UINT32_C(0x67928301)
+/* REPORT_SIZE[2] advertises native picker v1. ASSIGN accepts three
+ * registered list handles, never an arbitrary setting or a value. */
+#define FX_Z63_FN3_PICKER_V1      1u
 #define FX_Z63_FN3_WORD_READ_MAX  128u
 #define FX_Z63_FN3_BATCH_MAX      32u
 #define FX_Z63_FN3_CODE_CHUNK_MAX 512u
@@ -37,6 +40,7 @@ enum {
     FX_Z63_FN3_REPORT_SIZE    = 12u,
     FX_Z63_FN3_REPORT_STATE   = 13u,
     FX_Z63_FN3_BLOCK_STATE    = 14u,
+    FX_Z63_FN3_ASSIGN         = 15u,
 };
 
 typedef struct {

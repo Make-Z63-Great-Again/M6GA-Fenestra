@@ -55,7 +55,7 @@ void fn3_test_click_gate(const FxZ63Menu2Slot *slot) {
     g_check_content = 0;
 }
 
-void fn3_test_readonly(unsigned i, const FxZ63Menu2Slot *slot) {
+void fn3_test_pick(unsigned i, const FxZ63Menu2Slot *slot, int pick) {
     int handled = 0, enabled = 1;
     uint32_t idx = (uint32_t)(slot - g_fs.menu2.slots);
     FxNativePage *page = fx_z63_lookup_page(&g_port, 2, pages[i], &handled);
@@ -65,7 +65,19 @@ void fn3_test_readonly(unsigned i, const FxZ63Menu2Slot *slot) {
     assert(d->count == counts[i] + 1 && find_text_row(page, slot_text(idx)) == counts[i]);
     assert(!memcmp((const void *)d->rows, g_stock_native_rows[stock], counts[i] * sizeof(FxNativeRow)));
     assert(!memcmp((const void *)d->events, g_stock_native_events[stock], counts[i] * sizeof(uintptr_t)));
-    assert(fx_z63_projection_enabled(&g_fs, page, Z63_ROW_M2_BASE + idx, &enabled) && !enabled);
-    assert(!invoke_select(page, counts[i]) && !slot->event_count);
+    assert(fx_z63_projection_enabled(&g_fs, page, Z63_ROW_M2_BASE + idx, &enabled));
+    if (slot->control == FX_Z63_MENU2_CONTROL_STATUS) {
+        assert(pick < 0 && !enabled && !invoke_select(page, counts[i]) && !slot->event_count);
+    } else {
+        assert(enabled && slot->list_total && invoke_select(page, counts[i]));
+        FxNativePage *list = fx_z63_lookup_page(&g_port, 2, Z63_PAGE_LIST, &handled);
+        assert(list && handled && list == &g_fs.list_menu.page);
+        assert(((const FxNativeDescriptor *)list->descriptor)->count == slot->list_total);
+        check_back(list, page);
+        if (pick >= 0) {
+            assert((unsigned)pick < slot->list_total && invoke_select(list, (unsigned)pick));
+            assert(slot->event_count && slot->value == (unsigned)pick);
+        } else assert(!slot->event_count);
+    }
     g_current = 0;
 }

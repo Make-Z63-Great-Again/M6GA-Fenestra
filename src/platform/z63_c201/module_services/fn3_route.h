@@ -20,6 +20,8 @@ static int fn3_route_owned(void)
            fw_installed_route(site, p[1], Z63_FN3_HOOK_STOCK, 0u);
 }
 
+extern FxResult fx_z63_fn3_choice(const FxPlatformOwner *owner, const FxServiceRequest *q,
+                                  uint32_t *slot, uint32_t *index);
 extern int fx_z63_fn3_callback_owned(const FxPlatformOwner *owner);
 
 static int fn3_authorized(const FxPlatformOwner *owner)

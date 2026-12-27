@@ -16,7 +16,7 @@ extern FxResult invoke(FxPlatformOwner *, const FxServiceRequest *, FxServiceRep
 extern void stop(void);
 extern FxZ63FeatureState *fn3_test_init_menu(int mixed);
 extern void fn3_test_click_gate(const FxZ63Menu2Slot *slot);
-extern void fn3_test_readonly(unsigned i, const FxZ63Menu2Slot *slot);
+extern void fn3_test_pick(unsigned i, const FxZ63Menu2Slot *slot, int pick);
 static FxZ63FeatureState *fs;
 static FxPlatformOwner owner = {.owner = 1, .generation = 1};
 static uint64_t cookie, menu_cookie, gate_cookie;
@@ -135,6 +135,7 @@ uint32_t test_card_dir_open(const char *p, int32_t *fd) { (void)p; (void)fd; ass
 uint32_t test_card_dir_close(int32_t fd) { (void)fd; assert(0); return 1; }
 
 static FILE *trace;
+static unsigned period_ms = 100;
 static FxServiceExchange ex;
 static FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
     .service_abi = FX_SERVICE_ABI, .owner = 1, .generation = 1,
@@ -144,7 +145,7 @@ static FxResult cb(const FxServiceRequest *q, FxServiceReply *a) {
 }
 static void run(unsigned ticks) {
     while (ticks--) {
-        api.time_ms += 100;
+        api.time_ms += period_ms;
         fx_z63_fn3_tick();
         assert(fenestra_module_entry(&api.base) == 0);
         if (trace) {
@@ -214,14 +215,19 @@ static FxZ63Menu2Slot *find_row(const char *id, uint32_t place, uint32_t control
     return row;
 }
 
-static void check_status(const uint16_t *text) {
+static FxZ63Menu2Slot *native_row(unsigned i, int list) {
     const char *ids[] = {"fn3.f2", "fn3.f3", "fn3.g2"};
     const unsigned pages[] = {0x1e5, 0x1ee, 0x211};
+    return find_row(ids[i], FX_Z63_MENU_PLACE_NATIVE_PAGE(2, pages[i]),
+                    list ? FX_Z63_MENU2_CONTROL_LIST : FX_Z63_MENU2_CONTROL_STATUS);
+}
+
+static void check_status(const uint16_t *text) {
     for (unsigned i = 0; i < 3; ++i) {
-        FxZ63Menu2Slot *row = find_row(ids[i], FX_Z63_MENU_PLACE_NATIVE_PAGE(2, pages[i]),
-                                      FX_Z63_MENU2_CONTROL_STATUS);
+        FxZ63Menu2Slot *row = native_row(i, text == NULL);
+        fn3_test_pick(i, row, -1);
+        if (!text) continue;
         assert(row->option_count == 1);
-        fn3_test_readonly(i, row);
         for (unsigned j = 0; j < FX_Z63_MENU2_OPTION_UTF16; ++j) {
             assert(text[j] == row->options[0][j]);
             if (!text[j]) break;
@@ -247,6 +253,132 @@ static void check_off(void) {
     check_status(u"未开启");
 }
 
+static void check_pickers(void) {
+    const uint32_t expected[][6] = {{0, 4, 9, 18, 34, 39}, {0, 24}, {0, 18, 34}};
+    const unsigned count[] = {6, 2, 3};
+    const uint16_t *labels[][6] = {
+        {u"无", u"AE/AF锁定", u"AF-ON", u"虚拟水平", u"白平衡", u"设定优化校准"},
+        {u"无", u"保护"}, {u"无", u"虚拟水平", u"白平衡"},
+    };
+    uint32_t *slot = fx_z63_fn3_report_slot();
+    Fn3PolicyCfg cfg;
+    const uint32_t initial[] = {9, 0, 18};
+    for (unsigned i = 0; i < 3; ++i) for (unsigned j = 0; j < count[i]; ++j) {
+        flag('0'); toggle(1); run(36);
+        assert(!slot[0] && !memcmp(settings, initial, sizeof(settings)));
+        FxZ63Menu2Slot *row = native_row(i, 1);
+        assert(row->list_total == count[i] && row->list_selected == UINT32_MAX);
+        unsigned len = 0;
+        while (labels[i][j][len]) ++len;
+        assert(!memcmp(row->list_labels[j], labels[i][j], (len + 1) * sizeof(uint16_t)));
+        unsigned before = attempts, prev = writes;
+        fn3_test_pick(i, row, (int)j); run(32);
+        assert(slot[0] && attempts == before + 1 && settings[i] == expected[i][j]);
+        assert(writes == prev + (initial[i] != expected[i][j]));
+        assert(fn3_cfg_parse(&cfg, files[CFG].data, files[CFG].len));
+        assert(cfg.enabled && cfg.valid_mask == (1u << i) && cfg.values[i] == expected[i][j]);
+        assert(row->list_selected == j && row->list_labels[j][0] == '*');
+        FxZ63Fn3Status status;
+        fx_z63_fn3_status_snapshot(&status);
+        unsigned committed = status.cfg_save_count;
+        fn3_test_pick(i, row, (int)j); run(32);
+        fx_z63_fn3_status_snapshot(&status);
+        assert(slot[0] && attempts == before + 1 && status.cfg_save_count == committed);
+        toggle(0); run(32); check_off();
+        assert(!memcmp(settings, initial, sizeof(settings)));
+    }
+    /* Reassign two different pages and the same key twice in one lease. */
+    flag('0'); toggle(1); run(36);
+    fn3_test_pick(0, native_row(0, 1), 1); run(30);
+    fn3_test_pick(2, native_row(2, 1), 2); run(30);
+    fn3_test_pick(0, native_row(0, 1), 5); run(30);
+    assert(slot[0] && settings[0] == 39 && settings[2] == 34);
+    assert(fn3_cfg_parse(&cfg, files[CFG].data, files[CFG].len));
+    assert(cfg.valid_mask == 5 && cfg.values[0] == 39 && cfg.values[2] == 34);
+    toggle(0); run(32); check_off(); assert(!memcmp(settings, initial, sizeof(settings)));
+}
+
+static void check_picker_faults(void) {
+    uint32_t *slot = fx_z63_fn3_report_slot();
+    const uint32_t initial[] = {9, 0, 18};
+    const int errors[] = {SHORT, CLOSE, VERIFY, ROTATE, PROMOTE, READBACK_FAIL, THIRD_VALUE, REPLACED};
+    for (unsigned i = 0; i < sizeof(errors) / sizeof(*errors); ++i) {
+        flag('0'); toggle(1); run(36);
+        unsigned before = attempts, prev = writes;
+        fault = errors[i];
+        if (fault == REPLACED) flag('1');
+        fn3_test_pick(0, native_row(0, 1), 1); run(48);
+        assert(!slot[0] && !slot[1] && !opened);
+        assert(files[CFG].len == 1 && files[CFG].data[0] == (fault == REPLACED ? '1' : '0'));
+        assert(settings[0] == (fault == THIRD_VALUE ? 39u : 9u));
+        if (fault == REPLACED) assert(writes == prev);
+        assert(attempts == before + (fault <= PROMOTE));
+        check_off();
+        FxZ63Fn3Status status;
+        fx_z63_fn3_status_snapshot(&status);
+        assert(status.cfg_save_rc && status.diag_rc == status.cfg_save_rc);
+        if (fault == REPLACED || fault == READBACK_FAIL || fault == THIRD_VALUE)
+            assert(!status.diag_step && !status.diag_bytes);
+        fault = 0; settings[0] = 9;
+    }
+    /* A brief loss of readiness can put RESTORE and ARM back to back,
+     * without a menu update in between. An unconsumed pick must expire. */
+    flag('0'); toggle(1); run(36);
+    unsigned before_reset = attempts, old_acks = acks;
+    for (unsigned i = 0; i < 24 && !(ex.request.arg[1] == 2 &&
+         ex.request.arg[2] == FX_Z63_FN3_ASSIGN); ++i) run(1);
+    assert(ex.request.arg[1] == 2 && ex.request.arg[2] == FX_Z63_FN3_ASSIGN);
+    fn3_test_pick(1, native_row(1, 1), 1);
+    fs->gate.booted = 0; run(1); fs->gate.booted = 1;
+    run(56);
+    assert(acks == old_acks + 2);
+    assert(!slot[0] && settings[1] == 0 && attempts == before_reset);
+    fn3_test_pick(1, native_row(1, 1), 1); run(32);
+    assert(slot[0] && settings[1] == 24 && attempts == before_reset + 1);
+    toggle(0); run(32); check_off();
+    /* Explicit confirmation while held waits for full key release. */
+    flag('0'); toggle(1); run(36);
+    fn3_test_pick(1, native_row(1, 1), 1); run(32);
+    assert(slot[0] && settings[1] == 24);
+    slot[1] = 1;
+    unsigned before = attempts;
+    fn3_test_pick(2, native_row(2, 1), 2); run(24);
+    assert(slot[0] && slot[1] && attempts == before && settings[2] == 18);
+    slot[1] = 0; run(32);
+    assert(slot[0] && settings[2] == 34 && attempts == before + 1);
+    /* Failed reallocation must restore every still-owned setting. */
+    fault = PROMOTE;
+    fn3_test_pick(1, native_row(1, 1), 0); run(48);
+    check_off(); assert(!memcmp(settings, initial, sizeof(settings)));
+    fault = 0;
+    Fn3PolicyCfg saved;
+    assert(fn3_cfg_parse(&saved, files[CFG].data, files[CFG].len) && saved.valid_mask == 6);
+    assert(saved.values[1] == 24 && saved.values[2] == 34);
+    /* No user confirmation means no write, even for a valid lease. */
+    flag('0'); toggle(1); run(36);
+    before = attempts;
+    FxServiceRequest request = {.bytes = 12};
+    request.arg[2] = FX_Z63_FN3_ASSIGN;
+    FxServiceReply reply = {0};
+    uint32_t handles[3];
+    for (unsigned i = 0; i < 3; ++i) handles[i] = (uint32_t)(native_row(i, 1) - fs->menu2.slots) + 1;
+    memcpy(request.data, handles, sizeof(handles));
+    assert(invoke(&owner, &request, &reply) == FX_EMPTY && attempts == before);
+    request.bytes = sizeof(saved);
+    memcpy(request.data, &saved, sizeof(saved));
+    assert(invoke(&owner, &request, &reply) == FX_ARGUMENT && attempts == before);
+    /* A stale row must not authorize an assignment under a new owner. */
+    FxZ63Menu2Slot *stale = native_row(1, 1);
+    fn3_test_pick(1, stale, 1);
+    ++stale->generation;
+    run(56); check_off(); assert(attempts == before && settings[1] == 0);
+    toggle(1); run(40);
+    assert(!slot[0] && attempts == before && settings[1] == 0);
+    power_ok = 0; fn3_test_pick(1, native_row(1, 1), 1); run(48);
+    assert(!slot[0] && settings[1] == 0 && attempts == before && files[CFG].data[0] == '0');
+    check_off(); power_ok = 1;
+}
+
 static void check_recovery(void) {
     uint32_t *slot = fx_z63_fn3_report_slot();
     const uint32_t values[] = {4, 24, 34};
@@ -256,7 +388,7 @@ static void check_recovery(void) {
     /* No implicit enable from a backup, extended legacy flag or bad bitmap. */
     files[CFG].len = 0;
     assert(files[BAK].len);
-    toggle(1); run(24); assert(!slot[0]); toggle(0); run(20);
+    toggle(1); run(32); check_off();
     flag('1'); files[CFG].len = 2;
     toggle(1); run(32); check_off();
     for (unsigned i = 0; i < 4; ++i) {
@@ -271,7 +403,7 @@ static void check_recovery(void) {
     fn3_cfg_build(&cfg, 0, 0, NULL); record(&cfg);
     toggle(1); run(24); settings[1] = 24; run(12);
     assert(!slot[0] && writes == prior && attempts == before);
-    settings[1] = 0; toggle(0); run(20);
+    settings[1] = 0; check_off();
     /* A valid zero is an assignment. Unmasked values must be ignored. */
     fn3_cfg_build(&cfg, 1, 4, (uint32_t[]){4, 24, 0}); record(&cfg);
     toggle(1); run(32);
@@ -364,7 +496,9 @@ int main(int argc, char **argv) {
         trace = fopen(argv[1], "wb");
         assert(trace);
     }
-    fs = fn3_test_init_menu(argc == 3 && !strcmp(argv[2], "--mixed"));
+    int mixed = argc == 3 && !strcmp(argv[2], "--mixed");
+    if (mixed) period_ms = 33; /* production period under mixed registration order */
+    fs = fn3_test_init_menu(mixed);
     fx_z63_core_svcs_init(fs);
     assert(fx_z63_callback_resource(0, FX_RESOURCE_ATTACH, 0, &owner, 1, &cookie, 0, 0) == FX_OK);
     FxZ63Fn3Ops ops = {.setting_get = get, .setting_set = set};
@@ -387,10 +521,10 @@ int main(int argc, char **argv) {
     assert(acks == 2 && failures == 2);
     check_off();
     FxServiceRequest probe = {0};
-    FxServiceReply absent = {.value = {1, 1}};
+    FxServiceReply absent = {.value = {1, 1, 1}};
     probe.arg[2] = FX_Z63_FN3_REPORT_SIZE;
     assert(invoke(&owner, &probe, &absent) == FX_CAPABILITY);
-    assert(!absent.value[0] && !absent.value[1]);
+    assert(!absent.value[0] && !absent.value[1] && !absent.value[2]);
     probe.arg[2] = FX_Z63_FN3_CFG_LOAD;
     assert(invoke(&owner, &probe, &absent) == FX_CAPABILITY);
     probe.arg[2] = FX_Z63_FN3_SETTINGS_GET;
@@ -424,7 +558,7 @@ int main(int argc, char **argv) {
     assert(!io && !writes);
     mounted = 1; toggle(1); run(40);
     assert(slot[0] && writes == 1 && settings[0] == 4 && settings[2] == 18);
-    check_status(u"已启用");
+    check_status(NULL);
     FxServiceRequest restricted = {0};
     FxServiceReply reply = {0};
     restricted.arg[2] = FX_Z63_FN3_CODE_WRITE;
@@ -453,13 +587,12 @@ int main(int argc, char **argv) {
     flag('0');
     toggle(1); run(24);
     assert(!slot[0] && attempts == successful);
-    check_status(u"未分配");
+    check_status(NULL);
     FxZ63Fn3ReportState on = {.enabled = 1};
     restricted.arg[2] = FX_Z63_FN3_SET_REPORT;
     restricted.bytes = sizeof(on); memcpy(restricted.data, &on, sizeof(on));
     assert(invoke(&owner, &restricted, &reply) == FX_CAPABILITY && !slot[0]);
-    /* Changes below come from the settings fixture. Status rows have no
-     * picker or assignment handler, and clicking them must not save. */
+    /* Returning without a choice must not arm the first assignment. */
     run(12); assert(!slot[0] && attempts == successful);
     settings[1] = 24; fault = PROMOTE; run(18);
     assert(!slot[0] && attempts > successful && files[CFG].data[0] == '0');
@@ -469,11 +602,26 @@ int main(int argc, char **argv) {
     settings[0] = 4; settings[2] = 34; run(24);
     assert(fn3_cfg_parse(&saved, files[CFG].data, files[CFG].len) && saved.valid_mask == 7);
     assert(saved.values[0] == 4 && saved.values[1] == 24 && saved.values[2] == 34);
-    check_status(u"已启用");
+    check_status(NULL);
     assert(fx_z63_menu2_reset_gates(fs) == Z63_GATE_OK);
     run(32); check_off();
     settings[0] = 9; settings[1] = 0; settings[2] = 18;
     check_recovery();
+    check_pickers();
+    check_picker_faults();
+    /* Exercise the actual projected lists and selection callback, with no
+     * test-side setting mutation between selection and commit. */
+    flag('0'); toggle(1); run(40);
+    check_status(NULL);
+    unsigned idle_io = io, start = attempts;
+    run(28); assert(!slot[0] && io == idle_io && attempts == start);
+    fn3_test_pick(1, native_row(1, 1), 1); run(32);
+    assert(settings[1] == 24 && slot[0] && attempts == start + 1);
+    assert(fn3_cfg_parse(&saved, files[CFG].data, files[CFG].len));
+    assert(saved.valid_mask == 2 && saved.values[1] == 24);
+    toggle(0); run(32); check_off(); assert(settings[1] == 0);
+    toggle(1); run(40); assert(slot[0] && settings[1] == 24);
+    toggle(0); run(32); assert(!slot[0] && settings[1] == 0);
     successful = attempts;
     flag('1');
     fault = READ_FAIL; toggle(1); run(32); check_off();
