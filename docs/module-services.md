@@ -37,8 +37,8 @@ export private core structure layouts.
 
 Open `camera.events` v1 with `FX_SDK_BINDING`. Use the wire types in
 [port_camera_events.h](../src/platform/z63_c201/services/camera_events/port_camera_events.h).
-Each open instance has its own cursor. Reopening the same cached handle shares
-its cursor. The Port keeps 64 events for up to 16 independent readers in RAM.
+Each open instance has its own cursor and 64-entry ring. Reopening the same cached
+handle shares its cursor. The Port serves up to 16 independent readers in RAM.
 It samples the view and media flags at most ten times per second while subscribed.
 When subscribed it also samples the active viewfinder/rear-LCD selector and
 emits `OUTPUT` on changes.
@@ -59,6 +59,20 @@ emits `OUTPUT` on changes.
    `FxZ63CameraDisplay {view, evf_selected, osd_ready, disp_state}` (`view` is the live
    view mode, `evf_selected` the active EVF selector byte, `osd_ready` the OSD module
    ready byte and `disp_state` the display state word). `kinds_mask` covers kinds 1..24.
+
+`SETTING_FILTER` (4, optional for new modules) narrows only `SETTING` events to up to
+32 DSID keys: pass `u32 count` followed by `count` u32 keys in `q->data` (`4 + 4*count`
+bytes, each key `0 < key < 0x10000000`, `count=0` clears the filter). Non-SETTING
+events still reach every reader. Setting a filter discards that reader's queued
+events and resumes from the next matching event. Modules that never call
+`SETTING_FILTER` receive every event, so existing v1 readers are unchanged.
+
+`SETTING` events are now published after the shared low-level DSID commit function
+(`0x410df484`) succeeds at all four stock call sites (`0x410df420`, `0x410df790`,
+`0x410df88c`, `0x410dfb08`), covering both single-key setters and batch/mode writes
+with one event per changed key (deduplicated by a 64-slot cache). Commits larger than
+64 entries or with unreadable arrays raise the reader's stale indicator (`FX_STALE`)
+instead of fabricating key/value pairs. Values remain readable through `SETTING_GET`.
 
 | Event | Meaning of key and value |
 | --- | --- |
