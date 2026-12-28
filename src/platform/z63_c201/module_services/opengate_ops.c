@@ -82,8 +82,6 @@ static int og_row_allowed(uint32_t file_type, uint32_t row) {
 }
 
 int og_i_choose_row(uint32_t file_type, uint32_t row) {
-    if (og_i_cbs.register_page_override && (!s_og_frame_page || !s_og_frame_page->installed))
-        return 0;
     if (!og_i_available(file_type) || og_i_record_busy())
         return 0;
     uint32_t k = og_row_kind(row), r = og_row_rate(row);
@@ -129,7 +127,8 @@ static FxResult og_remap_rows(FxNativeRow *rows, uint32_t row_count,
         uint32_t twin = (kind == FX_Z63_OG_KIND_6K ? 0x3201u : 0x3206u) + rate - FX_Z63_OG_RATE_59_94;
         if (m->twin_id != twin) return FX_INTEGRITY;
         rows[m->index].word[0] = text;
-        rows[m->index].word[5] = rows[m->twin_index].word[5];
+        /* Clear the stock right-value slot so it cannot show a 16:9 label next to 3:2. */
+        rows[m->index].word[5] = 0xffffu;
     }
     return FX_OK;
 }
