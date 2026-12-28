@@ -252,7 +252,8 @@ int fxi_gyro_movie_name(const char *path)
     char a = path[n - 3u], b = path[n - 2u], c = path[n - 1u];
     if (a == '~') return (b == 'O' && c == 'V') || (b == 'E' && c == 'V') || (b == 'P' && c == '4');
     a = (char)(a | 0x20); b = (char)(b | 0x20); c = (char)(c | 0x20);
-    return (a == 'm' && b == 'o' && c == 'v') || (a == 'n' && b == 'e' && c == 'v');
+    return (a == 'm' && b == 'o' && c == 'v') || (a == 'n' && b == 'e' && c == 'v') ||
+           (a == 'm' && b == 'p' && c == '4');
 }
 
 /* --- Sample ring buffer (single-slot-reserved lock-free SPSC) --- */

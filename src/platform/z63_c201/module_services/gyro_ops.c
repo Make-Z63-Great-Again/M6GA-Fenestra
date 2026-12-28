@@ -58,7 +58,8 @@ static void fill_clip_meta(uint32_t id, FxZ63GyroClipMeta *meta)
     uint32_t flags = FX_Z63_GYRO_SCALE_BASE_ONLY;
     if (fps_scaled) flags |= FX_Z63_GYRO_SCALE_FPS_SCALED;
     if (sample_hz) flags |= FX_Z63_GYRO_SCALE_MEASURED_RATE;
-    if (calibrated) flags |= FX_Z63_GYRO_SCALE_CALIBRATED;
+    /* A reference-rate calibration needs a valid rate for this clip. */
+    if (calibrated && (!ref_num || fps_scaled)) flags |= FX_Z63_GYRO_SCALE_CALIBRATED;
 
     meta->start_ticks = start;
     meta->duration_ticks = duration;

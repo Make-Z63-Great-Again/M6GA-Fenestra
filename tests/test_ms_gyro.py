@@ -231,7 +231,8 @@ int main(void) {
     FxZ63GyroRateConfig rate24 = {24000u, 1001u, 1000000u, 60000u, 1001u, 1u};
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_RATE_CONFIG, &rate24, sizeof(rate24), &a) == FX_OK);
     g_movie_state = 1u;
-    fx_z63_gyro_note_video_open("A:\\DCIM\\100NV\\DSC_0002.MOV", 1);
+    fx_z63_gyro_note_video_open("A:\\DCIM\\100NV\\DSC_0002.MP3", 1);
+    fx_z63_gyro_note_video_open("A:\\DCIM\\100NV\\DSC_0002.Mp4", 1);
     g_movie_state = 2u;
     g_ticks = 48000000ULL;
     put_sample(100, -200, 300);
@@ -287,7 +288,7 @@ int main(void) {
     assert(a.value[0] == 1u);
     FxZ63GyroClip c2;
     memcpy(&c2, a.data, sizeof(c2));
-    assert(c2.samples == 3u && strcmp(c2.path, "A:\\DCIM\\100NV\\DSC_0002.MOV") == 0);
+    assert(c2.samples == 3u && strcmp(c2.path, "A:\\DCIM\\100NV\\DSC_0002.Mp4") == 0);
     assert(a.value[1] == (((uint64_t)24000u << 32) | 1001u));
     assert(a.value[2] == 400000u);
     assert(a.value[3] == 500u);
@@ -317,6 +318,19 @@ int main(void) {
     memcpy(&c3, a.data, sizeof(c3));
     FxZ63GyroClipRequest mr3 = {c3.id, 0u};
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RELEASE, &mr3, sizeof(mr3), &a) == FX_OK);
+
+    /* No frame rate for this clip: report the base, never a reference calibration. */
+    FxZ63GyroRateConfig no_rate = {0u, 0u, 1000000u, 60u, 1u, 1u};
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_RATE_CONFIG, &no_rate, sizeof(no_rate), &a) == FX_OK);
+    g_movie_state = 2u;
+    put_sample(1, 2, 3);
+    g_movie_state = 0u;
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_META, 0, 0u, &a) == FX_OK);
+    memcpy(&m2, a.data, sizeof(m2));
+    assert(a.bytes == sizeof(m2) && m2.gscale_ppb == 1000000u);
+    assert(!(m2.scale_flags & (FX_Z63_GYRO_SCALE_CALIBRATED | FX_Z63_GYRO_SCALE_FPS_SCALED)));
+    FxZ63GyroClipRequest mr4 = {m2.id, 0u};
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RELEASE, &mr4, sizeof(mr4), &a) == FX_OK);
 
     /* 9. Ring saturation & drop counter (host cap = 4096, usable = 4095) */
     g_movie_state = 2u;
