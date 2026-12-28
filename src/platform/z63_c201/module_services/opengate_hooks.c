@@ -124,6 +124,21 @@ uint64_t fx_z63_frame_select(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     return stock_lookup(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
+static void og_refresh_idle_latch(void) {
+    uint32_t want = 0u;
+    (void)og_i_chosen(og_i_ld32(Z63_OG_SLOT_FILE_TYPE), &want, 0);
+    if (want && !fx_z63_opengate_slots_allow(want))
+        want = 0u;
+    if (!fx_z63_opengate_sync(want)) {
+        (void)fx_z63_opengate_sync(0u);
+        want = 0u;
+    }
+    uint32_t latched = atomic_load_explicit(&og_i_state.latch, memory_order_acquire);
+    uint32_t mode = atomic_load_explicit(&og_i_state.plan_mode, memory_order_acquire);
+    if (latched != want || !mode)
+        og_i_latch(want, 1u);
+}
+
 uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     if (atomic_load_explicit(&og_i_state.hook.detached, memory_order_acquire))
@@ -133,17 +148,7 @@ uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
         !og_i_ld32(Z63_OG_MOVIE_WORK) && !og_i_ld32(Z63_OG_MOVIE_OUT) && og_i_fix_enter()) {
         uint32_t mode = atomic_load_explicit(&og_i_state.plan_mode, memory_order_acquire);
         if (og_i_ld32(Z63_OG_MOVIE_WORD) == p.movie_ready) {
-            uint32_t want = 0u;
-            (void)og_i_chosen(og_i_ld32(Z63_OG_SLOT_FILE_TYPE), &want, 0);
-            if (want && !fx_z63_opengate_slots_allow(want))
-                want = 0u;
-            if (!fx_z63_opengate_sync(want)) {
-                (void)fx_z63_opengate_sync(0u);
-                want = 0u;
-            }
-            uint32_t latched = atomic_load_explicit(&og_i_state.latch, memory_order_acquire);
-            if (latched != want || !mode)
-                og_i_latch(want, 1u);
+            og_refresh_idle_latch();
         } else if (mode) {
             og_i_latch(0u, 0u);
             atomic_thread_fence(memory_order_seq_cst);
@@ -174,6 +179,12 @@ uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
         og_i_fix_leave();
         return result;
     }
+    /* Menu exit and quality changes can skip the single stock replan site; align
+     * the latch with committed slots before the recording plan is consumed. */
+    if (og_i_ld32(Z63_OG_MOVIE_WORD) == p.movie_ready &&
+        !og_i_ld32(Z63_OG_MOVIE_WORK) && !og_i_ld32(Z63_OG_MOVIE_OUT) &&
+        !og_i_record_busy())
+        og_refresh_idle_latch();
     uint32_t kind = atomic_load_explicit(&og_i_state.latch, memory_order_acquire);
     uint32_t mode = atomic_load_explicit(&og_i_state.plan_mode, memory_order_acquire);
     if (og_i_ld32(Z63_OG_MOVIE_WORD) != p.movie_ready && !(mode && og_i_running_movie(&p))) {
@@ -211,8 +222,9 @@ uint64_t fx_z63_opengate_nraw_header(uint64_t a0, uint64_t a1, uint64_t a2, uint
         uintptr_t out = (uintptr_t)a3;
         uintptr_t buffer = *(const volatile uint64_t *)(out + 0x18u);
         uint32_t bytes = *(const volatile uint32_t *)(out + 0x20u);
-        if (buffer && bytes == OG_NRAW_BUFFER_SIZE)
-            (void)fx_z63_opengate_fix_nraw_header(buffer, kind);
+        /* Stock stores payload + 0x48 in out+0x20 when the header exceeds 0x400. */
+        if (buffer && bytes >= OG_NRAW_BUFFER_SIZE)
+            (void)fx_z63_opengate_fix_nraw_header_bytes(buffer, bytes, kind);
     }
     return result;
 }
