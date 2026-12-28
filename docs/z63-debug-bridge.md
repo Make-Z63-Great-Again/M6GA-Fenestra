@@ -17,8 +17,10 @@ always stripped on boot so every power cycle starts with both OFF.
 - No operation writes memory, Flash, NOR, NAND, NVM, firmware or native code.
 - Card writes are restricted to `A:\FENESTRA\` and require the on-camera menu
   toggle. `GATE_GET` accepts the debug bridge id 24 and Card write id 31 for
-  diagnostics, while `GATE_SET` rejects feature ids `>= 24`, so the host cannot enable
-  card write remotely. Path traversal, absolute paths, wildcards, `BACKUP/`
+  diagnostics, while `GATE_SET` rejects feature ids `24`, `31`, and `32` (plus
+  non-catalog hole IDs), so the host cannot enable card write or change developer
+  mode and format protection remotely. Other valid catalog IDs `1..40` and
+  `master` are allowed. Path traversal, absolute paths, wildcards, `BACKUP/`
   and `AUDIT.LOG` are rejected; per-file 16 MiB and managed total 64 MiB.
 - No arbitrary native-call, shell, binary loader or Flash install path exists
   through this protocol. `WRITE_MEMORY` is a deliberately rejected wire opcode

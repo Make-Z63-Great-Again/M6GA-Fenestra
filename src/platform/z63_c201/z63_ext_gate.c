@@ -422,6 +422,10 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
     uint64_t mask_bit = UINT64_C(1) << bit;
     if (on) fs->gate.enabled_mask |= mask_bit;
     else fs->gate.enabled_mask &= ~mask_bit;
+    /* Persisted slots and next-boot catalog loading read next_mask; keep it in
+     * sync for static k_catalog entries without disturbing Menu2-only rows. */
+    if (on) fs->gate.next_mask |= mask_bit;
+    else fs->gate.next_mask &= ~mask_bit;
     if (id_code == Z63_FEATURE_PHOTO_TOOLS && !on && fx_z63_photo_tools_sdr_revoke)
         fx_z63_photo_tools_sdr_revoke();
     if (id_code == Z63_FEATURE_NLOG_NR)

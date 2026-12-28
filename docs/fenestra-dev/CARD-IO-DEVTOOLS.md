@@ -19,7 +19,7 @@
   协议操作；`Audio/Flash/NVM/固件写` 仍不存在或拒绝。
 - 菜单项：`扩展功能 -> 系统与调试 -> 开发者模式`（英文 Developer Mode；默认关闭）。
   打开即同时启用调试桥（catalog id 24）与卡写入（catalog id 31），关闭两者
-  全关；FDBG `GATE_SET` 拒绝 feature >= 24，主机无法远程开启。
+  全关；FDBG `GATE_SET` 拒绝 feature 24、31、32，主机无法远程开启或修改。
 
 ## 命令示例
 

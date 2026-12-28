@@ -353,10 +353,13 @@ static uint32_t fs_rename(FxPortState *s, const FxZ63DebugControlCall *c) {
 
 static uint32_t fs_dir(FxPortState *s, const FxZ63DebugControlCall *c, uint8_t *out, uint32_t cap, uint32_t *ob) {
 #if (defined(__aarch64__) && defined(FX_FREESTANDING)) || defined(FX_PORT_SHIM_TEST)
-    if (cap < sizeof(FxZ63DebugRawDirPage)) return FX_Z63_DEBUG_ARGUMENT;
     char dir[FX_Z63_DEBUG_FS_PATH_MAX];
     uint32_t chk = parse_rel_cstr(c->payload, c->bytes, dir, 1);
     if (chk != FX_Z63_DEBUG_OK) return chk;
+    if (cap < 8u) return FX_Z63_DEBUG_ARGUMENT;
+    uint32_t max_entries = (cap - 8u) / (uint32_t)sizeof(FxZ63DebugFsListEntry);
+    if (!max_entries) return FX_Z63_DEBUG_ARGUMENT;
+    if (max_entries > FX_Z63_DEBUG_RAW_DIR_PAGE) max_entries = FX_Z63_DEBUG_RAW_DIR_PAGE;
     if (!fx_z63_dbg_card_mounted()) return FX_Z63_DEBUG_NOT_READY;
 
     char path[160]; build_path(path, dir);
@@ -386,7 +389,7 @@ static uint32_t fs_dir(FxPortState *s, const FxZ63DebugControlCall *c, uint8_t *
         char name[FX_Z63_DEBUG_FS_MAX_NAME];
         fx_port_decode_module_dirent_name(raw, name, sizeof(name));
         if (!name[0] || (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2])))) continue;
-        if (page.total++ < c->arg0 || page.count == FX_Z63_DEBUG_RAW_DIR_PAGE) continue;
+        if (page.total++ < c->arg0 || page.count == max_entries) continue;
 
         FxZ63DebugFsListEntry *entry = &page.entries[page.count++];
         dbg_copy_cstr(entry->name, sizeof(entry->name), name);

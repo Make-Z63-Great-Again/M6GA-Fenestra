@@ -64,7 +64,7 @@ static uint32_t g_last_read_len = 0u;
 static uint32_t g_time_ms = 100u;
 static int disconnect_on_read;
 static int g_preimage_ok = 1;
-static uint32_t g_last_key_mask = 0u;
+static uint32_t g_last_key_mask = 0u, g_last_key_w1 = 0u, g_last_key_id = 0u;
 static uint32_t g_last_nav_page = 0u;
 static int g_last_gate_set_fid = 0;
 static int g_last_gate_set_on = 0;
@@ -152,7 +152,9 @@ int fx_z63_file_rel_allowed(const char *name, uint32_t name_bytes) {
 
 uint32_t fx_z63_test_debug_time_ms(void) { return g_time_ms; }
 int fx_z63_test_debug_preimage_ok(void) { return g_preimage_ok; }
-int fx_z63_test_debug_key(uint32_t mask) { g_last_key_mask = mask; return 1; }
+int fx_z63_test_debug_key(uint32_t key_id, uint32_t w1, uint32_t mask) {
+    g_last_key_id = key_id; g_last_key_w1 = w1; g_last_key_mask = mask; return 1;
+}
 uint32_t fx_z63_test_debug_nav(uint32_t page_id) { g_last_nav_page = page_id; return 1u; }
 int fx_z63_card_write_power_ok(void) { return 1; }
 
@@ -290,7 +292,20 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
     return Z63_GATE_OK;
 }
 int fx_z63_gate_save_to_card(FxPortState *s) { (void)s; return Z63_GATE_OK; }
-
+int fx_z63_gate_code_bit(uint32_t id_code, uint32_t *out_bit) {
+    if (id_code < 1u || id_code > 40u || id_code == 6u || id_code == 11u || id_code == 16u || id_code == 18u)
+        return 0;
+    if (out_bit) *out_bit = (uint8_t)(id_code == 24u ? 21u : id_code == 31u ? 30u : id_code - 1u);
+    return 1;
+}
+int fx_z63_gate_record_decode(const uint8_t *raw, uint32_t bytes, int *m, uint64_t *mask) {
+    if (bytes < 16u) return Z63_GATE_ERR_INVALID;
+    memcpy(m, raw + 8, 4); memcpy(mask, raw + 12, 8); return Z63_GATE_OK;
+}
+uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
+    fs->menu2.slots[slot].value = !fs->menu2.slots[slot].value;
+    return 1u;
+}
 static FxServiceReply call_raw(uint64_t token, uint64_t *cookie, uint32_t cmd,
                                const void *data, uint32_t bytes) {
     FxServiceRequest q; FxServiceReply a;
@@ -467,11 +482,17 @@ int main(void) {
     assert(fx_ptp_get64(rep.data + 16u) == (uint64_t)FX_PORT_SETUP_ID);
     assert(fx_ptp_get64(rep.data + 24u) == (uint64_t)(uintptr_t)&g_port.setup);
 
-    /* 3. GATE_SET enforces feature_id < 24 in Port. */
+    /* 3. GATE_SET allows reviewed non-volatile features 1..40 and hard-denies 24/31/32. */
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 24u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 31u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 32u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 6u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 41u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 7u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
     assert(g_last_gate_set_fid == 7 && g_last_gate_set_on == 1);
+    /* Higher service IDs (25..40 excluding 31/32) are no longer blanket-rejected. */
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 25u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(g_last_gate_set_fid == 25 && g_last_gate_set_on == 1);
 
     /* 4. Revoke even for an already attached owner when USB debug turns off. */
     fx_ptp_enable(&g_ptp, 0);
@@ -514,11 +535,25 @@ int main(void) {
 
     /* 6. Remote key & UI goto check 20 stock words; UI tap fails closed. */
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_REMOTE_KEY, FX_Z63_DEBUG_KEY_OK, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
-    assert(g_last_key_mask == 16u);
+    assert(g_last_key_mask == 1u && g_last_key_w1 == 1u && g_last_key_id == 5u && rep.bytes == 16u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_REMOTE_KEY, FX_Z63_DEBUG_KEY_UP, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(g_last_key_mask == 0x20u && g_last_key_w1 == 0u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_REMOTE_KEY, FX_Z63_DEBUG_KEY_DOWN, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(g_last_key_mask == 0x10u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_REMOTE_KEY, FX_Z63_DEBUG_KEY_LEFT, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(g_last_key_mask == 0x40u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_REMOTE_KEY, FX_Z63_DEBUG_KEY_RIGHT, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(g_last_key_mask == 0x80u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_REMOTE_KEY, FX_Z63_DEBUG_KEY_MENU, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(g_last_key_mask == 0x8000u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_REMOTE_KEY, FX_Z63_DEBUG_KEY_BACK, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(g_last_key_mask == 0x80u && g_last_key_w1 == 0x80u);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_GOTO, 0x7010u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
     assert(g_last_nav_page == 0x7010u);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_GOTO, 0x9999u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_TAP, 500u, 500u, 0, 0, 0, &rep) == FX_Z63_DEBUG_UNSUPPORTED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_TAP, 10001u, 500u, 0, 0, 0, &rep) == FX_Z63_DEBUG_ARGUMENT);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_TAP, 500u, 500u, 3u, 0, 0, &rep) == FX_Z63_DEBUG_ARGUMENT);
 
     /* 7. Negotiate 32 KiB bulk buffers while idle, then op-10 async mailbox + zero-copy bulk FD bridge. */
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_PTP_CAPS, 32768u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
