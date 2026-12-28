@@ -10,16 +10,16 @@
 
 > 若仓库中保留 `z63-c202`（`src/platform/z63_c202` 等）目录，仅为历史参考与结构对照；它不是 C2.01 地址、门禁、构建或验收入口。C2.01 开发与验收请以 `src/platform/z63_c201/` 为准。
 
-## 本基线已包含（`v0.5.0-beta.1`）
+## 本基线已包含（`v0.5.2-beta.1`）
 
-- **同步上游 `WonderLantern/Fenestra` `release/v1.0` ABI 3 PIE 底座**：
-  - 共享 `FENESTRA/BOOT.BIN`（本版发布包沿用已完成多轮真机冷启验证的 `347,036 B` `BOOT.BIN`，含 `BOOTPKG.BIN` 顺序加载器与共享 CRC-32 表）、原生安全格式化（Safe Format）与 NVM 虚拟持久化保护。
-  - 动态启动盘符透传（`A:` / `B:`）、Loader/Port 版本透传、`--m6ga-body-identity`（`P_236BBD.BIN`）。
-- **Z6III C2.01 PIE Port（`340` 条 PIE 安全路由）**：
-  - **原生菜单 v3 抽象与原厂体验重构**：`z63.menu` v3 原生菜单原语（插行/子页/互斥选项/列表/滑块/主菜单与 `i` 菜单同步）；扩展功能页全部开关与系统设置项改为 Z6III 原厂 ON/OFF 滑块控件，扁平化系统设置页并修复 `?` 问号帮助按钮与解释文案。
-  - **首启性能大幅优化**：支持按需/分层 `BOOTPKG.BIN` 加载（常驻 + 按需唤醒 + 内嵌中文字体），结合 exFAT 单簇宽读与预读扇区零拷贝借用（`root_views`），真机冷启加载完成时间压至 `62 ms`（字体就绪 `69 ms`）。
-  - **关机保护与热更新**：关机时无缺口恢复全部路由、代码页与菜单根，关机前尽早持久化开关；支持双槽安全格式化保护重挂保留 worker、启动失败分配回滚与单插件热更新。
-  - **31 模块原生服务与 USB 调试**：覆盖 R3D NE 原厂 RAW 品质与逐段绑定、Open Gate 校验、Log 录像色域与 MOV 色彩元数据恢复、BirdFind 布局校验与 AF 页面让渡等 31 模块服务支持；默认开启 USB 调试（修复字号），分离只读诊断与受控写卡，仅开放 `A:\FENESTRA\` 白名单目录与原子审计日志。
+- **同步上游 `WonderLantern/Fenestra` `release/v1.0` ABI 3 PIE 底座与 FPB1 组合包支持**：
+  - 共享 Core（`FENESTRA/BOOT.BIN`）支持可选 **FPB1 单文件组合包**（Core 与 Z6III C2.01 Port 合为单个 `BOOT.BIN`，零额外读卡 `core_port_read_calls=0`）以及常规独立 `PORTS/P_236BBD.BIN` 模式。
+  - 动态启动盘符透传（`A:` / `B:`）、Loader/Port 版本透传、`--m6ga-body-identity`（`P_236BBD.BIN`）、原生安全格式化（Safe Format）与 NVM 虚拟持久化保护。
+- **Z6III C2.01 PIE Port（`357+` 条 PIE 安全路由）**：
+  - **首启性能再突破**：结合 FPB1 原地组合包、`FXBPKG02` 按需分级启动包（内嵌中文字体）与最高 2 MiB 一次性预读，真机冷启实测：**Loader 启动 → 插件就绪 `28 ms`**、**字体就绪 `37 ms`**、**Core 进入 → 插件就绪共 `50 ms`**（31 个插件枚举、6 个冷启按需激活）。
+  - **USB 调试桥与远程控制全面打通**：新增 op 38 后屏菜单截图代理（支持全菜单页），改用原厂按键入队（`GuiWcEv2` bit1），修复 `GATE_SET` 持久化与并发重试、`ui_tap` `action` 透传与 `fs_dir` 分页。
+  - **便携服务与事件扩展**：便携插件服务绑定白名单扩展至 25 项；`camera.events` 扩展至 17 条路由（支持 OSD、手势、镜头与 DSID 提交监听及每读者 key filter）；同步 H.265 剩余时间显示、修复 AI 模型停用回滚重试、View Assist 缓存刷新与主题色彩动效。
+  - **原生菜单 v3 抽象与原厂体验重构**：`z63.menu` v3 原生菜单原语（插行/子页/互斥选项/列表/滑块/主菜单与 `i` 菜单同步）；扩展功能页开关改为 Z6III 原厂 ON/OFF 滑块控件，修复 `?` 帮助文案。
   - **历史归档**：旧版 `v0.3` 主线与关键历史分支已保留为只读归档 Tag（`archive-legacy-v0.3-main`、`archive-pr84-font-subset`、`archive-dev-pack2plus-20261224`）。
 
 首次发布前拿掉的功能见 [docs/z63-removed-features.md](docs/z63-removed-features.md)；已知问题见 [docs/z63-known-issues-20261224.md](docs/z63-known-issues-20261224.md)。
