@@ -5,6 +5,7 @@
 #include "ms_addrs.h"
 #include "core/power_status.h"
 #include "port_camera_events.h"
+#include "addrs.h"
 #include "port_media.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
@@ -82,9 +83,22 @@ static FxResult read_event(Reader *r, uint32_t command, FxServiceReply *a)
         r->cursor = head;
         const FxZ63RecordingSnapshot take = fx_z63_recording_snapshot();
         const FxZ63CameraSnapshot state = {head, take.session, take.phase, media_flags(), HISTORY,
-                                            fx_z63_live_view(), (2u << FX_Z63_EV_OUTPUT) - 2u};
+                                            fx_z63_live_view(), (2u << FX_Z63_EV_LENS_OP) - 2u};
         memcpy(a->data, &state, sizeof(state));
         a->bytes = sizeof(state);
+        return FX_OK;
+    }
+    if (command == FX_Z63_EVENTS_DISPLAY_GET) {
+        FxZ63CameraDisplay d;
+        const volatile uint8_t *evf = fw_view(Z63_DS_EVF_SELECTED, 1u);
+        const volatile uint32_t *st = (const volatile uint32_t *)(const volatile void *)fw_view(EV_DISP_STATE, 4u);
+        const volatile uint8_t *osd = fw_view(EV_OSD_BYTE, 1u);
+        d.view = fx_z63_live_view();
+        d.evf_selected = evf ? *evf : 0u;
+        d.osd_ready = osd ? *osd : 0u;
+        d.disp_state = st ? *st : 0u;
+        memcpy(a->data, &d, sizeof(d));
+        a->bytes = sizeof(d);
         return FX_OK;
     }
     if (command != FX_Z63_EVENTS_NEXT) return FX_ARGUMENT;
@@ -92,6 +106,27 @@ static FxResult read_event(Reader *r, uint32_t command, FxServiceReply *a)
     if (r->cursor == head) return FX_EMPTY;
     memcpy(a->data, &history[r->cursor++ % HISTORY], sizeof(FxZ63CameraEvent));
     a->bytes = sizeof(FxZ63CameraEvent);
+    return FX_OK;
+}
+
+static uint32_t setting_get(const FxServiceRequest *q, FxServiceReply *a)
+{
+    if (q->bytes != 4u) return FX_ARGUMENT;
+    uint32_t key;
+    memcpy(&key, q->data, sizeof(key));
+    if (!key || key >= (uint32_t)EV_DS_KEY_MAX) return FX_ARGUMENT;
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    const volatile uint32_t *site = (const volatile uint32_t *)(const volatile void *)fw_view(EV_DS_GETTER_SITE, 4u);
+    if (!site || *site != (uint32_t)EV_DS_GETTER_WORD) return FX_STATE;
+    typedef uint32_t (*GetFn)(uint32_t);
+    uint32_t value = ((GetFn)(uintptr_t)EV_DS_GETTER)(key);
+#else
+    extern int fx_test_z63_ev_ds_get(uint32_t key, uint32_t *out);
+    uint32_t value = 0u;
+    if (!fx_test_z63_ev_ds_get(key, &value)) value = 0u;
+#endif
+    memcpy(a->data, &value, sizeof(value));
+    a->bytes = sizeof(value);
     return FX_OK;
 }
 
@@ -117,7 +152,8 @@ static FxResult events(uint32_t op, FxPlatformOwner *owner, uint64_t token,
         return FX_OK;
     }
     if (op != FX_RESOURCE_ATTACH && op != FX_RESOURCE_CALL) return FX_ARGUMENT;
-    if (op == FX_RESOURCE_CALL && (!q || !a || q->bytes || q->arg[3] || q->arg[2] > UINT32_MAX))
+    if (op == FX_RESOURCE_CALL && (!q || !a || q->arg[3] || q->arg[2] > UINT32_MAX ||
+                                   ((uint32_t)q->arg[2] != FX_Z63_EVENTS_SETTING_GET && q->bytes)))
         return FX_ARGUMENT;
     if (atomic_exchange_explicit(&busy, 1u, memory_order_acquire)) return FX_BUSY;
     FxResult result = op == FX_RESOURCE_ATTACH ? FX_BUDGET : FX_STALE;
@@ -127,7 +163,13 @@ static FxResult events(uint32_t op, FxPlatformOwner *owner, uint64_t token,
         const uint64_t current = atomic_load(&r->token);
         if (!current && !slot) slot = r;
         if (current != token) continue;
-        result = op == FX_RESOURCE_ATTACH ? FX_OK : read_event(r, (uint32_t)q->arg[2], a);
+        if (op == FX_RESOURCE_ATTACH) {
+            result = FX_OK;
+        } else if ((uint32_t)q->arg[2] == FX_Z63_EVENTS_SETTING_GET) {
+            result = setting_get(q, a);
+        } else {
+            result = read_event(r, (uint32_t)q->arg[2], a);
+        }
         slot = 0;
         break;
     }

@@ -205,3 +205,97 @@ GATE_ENTRY fx_z63_ev_dsid_ret_gate
     .balign 8
 8:  .quad EV_DSID_RET_RESUME
 .size fx_z63_ev_dsid_ret_gate, .-fx_z63_ev_dsid_ret_gate
+
+/* OSD enable / disable calls: observe the stock OSD ready flag after stock returns. */
+.macro OSD_GATE name, target
+GATE_ENTRY \name
+    adrp x16, fx_z63_event_users
+    add x16, x16, :lo12:fx_z63_event_users
+    ldr w16, [x16]
+    cbz w16, 9f
+    sub sp, sp, #0x20
+    stp x30, xzr, [sp, #0x10]
+    ldr x16, 8f
+    blr x16
+    bl fx_z63_obs_osd
+    ldp x30, xzr, [sp, #0x10]
+    add sp, sp, #0x20
+    ret
+9:  ldr x16, 8f
+    br x16
+    .balign 8
+8:  .quad \target
+.size \name, .-\name
+.endm
+
+OSD_GATE fx_z63_ev_osd_on_gate, EV_OSD_ON_TARGET
+OSD_GATE fx_z63_ev_osd_off_gate, EV_OSD_OFF_TARGET
+
+/* Touch gesture forwarder entry at 0x40d2c71c (link=False, cbnz w0, 0x40d2c7b4).
+ * w0=mode (0 = dispatch), x1=64-byte gesture event. For w0!=0 stock returns 0 immediately. */
+.macro ENTRY_SAVE_ALL
+    sub sp, sp, #0xc0
+    stp x0, x1, [sp, #0x00]
+    stp x2, x3, [sp, #0x10]
+    stp x4, x5, [sp, #0x20]
+    stp x6, x7, [sp, #0x30]
+    stp x8, x9, [sp, #0x40]
+    stp x10, x11, [sp, #0x50]
+    stp x12, x13, [sp, #0x60]
+    stp x14, x15, [sp, #0x70]
+    stp x16, x17, [sp, #0x80]
+    str x30, [sp, #0x90]
+    mrs x16, nzcv
+    str x16, [sp, #0x98]
+.endm
+
+.macro ENTRY_RESTORE_ALL
+    ldr x16, [sp, #0x98]
+    msr nzcv, x16
+    ldp x0, x1, [sp, #0x00]
+    ldp x2, x3, [sp, #0x10]
+    ldp x4, x5, [sp, #0x20]
+    ldp x6, x7, [sp, #0x30]
+    ldp x8, x9, [sp, #0x40]
+    ldp x10, x11, [sp, #0x50]
+    ldp x12, x13, [sp, #0x60]
+    ldp x14, x15, [sp, #0x70]
+    ldr x30, [sp, #0x90]
+    ldp x16, x17, [sp, #0x80]
+    add sp, sp, #0xc0
+.endm
+
+GATE_ENTRY fx_z63_ev_touch_gate
+    cbz w0, 1f
+    mov w0, wzr
+    ret
+1:  adrp x16, fx_z63_event_users
+    add x16, x16, :lo12:fx_z63_event_users
+    ldr w16, [x16]
+    cbz w16, 9f
+    ENTRY_SAVE_ALL
+    bl fx_z63_obs_gesture
+    ENTRY_RESTORE_ALL
+    mov w0, wzr
+9:  ldr x16, 8f
+    br x16
+    .balign 8
+8:  .quad EV_TOUCH_RESUME
+.size fx_z63_ev_touch_gate, .-fx_z63_ev_touch_gate
+
+/* Lens command dispatcher entry at 0x40f8d514 (link=False, str x30, [sp, #-0x20]!).
+ * w0=op (0..0x16), x1=payload. */
+GATE_ENTRY fx_z63_ev_lens_op_gate
+    adrp x16, fx_z63_event_users
+    add x16, x16, :lo12:fx_z63_event_users
+    ldr w16, [x16]
+    cbz w16, 9f
+    ENTRY_SAVE_ALL
+    bl fx_z63_obs_lens_op
+    ENTRY_RESTORE_ALL
+9:  str x30, [sp, #-0x20]!
+    ldr x16, 8f
+    br x16
+    .balign 8
+8:  .quad EV_LENS_RESUME
+.size fx_z63_ev_lens_op_gate, .-fx_z63_ev_lens_op_gate

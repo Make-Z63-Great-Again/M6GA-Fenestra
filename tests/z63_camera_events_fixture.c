@@ -21,6 +21,7 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     return 0;
 }
 void power_status_read(PowerReading *p) { *p = (PowerReading){PORT_POWER_BATTERY, 5u, 1u}; }
+int fx_test_z63_ev_ds_get(uint32_t key, uint32_t *out) { *out = key ^ 0x5a5au; return 1; }
 
 static FxPlatformOwner a = {.owner = 3, .generation = 7}, b = {.owner = 4, .generation = 9};
 static FxServiceReply reply;

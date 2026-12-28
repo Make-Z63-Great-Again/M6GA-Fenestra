@@ -51,6 +51,14 @@ emits `OUTPUT` on changes.
    for a later worker tick. On `FX_STALE` or a sequence gap, take a fresh snapshot.
    A native task can drop a publication under contention. For lost settings or
    switches, query their respective services again. Close the handle on STOP.
+   `SETTING_GET` (2) takes a 4-byte payload holding one DSID key (`0 < key < 0x10000000`,
+   passed in `q->data`, since shared dispatch rejects non-zero `q->arg[3]` and the
+   command itself checks `q->bytes == 4`); it returns a 4-byte value from the stock DSID
+   getter after checking its site preimage, or `FX_ARGUMENT` for out-of-range keys and
+   `FX_STATE` on preimage mismatch. `DISPLAY_GET` (3) takes no payload and returns 16-byte
+   `FxZ63CameraDisplay {view, evf_selected, osd_ready, disp_state}` (`view` is the live
+   view mode, `evf_selected` the active EVF selector byte, `osd_ready` the OSD module
+   ready byte and `disp_state` the display state word). `kinds_mask` covers kinds 1..24.
 
 | Event | Meaning of key and value |
 | --- | --- |
@@ -65,6 +73,9 @@ emits `OUTPUT` on changes.
 | SHUTTER_KEY | Key is the merged shutter-key level (0 idle, 1 half, 2 full); value is the previous level. This is a key-state signal, not exposure start. |
 | PHOTO_REQ, PRECAP | PHOTO_REQ reports the request mode word in key and stock request return code in value across the three direct shared-service request call sites. PRECAP reports the precapture parameter word in key and stock return code in value (0 = accepted asynchronously). Neither confirms exposure or file completion. |
 | OUTPUT | EVF vs rear-LCD selector transition: key is old state (0 LCD, 1 EVF) and value is new state. Only published when both samples are readable. |
+| OSD (22) | Published after the stock OSD enable/disable routines return: key is the OSD-ready byte (1 enabled, 0 cleared), value is 0. This is the OSD module ready flag, not proof that a particular overlay pixel is on screen. |
+| GESTURE (23) | Touch forwarder mode 0 dispatch: key is `(x & 0xffff) \| ((y & 0xffff) << 16)` for contact 1 in touch-panel coordinates, value packs bits 0-7 active state (0-2), bits 8-15 gesture code (0-11; larger codes are not published) and bits 16-23 direction code. The full gesture payload is not decoded. Modes with `w0 != 0` return 0 immediately in stock and are not dispatched. |
+| LENS_OP (24) | Lens command dispatcher entry: key is the raw operation word (0..0x16; larger values are not published), value is the first `u32` of the payload (0 when payload is NULL or unreadable). Payload layouts differ by operation and are not decoded. |
 
 `SETTING` is also published from the stock DSID setter epilogue on successful commits
 that bypass plugin gates (including menu-initiated changes). A small non-blocking
