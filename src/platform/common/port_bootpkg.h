@@ -48,7 +48,7 @@ typedef struct FxBootPkg {
     uint32_t menu_offset;
     uint32_t menu_bytes;
     uint32_t static_gates;
-    uint32_t directory_bytes, asset_bytes, asset_offset, reads, seeks;
+    uint32_t directory_bytes, asset_bytes, asset_offset, total_bytes, reads, seeks;
     const uint8_t *menu_rows; /* Verified FXMC02 rows, in entry order, until release. */
     uint8_t *directory;       /* Owned v2 prefix, separate from a worker's raw window. */
     uint8_t identity[32];
@@ -88,6 +88,8 @@ FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
 
 /* Boot only, after switch selection. Advance still verifies each selected window. */
 FxResult fx_port_bootpkg_preload(FxBootPkg *pkg);
+/* Release preload body and reopen for sparse reads (e.g. on FX_BUDGET). */
+FxResult fx_port_bootpkg_drop_preload(FxBootPkg *pkg);
 
 /* Reopen the same static package without initiating a new boot or loose discovery. */
 FxResult fx_port_bootpkg_reopen(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer,

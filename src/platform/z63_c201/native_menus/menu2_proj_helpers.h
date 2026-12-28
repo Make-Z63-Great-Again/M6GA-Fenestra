@@ -159,4 +159,12 @@ static inline void record_parent_row(const FxNativePage *cur, uint32_t identity)
         fx_z63_menu3_set_parent_row(((const FxNativeRow *)cd->rows)[cidx].word[6]);
 }
 
+static inline void sync_tone_parent(const FxNativePage *page) {
+    if (page && page->identity == Z63_VN_IDENT_TONE &&
+        fx_z63_video_native_tone_parent && fx_z63_menu3_set_parent_row) {
+        uint32_t par = fx_z63_video_native_tone_parent();
+        if (par) fx_z63_menu3_set_parent_row(par);
+    }
+}
+
 #endif

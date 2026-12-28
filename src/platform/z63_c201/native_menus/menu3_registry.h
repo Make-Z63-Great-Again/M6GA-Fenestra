@@ -112,6 +112,7 @@ uint32_t fx_z63_menu3_take_dirty(void);
 int fx_z63_menu3_has_mutex_on_page(uint32_t group, uint32_t page_id);
 int fx_z63_menu3_notify_stock_pick(uint32_t group, uint32_t page_id, uint32_t stock_row_id);
 int fx_z63_menu3_has_parent_cond(uint32_t group, uint32_t page_id);
+int fx_z63_menu3_row_targets_own_page(uint32_t handle, const uint32_t *page_row_ids, uint32_t count);
 int fx_z63_menu3_get_list_meta(uint32_t handle, uint32_t *total, uint32_t *selected);
 const uint16_t *fx_z63_menu3_list_label_at(uint32_t handle, uint32_t idx);
 int fx_z63_menu3_pick_list_item(uint32_t handle, uint32_t idx);

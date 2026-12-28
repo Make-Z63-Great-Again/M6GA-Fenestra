@@ -72,6 +72,8 @@ static int g_va_mapped = 1;
 static uint32_t g_va_variant;
 static uint64_t g_index_slot;
 static uint32_t g_stock_id;
+static unsigned g_disp_menu_changes;
+void fx_z63_log_display_menu_changed(void) { ++g_disp_menu_changes; }
 void fx_log_stock_index(const uint32_t *id, VcLogIndex *out) {
     (void)out;
     g_stock_id = *id;
@@ -318,8 +320,9 @@ static void test_log_display(void) {
     assert(fx_z63_video_log_display_service.call(&own, FX_Z63_VIDEO_LOG_DISPLAY_CONFIG, &q, &a) == FX_OK);
 
     memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    unsigned ch_before = g_disp_menu_changes;
     assert(fx_z63_video_log_display_service.call(&own, FX_Z63_VIDEO_LOG_DISPLAY_COMMIT, &q, &a) == FX_OK);
-    assert(a.value[0] == 2u);
+    assert(a.value[0] == 2u && g_disp_menu_changes == ch_before + 1u);
 
     assert(fx_z63_log_display_label("N-Log", 2u, 70u) == 0x1234u);
     assert(strcmp(g_last_disp_label, "S-Log3") == 0 && g_last_disp_slot == 2u && g_last_disp_group == 70u);
@@ -615,7 +618,18 @@ static void test_video_color(void) {
     assert(g_captured_vn_cbs.is_master_on(NULL) == 1);
     assert(g_captured_vn_cbs.logs_mask(NULL) == 0);
     g_color_gate = 1;
+    /* videocol stopped (ui_seq == 0): must hide custom Log rows to avoid ghost choices */
+    assert(g_captured_vn_cbs.logs_mask(NULL) == 0);
+    FxZ63VideoColorView pub = {.flags = FX_Z63_VIDEO_COLOR_VIEW_ACTIVE, .log_type = 0u};
+    q.bytes = sizeof(pub); memcpy(q.data, &pub, sizeof(pub));
+    assert(fx_z63_video_color_service.call(&own, FX_Z63_VIDEO_COLOR_UI_VIEW, &q, &a) == FX_OK);
     assert(g_captured_vn_cbs.logs_mask(NULL) == 0x6);
+    {
+        unsigned ch0 = g_disp_menu_changes;
+        q.bytes = 0u;
+        assert(fx_z63_video_log_display_service.call(&own, FX_Z63_VIDEO_LOG_DISPLAY_CLEAR, &q, &a) == FX_OK);
+        assert(g_disp_menu_changes == ch0 + 1u);
+    }
     g_master_on = 0;
     assert(g_captured_vn_cbs.is_master_on(NULL) == 0);
     g_master_on = 1;

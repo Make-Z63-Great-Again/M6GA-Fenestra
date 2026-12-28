@@ -9,6 +9,7 @@ static FxResult start_static(FxBootPkg *p, const uint8_t *header, uint32_t total
     memcpy(p->directory, header, FX_BOOTPKG_HEADER_BYTES);
     FxResult r = pkg_read(p, p->directory + FX_BOOTPKG_HEADER_BYTES, bytes - FX_BOOTPKG_HEADER_BYTES, 0);
     if (r == FX_OK) r = pkg_seek(p, FX_SEEK_END, total);
+    p->total_bytes = total;
     if (r == FX_OK) r = parse_static_directory(p->directory, total, p);
     return r;
 }
@@ -63,6 +64,27 @@ FxResult fx_port_bootpkg_preload(FxBootPkg *p) {
     p->preload_pad = pad;
     p->window = bytes;
     return FX_OK;
+}
+
+FxResult fx_port_bootpkg_drop_preload(FxBootPkg *p) {
+    if (!p || !p->static_gates || !p->preload_pad || !p->raw || !p->directory)
+        return FX_STATE;
+    if (p->total_bytes < p->directory_bytes) return FX_BOUNDS;
+    fx_port_release(p->raw);
+    p->raw = 0;
+    p->preload_pad = p->raw_pad = p->raw_bytes = p->window = 0u;
+    if (!p->bounce_raw) {
+        p->bounce_raw = fx_port_allocate(READ_BYTES + 511u);
+        if (!p->bounce_raw) return FX_BUDGET;
+    }
+    FxResult r = pkg_open(p, 0);
+    if (r == FX_OK) r = pkg_seek(p, FX_SEEK_END, p->total_bytes);
+    if (r != FX_OK) {
+        (void)pkg_close(p);
+        fx_port_release(p->bounce_raw);
+        p->bounce_raw = 0;
+    }
+    return r;
 }
 
 FxResult fx_port_bootpkg_read_asset(FxBootPkg *p, uint8_t *dst, uint32_t bytes) {

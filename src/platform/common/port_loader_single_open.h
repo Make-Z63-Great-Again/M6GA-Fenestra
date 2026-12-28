@@ -69,4 +69,51 @@ static inline FxResult single_open_read(void *context, const char *file, uint8_t
     return cr != FX_OK ? cr : (error ? FX_IO : FX_OK);
 }
 
+extern int fx_card_port_card_mounted(void);
+
+static inline int demand_live_check(FxPortState *s, uint32_t epoch) {
+    FxStartupService *st = fx_port_core_startup(s);
+    return atomic_load(&s->phase) == 2u && atomic_load(&s->boot_settled) &&
+        atomic_load(&st->phase) == FX_STARTUP_RUNNING && !atomic_load(&st->abnormal_flag) &&
+        atomic_load(&st->shutdown_epoch) == epoch && !fx_startup_service_shutting_down(st) &&
+        atomic_load(&s->nvm_guard_latched) == 1u && !fx_port_media_removed() && fx_card_port_card_mounted();
+}
+
+typedef struct {
+    FxPortState *state;
+    FxPortModuleWorker *worker;
+    FxPlatformOwner *owner;
+    uint64_t ticket;
+} LoadWait;
+
+static inline int load_cancelled(void *context) {
+    LoadWait *wait = context;
+    return fx_startup_service_shutting_down(fx_port_core_startup(wait->state));
+}
+
+static inline FxResult load_yield(void *context) {
+    LoadWait *wait = context;
+    FxWorkerWait *lw = fx_port_core_loader_wait(wait->state);
+    if (lw->initialized) {
+        uint32_t expired = 0u;
+        if (fx_worker_wait_step(lw, wait->ticket, 2u, &expired) == FX_OK) return FX_OK;
+    }
+    return fx_port_task_delay_ticks(1u);
+}
+
+static inline FxResult load_poll(void *context) {
+    LoadWait *wait = context;
+    FxWorkerWait *lw = fx_port_core_loader_wait(wait->state);
+    if (lw->initialized) wait->ticket = fx_worker_wait_ticket(lw);
+    uint32_t phase = fx_port_worker_phase(wait->worker);
+    if (phase == FX_PORT_WORKER_LOADING) return FX_BUSY;
+    if (phase == FX_PORT_WORKER_FAULT) {
+        FxResult error = (FxResult)fx_port_worker_error(wait->worker);
+        if (error == FX_OK) error = FX_INTEGRITY;
+        fx_native_module_fault(wait->owner, error);
+        return error;
+    }
+    return phase == FX_PORT_WORKER_ACTIVE || phase == FX_PORT_WORKER_FINISHED ? FX_OK : FX_STATE;
+}
+
 #endif

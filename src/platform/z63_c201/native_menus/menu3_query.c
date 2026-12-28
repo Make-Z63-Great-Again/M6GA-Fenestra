@@ -430,6 +430,30 @@ int fx_z63_menu3_has_parent_cond(uint32_t g, uint32_t p) {
     return hit;
 }
 
+int fx_z63_menu3_row_targets_own_page(uint32_t handle, const uint32_t *page_row_ids, uint32_t count) {
+    if (!handle || !page_row_ids || !count || !fxi_m3_lock()) return 0;
+    int own = 0;
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *s = &fxi_m3_tab.slots[i];
+        if (!s->in_use || s->handle != handle) continue;
+        if (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER) break;
+        int saw = 0, all_local = 1;
+        for (uint32_t k = 0u; k < FX_Z63_MENU3_COND_MAX; ++k) {
+            if (s->cond[k].kind != FX_Z63_M3_COND_PARENT_ROW_EQ ||
+                (s->cond[k].flags & FX_Z63_M3_COND_NOT)) continue;
+            saw = 1;
+            int found = 0;
+            for (uint32_t r = 0u; r < count; ++r)
+                if (page_row_ids[r] == s->cond[k].value) { found = 1; break; }
+            if (!found) { all_local = 0; break; }
+        }
+        own = saw && all_local;
+        break;
+    }
+    fxi_m3_unlock();
+    return own;
+}
+
 int fx_z63_menu3_get_list_meta(uint32_t handle, uint32_t *total, uint32_t *selected) {
     if (!handle || !fxi_m3_lock()) return 0;
     int ok = 0;

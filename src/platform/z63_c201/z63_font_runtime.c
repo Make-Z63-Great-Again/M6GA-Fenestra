@@ -124,10 +124,11 @@ static int font_prepare_block(FxZ63FontBlock *b, uint32_t hif_size) {
 
 static void font_publish_block(FxPortState *s, FxZ63FeatureState *fs, FxZ63FontBlock *b) {
 #if defined(__aarch64__)
+    /* Update sizes before pointers so a larger HIF is never truncated mid-swap. */
     __asm__ volatile("dmb ish" ::: "memory");
-    *(volatile uint64_t *)(uintptr_t)Z63_C201_FONT_PTRS_SLOT = (uint64_t)(uintptr_t)&b->blk->ram_ptrs[0];
-    __asm__ volatile("dsb sy" ::: "memory");
     *(volatile uint64_t *)(uintptr_t)Z63_C201_FONT_SIZES_SLOT = (uint64_t)(uintptr_t)&b->blk->ram_sizes[0];
+    __asm__ volatile("dsb sy" ::: "memory");
+    *(volatile uint64_t *)(uintptr_t)Z63_C201_FONT_PTRS_SLOT = (uint64_t)(uintptr_t)&b->blk->ram_ptrs[0];
     __asm__ volatile("dsb sy; isb" ::: "memory");
 #else
     (void)b;

@@ -45,6 +45,8 @@ static int native_map_index(uint32_t id) {
 #pragma weak fx_z63_menu3_lookup_subpage
 #pragma weak fx_z63_menu3_has_child_for_row
 #pragma weak fx_z63_menu3_set_parent_row
+#pragma weak fx_z63_video_native_tone_parent
+extern uint32_t fx_z63_video_native_tone_parent(void);
 #pragma weak fx_z63_menu3_projection_rows
 #pragma weak fx_z63_m3_proj_splice_rows
 #pragma weak fx_z63_m3_proj_link
@@ -165,6 +167,7 @@ int fx_z63_projection_enabled(FxZ63FeatureState *fs, const FxNativePage *page,
 
 /* The common page refresh also resets stock disabled states and check marks. */
 static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np, int move_cursor) {
+    sync_tone_parent(page);
     const FxPortHal *hal = fx_port_hal();
     const Z63ProjectedPage *p = projected(fs, np);
     const FxNativeDescriptor *d = &p->descriptor;
@@ -256,7 +259,8 @@ void fx_z63_flush_pending_open(FxPortState *s) {
 void fx_z63_refresh_projection(FxPortState *s, FxNativePage *page) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     int np = native_page_index(fs, page);
-    if (np < 0 && !fx_z63_photo_sdr_target(page)) return;
+    int vn_file = page && page->identity == Z63_VN_IDENT_FILE;
+    if (np < 0 && !vn_file && !fx_z63_photo_sdr_target(page)) return;
     const FxPortHal *hal = fx_port_hal();
     void *mutex = (void *)(uintptr_t)FX_PORT_GUI_MUTEX;
     FX_PORT_FN(FX_PORT_GUI_LOCK_FN, void (*)(void *))(mutex);
@@ -266,8 +270,11 @@ void fx_z63_refresh_projection(FxPortState *s, FxNativePage *page) {
             Z63ProjectedPage *p = projected(fs, np);
             if (fx_z63_m3_proj_restore_stock_badges)
                 fx_z63_m3_proj_restore_stock_badges(page, page->identity & 0xffffu, page->identity >> 16);
-            if (p && p->descriptor.count == p->base_count && p->original_refresh) (void)((uint64_t (*)(FxNativePage *))p->original_refresh)(page);
+            if (p && (p->descriptor.count == p->base_count || vn_file) && p->original_refresh)
+                (void)((uint64_t (*)(FxNativePage *))p->original_refresh)(page);
             prepare_extra_rows(fs, page, np, 0);
+        } else if (vn_file && page->callbacks && ((const uintptr_t *)page->callbacks)[4]) {
+            (void)((uint64_t (*)(FxNativePage *))((const uintptr_t *)page->callbacks)[4])(page);
         }
         if (fx_z63_photo_sdr_target(page) && fx_z63_photo_sdr_refresh) fx_z63_photo_sdr_refresh(page);
         if (fx_native_menu_draw(&hal->ui.menu_draw, page) == FX_OK)
@@ -322,6 +329,7 @@ static uint64_t native_refresh(FxNativePage *page) {
     FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
     int np = native_page_index(fs, page);
     if (np < 0) return 0u;
+    sync_tone_parent(page);
     Z63ProjectedPage *p = projected(fs, np);
     if (fx_z63_m3_proj_restore_stock_badges)
         fx_z63_m3_proj_restore_stock_badges(page, page->identity & 0xffffu, page->identity >> 16);

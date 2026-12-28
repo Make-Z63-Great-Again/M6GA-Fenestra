@@ -497,6 +497,55 @@ int main(void) {
            g_fs.menu2.own_origin == 0x01170002u);
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
 
+    /* 5z. nlog_nr.level (PARENT_ROW_EQ 0x30fc OR 0x30ff, both on 0x117) must stay in OWN_PAGE only */
+    FxZ63Menu3Insert nr_lvl = {
+        .size = sizeof(nr_lvl), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x117u,
+        .anchor_row_id = 0x30ffu, .position = FX_Z63_M3_POS_AFTER, .control = 2u,
+        .option_count = 3u, .order = 50, .id = "nlog_nr.level",
+        .cond = {
+            {FX_Z63_M3_COND_PARENT_ROW_EQ, FX_Z63_M3_COND_OR, 0u, 0x30fcu},
+            {FX_Z63_M3_COND_PARENT_ROW_EQ, FX_Z63_M3_COND_OR, 0u, 0x30ffu},
+        },
+    };
+    assert(call_m3(TOK, FX_Z63_MENU3_INSERT_ROW, &nr_lvl, sizeof(nr_lvl), &rep) == FX_OK);
+    fx_z63_menu3_set_parent_row(0x30ffu);
+    g_rows_117[0].word[6] = 0x30fcu;
+    g_rows_117[1].word[6] = 0x30ffu;
+    g_rows_117[2].word[6] = 11826u;
+    FxNativeRow nr_dst[8]; uintptr_t nr_ev[8]; uint32_t nr_total = 3u;
+    uintptr_t nr_h[3] = {(uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop};
+    memcpy(nr_dst, g_rows_117, 3u * sizeof(FxNativeRow));
+    memcpy(nr_ev, g_evs_117, 3u * sizeof(uintptr_t));
+    FxNativeMenuProfile nr_prof = fx_port_make_menu_profile(&g_port, &g_core.page, &g_donor_row, 0x116u);
+    uint32_t nr_placed = fx_z63_m3_proj_splice_rows(2u, 0x117u, &g_donor_row, nr_dst, nr_ev,
+                                                    &nr_total, 8u, &nr_prof, nr_h, 0);
+    assert(nr_placed == 2u && nr_total == 5u); /* only p.cond & p.sub (0x31ba), NOT nlog_nr.level */
+    FxZ63Menu3RenderRow own_rows[4];
+    uint32_t own_n = fx_z63_menu3_collect_for_parent(2u, 0x117u, 0x30ffu, own_rows, 4u);
+    assert(own_n == 1u && strcmp(own_rows[0].id, "nlog_nr.level") == 0);
+    fx_z63_menu3_set_parent_row(0x31bau);
+
+    /* 5y. CONTROL_LIST title echoes selected label (stripping leading '*') */
+    {
+        uint16_t labels[2][FX_Z63_MENU2_LIST_LABEL_UTF16] = {
+            {'*','V','1','0',0},
+            {'S','t','o','c','k',0},
+        };
+        FxZ63Menu2Slot *lsl = &g_fs.menu2.slots[5];
+        memset(lsl, 0, sizeof(*lsl));
+        lsl->in_use = 1u; lsl->visible = 1u; lsl->enabled = 1u;
+        lsl->control = FX_Z63_MENU2_CONTROL_LIST;
+        lsl->title[0][0] = 'A'; lsl->title[0][1] = 'I'; lsl->title[0][2] = 0;
+        lsl->list_labels = labels; lsl->list_total = 2u; lsl->list_selected = 0u;
+        const uint16_t *lt = 0; uint32_t lb = 0u;
+        assert(fx_z63_lookup_text_lang(&g_port, 0, Z63_TEXT_M2_BASE + 5u * Z63_TEXT_M2_STRIDE, &lt, &lb) == 1);
+        assert(lb == 14u && lt[0] == 'A' && lt[2] == ':' && lt[3] == ' ' && lt[4] == 'V' && lt[6] == '0');
+        lsl->list_selected = 2u;
+        assert(fx_z63_lookup_text_lang(&g_port, 0, Z63_TEXT_M2_BASE + 5u * Z63_TEXT_M2_STRIDE, &lt, &lb) == 1);
+        assert(lb == 4u && lt[0] == 'A' && lt[1] == 'I' && lt[2] == 0);
+        lsl->list_labels = 0; lsl->in_use = 0u;
+    }
+
     /* 5a. 0x10a with badge-only binding on 0x31b8 stays flicker-free and wraps callbacks[4] */
     FxZ63Menu3Badge bg31b8 = {
         .size = sizeof(bg31b8), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x10au,

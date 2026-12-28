@@ -250,6 +250,11 @@ void fx_z63_nlog_nr_menu_changed(void) {
     if (fs) atomic_store(&fs->menu2.dirty, 1u);
 }
 
+void fx_z63_log_display_menu_changed(void) {
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    if (fs) atomic_store(&fs->menu2.dirty, 1u);
+}
+
 static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, uint64_t token,
                                const FxServiceRequest *q, FxServiceReply *a) {
     if (q->bytes != sizeof(FxZ63Menu2Row)) return FX_ARGUMENT;

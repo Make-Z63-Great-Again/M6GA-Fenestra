@@ -6,6 +6,11 @@
 
 extern uint64_t fx_z63_log_display_stock_label(const char *s, uint32_t slot, uint32_t group);
 extern void fx_log_stock_index(const uint32_t *id, VcLogIndex *out);
+#pragma weak fx_z63_log_display_menu_changed
+#pragma weak fx_z63_video_color_ui_seq
+#pragma weak fx_z63_menu3_lookup_mutex_by_option
+extern void fx_z63_log_display_menu_changed(void);
+extern uint32_t fx_z63_video_color_ui_seq(void);
 
 static _Atomic uint32_t s_lock;
 static FxZ63LogDisplayConfig s_staged;
@@ -155,6 +160,7 @@ static FxResult log_display_call(FxPlatformOwner *owner, uint32_t op,
         return FX_BUSY;
 
     FxResult result = FX_OK;
+    int notify = 0;
     a->bytes = 0u;
 
     if (op == FX_Z63_VIDEO_LOG_DISPLAY_STATUS) {
@@ -212,6 +218,7 @@ static FxResult log_display_call(FxPlatformOwner *owner, uint32_t op,
         atomic_store_explicit(&s_generation, gen, memory_order_release);
         atomic_store_explicit(&s_display_state, 1u | (s_active.selected << 1), memory_order_release);
         a->value[0] = gen;
+        notify = 1;
     } else {
         /* FX_Z63_VIDEO_LOG_DISPLAY_CLEAR */
         if (q->bytes) {
@@ -220,10 +227,13 @@ static FxResult log_display_call(FxPlatformOwner *owner, uint32_t op,
         }
         clear_locked(1u);
         a->value[0] = atomic_load_explicit(&s_generation, memory_order_acquire);
+        notify = 1;
     }
 
 done:
     lock_release();
+    if (notify && fx_z63_log_display_menu_changed)
+        fx_z63_log_display_menu_changed();
     return result;
 }
 
@@ -285,6 +295,12 @@ static int vn_tone_logs_mask(void *owner)
 {
     (void)owner;
     if (!video_feature_on(Z63_FEATURE_VIDEO_COLOR_LUT))
+        return 0;
+    /* Hide custom Log rows when videocol has neither published view state nor registered menu3 options. */
+    if (fx_z63_video_color_ui_seq && fx_z63_video_color_ui_seq() == 0u &&
+        (!fx_z63_menu3_lookup_mutex_by_option ||
+         (!fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP, Z63_VN_PAGE_TONE, 1u, Z63_VN_TONE_EXTRA_B, 0) &&
+          !fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP, Z63_VN_PAGE_TONE, 1u, Z63_VN_TONE_EXTRA_B2, 0))))
         return 0;
     /* Custom Log rows ride tone 2 only on proven H.265 10-bit path. */
     return vn_tone_get_setting(FX_Z63_TONE_KEY_FILE_TYPE) == FX_Z63_VIDEO_COLOR_FILE_H265_10

@@ -262,7 +262,7 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"显示插件状态。在扩展功能末行按 OK 更新插件。",
         u"查看并启用或停用存储卡中的各个插件。",
         u"开机时是否自动加载存储卡上的扩展功能。",
-        u"允许远程操控菜单、按键、开关与内存探测，平时保持关闭。",
+        u"允许远程操控菜单、按键、开关与内存查看，平时保持关闭。",
         u"连接电脑读写扩展文件与查看日志（默认开启）。",
         u"格式化存储卡时保护扩展插件文件夹不被删除。",
         u"清除本次运行的虚拟修改，恢复默认状态。",
@@ -418,6 +418,13 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                    sl->value < sl->option_count && sl->options[sl->value][0]) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
             (void)append_u16(sl->text_buf, 64u, pos, choice_label(sl));
+        } else if (sl->control == FX_Z63_MENU2_CONTROL_LIST &&
+                   sl->list_labels && sl->list_selected < sl->list_total &&
+                   sl->list_labels[sl->list_selected][0]) {
+            const uint16_t *lbl = sl->list_labels[sl->list_selected];
+            if (lbl[0] == (uint16_t)'*' && lbl[1]) ++lbl;
+            pos = append_u16(sl->text_buf, 64u, pos, u": ");
+            (void)append_u16(sl->text_buf, 64u, pos, lbl);
         }
         return (int)set_out(sl->text_buf, text, bytes);
     }

@@ -21,12 +21,13 @@ class StartRollback(unittest.TestCase):
         start = life.index('void fx_port_ensure_loader_started(')
         funcs = life[start:life.index('\n}', start)+2]
         funcs += load[load.index('static FxResult publish_slot('):load.index('static int wait_workers_ready(', load.index('static FxResult publish_slot('))]
+        load_fn = load[load.index('static void load_from_bootpkg('):load.index('\n}', load.index('static void load_from_bootpkg('))+2]
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             (d/'platform_port_profile.h').write_text(STUB_PROFILE)
             exe = d/'test.exe'
             subprocess.run([cc, '-std=c11', f'-I{d}', '-Iinclude', f'-I{COMMON}', '-Isrc/platform/z63_c201',
-                            'src/memory.c', '-x', 'c', '-', '-o', exe], input=STUB + funcs + MAIN, text=True,
+                            'src/memory.c', '-x', 'c', '-', '-o', exe], input=STUB + funcs + LOAD_STUB + load_fn + MAIN, text=True,
                            cwd=ROOT, check=True)
             subprocess.run([exe], check=True)
 
@@ -90,6 +91,30 @@ FxResult fx_account_release(FxAccountRow *a,uint64_t b,uint64_t c,uint32_t d){
 #define fx_port_service_call NULL
 #define fx_port_service_stop NULL
 '''
+LOAD_STUB = r'''
+#include "port_bootpkg.h"
+static unsigned drop_calls, advance_calls, wait_calls, rec_loads[2];
+static uint8_t dummy_data[16];
+void fx_port_bootpkg_mem_io(const FxBootPkg *p, FxModuleDirectory *io){(void)p;memset(io,0,sizeof(*io));}
+FxResult fx_port_alloc_module_slots(FxPortState *s,FxSharedAccounts *a,uint32_t c){(void)s;(void)a;(void)c;return FX_OK;}
+FxResult fx_port_match_retained(FxPortState *s,FxBootPkg *p,FxDiscoveredModule *d){(void)s;(void)p;(void)d;return FX_OK;}
+FxResult fx_port_bootpkg_preload(FxBootPkg *p){(void)p;return FX_OK;}
+void fx_port_bootpkg_release(FxBootPkg *p){(void)p;}
+const uint8_t *fx_port_bootpkg_entry_data(const FxBootPkg *p,uint32_t i,uint32_t *sz){(void)i;if(sz)*sz=16u;return p->preload_pad||advance_calls?dummy_data:NULL;}
+FxResult fx_port_bootpkg_advance(FxBootPkg *p,uint32_t i){(void)p;(void)i;++advance_calls;return FX_OK;}
+FxResult fx_port_bootpkg_preflight(const FxBootPkg *p,uint32_t i,const uint8_t id[32],uint64_t caps,FxDiscoveredModule *out){
+    (void)p;(void)i;(void)id;(void)caps;memset(out,0,sizeof(*out));out->entry_abi=FX_MODULE_ENTRY_SERVICES;return FX_OK;
+}
+FxResult fx_port_bootpkg_drop_preload(FxBootPkg *p){++drop_calls;p->preload_pad=0u;return FX_OK;}
+FxResult fx_port_bootpkg_finish(FxBootPkg *p){(void)p;return FX_OK;}
+static void record_load(FxPortState *s,uint32_t i,const char *id,FxResult r){(void)s;(void)id;if(i<2)rec_loads[i]=r;}
+static int latch_guard(FxPortState *s){(void)s;return FX_OK;}
+static int set_load_error(FxPortState *s,FxResult err){s->error=err;s->phase=3u;return 1;}
+static int wait_workers_ready(FxPortState *s,uint32_t c){(void)s;(void)c;++wait_calls;return 0;}
+static FxResult start_resident_module(FxPortState *s,const FxPlatform *pl,uint32_t i,FxDiscoveredModule *e,FxModuleDirectory *io){
+    (void)s;(void)pl;(void)i;(void)e;(void)io;return FX_OK;
+}
+'''
 MAIN = r'''
 int main(void){
     accounts.ready=1;
@@ -119,6 +144,29 @@ int main(void){
         assert(s.session_heap_left==(mode==4?4032:8192));
         if(mode>=2) free(allocated[1]);
         if(mode==4){free(allocated[0]);free(allocated[2]);}
+    }
+    /* Split non-reclaimable boot module uses session_heap_left; reclaimable skips it. */
+    for(unsigned rec=0;rec<=1;++rec){
+        _Atomic(FxPortModuleWorker*) workers[1]={0};
+        _Atomic(FxPlatformOwner*) owners[1]={0};FxPortServices *services[1]={0};
+        FxPortState s={.workers=workers,.owners=owners,.services=services,.static_gates=1u,
+                       .reclaim_slots=rec?1u:0u,.session_heap_left=8192,.phase=1u};
+        FxDiscoveredModule e={0};uint8_t pkg[8]={0};mode=4;n=freed=charged=0;
+        assert(start_worker_module(&s,0,&e,pkg,sizeof(pkg))==FX_IO);
+        assert(s.session_heap_left==(rec?8192u:4032u));
+        free(allocated[0]);free(allocated[1]);free(allocated[2]);
+    }
+    /* Drop preload and retry once when a split boot module hits FX_BUDGET. */
+    {
+        _Atomic(FxPortModuleWorker*) workers[1]={0};
+        _Atomic(FxPlatformOwner*) owners[1]={0};FxPortServices *services[1]={0};
+        FxPortState s={.workers=workers,.owners=owners,.services=services,.phase=1u,.session_heap_left=8192};
+        FxPlatform plat={0};
+        FxBootPkg pkg={.count=1u,.preload_pad=64u,.launch=1u};
+        drop_calls=advance_calls=wait_calls=0;mode=7;n=freed=charged=0;
+        load_from_bootpkg(&s,&plat,&pkg);
+        assert(drop_calls==1u && advance_calls==1u && wait_calls>=1u && !pkg.preload_pad);
+        assert(rec_loads[0]==FX_BUDGET); /* stub still fails alloc, confirming clean retry path */
     }
 }
 '''

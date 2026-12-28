@@ -432,3 +432,5 @@ FXI_VN_HIDDEN void fxi_vn_bind_moves(FxVideoList *v, int tone, uintptr_t move) {
             v->log_events[i].callback = move;
     }
 }
+
+uint32_t fx_z63_video_native_tone_parent(void) { return fxi_vn_stock_parent(); }
