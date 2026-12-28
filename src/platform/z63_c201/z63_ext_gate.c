@@ -1,11 +1,13 @@
 /* Z6III C2.01 extension gate, GATE.CFG (FXGT7/6/5/4/3/2/1) persistence, and z63.gate v1.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "z63_menu_registry.h"
 #include "module_services/camera_events.h"
 #include "module_services/core/power_status.h"
 #include "module_services/opengate_glue.h"
 #include "module_services/port_abi/port_photo_tools.h"
 #pragma weak fx_z63_photo_tools_sdr_revoke
+#pragma weak fx_z63_wake_gate_writer
 #include "../common/port_card_dma.h"
 #include "z63_gate_record.h"
 
@@ -398,6 +400,25 @@ int fx_z63_gate_toggle_safe_format(FxPortState *s) {
 }
 #endif
 
+/* GATE_SET on a persisted Menu2 switch must also update next_mask and dirty;
+ * leave plain Menu2 rows unpersisted and push no TOGGLE back to the caller. */
+static void note_menu2_gate_set(FxZ63FeatureState *fs, uint32_t code, int value) {
+    FxZ63Menu2State *m = &fs->menu2; uint64_t mask_bit = 0u;
+    if (!menu2_lock(m, 200u)) return;
+    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
+        FxZ63Menu2Slot *sl = &m->slots[i]; uint32_t index, bit;
+        if (!sl->in_use || sl->gate_code != code) continue; index = fx_z63_switch_index(m, i);
+        if (index == UINT32_MAX && !sl->preference_bit) break; bit = index != UINT32_MAX ? m->boot_bits[index] : sl->preference_bit;
+        mask_bit = bit < 64u ? UINT64_C(1) << bit : 0u;
+        fs->gate.restore_mask &= ~mask_bit; sl->value = m->slots[index == UINT32_MAX ? i : index].value = (uint32_t)(value != 0);
+        if (value) { atomic_fetch_or(&fs->gate.next_mask, mask_bit); if (sl->preference_bit) atomic_fetch_or(&fs->gate.enabled_mask, mask_bit); }
+        else { atomic_fetch_and(&fs->gate.next_mask, ~mask_bit); if (sl->preference_bit) atomic_fetch_and(&fs->gate.enabled_mask, ~mask_bit); }
+        atomic_store(&fs->gate.dirty, 1u); atomic_store(&m->dirty, 1u);
+        break;
+    }
+    menu2_unlock(m);
+}
+
 int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || !id_code) return Z63_GATE_ERR_INVALID;
@@ -416,6 +437,9 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
     if (!fx_z63_gate_code_bit(id_code, &bit)) {
         int value = fx_z63_menu2_gate(fs, id_code, &on);
         if (value < 0) return value;
+        note_menu2_gate_set(fs, id_code, value);
+        if (atomic_load(&fs->gate.dirty) && fx_z63_wake_gate_writer)
+            fx_z63_wake_gate_writer(s);
         fx_z63_gate_publish_setting(fs, id_code, (uint32_t)value);
         return Z63_GATE_OK;
     }
