@@ -141,10 +141,6 @@
     "src/card_boot_native.c": {
       "ifdefs": 16
     },
-    "src/card_port_install.c": {
-      "max_fn_lines": 208,
-      "max_fn_cc": 62
-    },
     "src/card_safe_format.c": {
       "max_fn_lines": 158,
       "max_fn_cc": 82

@@ -105,7 +105,9 @@ int main(void) {
         pie = build.extract_pie_image(build_dir / 'port.elf', table)
         import json, struct
         report = json.loads((build_dir / 'build.json').read_text(encoding='utf-8'))
-        self.assertEqual(report['routes'], 349)
+        self.assertGreaterEqual(report['routes'], 349)
+        ce = next(s for s in report['port_services'] if s['name'] == 'camera_events')
+        self.assertEqual(ce['routes'], 10)
         self.assertEqual(report['plugin_catalog']['bindings']['camera.events'], 1)
         self.assertIn('camera.events', report['plugin_catalog']['portable_bindings'])
 
