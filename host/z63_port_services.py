@@ -130,7 +130,7 @@ def verify_registry(services, pie, table):
                 capabilities[name] = struct.unpack_from('<I', image, pos + 24)[0]
             else:  # add_service_binding() replaces the base display binding.
                 capabilities[name] = SDK_BINDING | (SDK_MENU if name == 'camera.display.scene' else 0)
-    if len(names) + len(services) > 256:  # Z63_MAX_MERGED_BINDINGS
+    if len(names) + len(services) > 512:  # Z63_MAX_MERGED_BINDINGS
         raise ValueError('merged Z63 bindings exceed capacity')
     for index, service in enumerate(services):
         pos = start + index * record.size

@@ -2,13 +2,14 @@
 #include "services.h"
 #include "recording_state.h"
 #include "live_view.h"
+#include "ms_addrs.h"
 #include "core/power_status.h"
 #include "port_camera_events.h"
 #include "port_media.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
-enum { HISTORY = 32, READERS = 16 };
+enum { HISTORY = 64, READERS = 16 };
 typedef struct {
     _Atomic uint64_t token;
     uint64_t cursor;
@@ -19,7 +20,7 @@ extern _Atomic uint32_t fx_z63_event_users;
 static _Atomic uint32_t busy, gaps;
 static uint64_t head;
 static FxZ63CameraEvent history[HISTORY];
-static uint32_t last_media, last_view;
+static uint32_t last_media, last_view, last_output, last_output_valid;
 static uint64_t last_sample;
 _Static_assert((unsigned)Z63_VIEW_PHOTO == FX_Z63_VIEW_PHOTO && (unsigned)Z63_VIEW_VIDEO == FX_Z63_VIEW_VIDEO,
                "live view codes");
@@ -64,6 +65,13 @@ static void tick(void)
     if (view != last_view) append(FX_Z63_EV_VIEW, 0u, last_view, view);
     last_media = media;
     last_view = view;
+    const volatile uint8_t *evf = fw_view(Z63_DS_EVF_SELECTED, 1u);
+    if (evf) {
+        uint32_t out = *evf ? 1u : 0u;
+        if (last_output_valid && out != last_output) append(FX_Z63_EV_OUTPUT, 0u, last_output, out);
+        last_output = out;
+        last_output_valid = 1u;
+    }
     atomic_store_explicit(&busy, 0u, memory_order_release);
 }
 
@@ -74,7 +82,7 @@ static FxResult read_event(Reader *r, uint32_t command, FxServiceReply *a)
         r->cursor = head;
         const FxZ63RecordingSnapshot take = fx_z63_recording_snapshot();
         const FxZ63CameraSnapshot state = {head, take.session, take.phase, media_flags(), HISTORY,
-                                            fx_z63_live_view(), (2u << FX_Z63_EV_SWITCH) - 2u};
+                                            fx_z63_live_view(), (2u << FX_Z63_EV_OUTPUT) - 2u};
         memcpy(a->data, &state, sizeof(state));
         a->bytes = sizeof(state);
         return FX_OK;

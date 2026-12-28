@@ -90,7 +90,7 @@ void fx_z63_attach_leave(void) {
 
 #define NATIVE(addr, type) ((type)(uintptr_t)(addr))
 #define PHYS_MASK UINT64_C(0x0000fffffffff000)
-#define Z63_PAGE_UNDO_MAX 256u
+#define Z63_PAGE_UNDO_MAX 512u
 
 typedef struct {
     uintptr_t va, copy;
@@ -249,7 +249,7 @@ static FxResult z63_prepare_claim(FxNativeMmuContext *src, uintptr_t page_va,
         if (!prev->restored || prev->orig_pa != orig_pa) return FX_STALE;
         ddr = prev->copy;
     }
-    if (!already_recorded && k_page_undo_count + *new_undo_slots >= Z63_PAGE_UNDO_MAX)
+    if (!already_recorded && k_page_undo_count + *new_undo_slots + 1u > Z63_PAGE_UNDO_MAX)
         return FX_BUDGET;
 
     uint32_t orig_attr = 0u;
