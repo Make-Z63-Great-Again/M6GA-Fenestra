@@ -219,13 +219,18 @@ int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs) {
     memset(fs->menu2.gate_live, 0, sizeof(fs->menu2.gate_live));
     fs->gate.restore_mask = 0u;
     atomic_store(&fs->gate.next_mask, 0u);
+    atomic_store(&fs->switch_enable, 0u);
     fx_z63_cancel_pixel(fs);
     atomic_fetch_add(&fs->debug_ticket, 1u);
-    for (uint32_t i = 0; i < fs->menu2.catalog_count; ++i)
+    for (uint32_t i = 0; i < fs->menu2.catalog_count; ++i) {
+        if (fs->gate.catalog_mask & (UINT64_C(1) << fs->menu2.boot_bits[i]))
+            atomic_fetch_or(&fs->switch_pending, UINT64_C(1) << i);
         fs->menu2.slots[i].value = fs->menu2.boot_bits[i] == 31u;
+    }
     for (uint32_t i = fs->menu2.catalog_count; i < Z63_MENU2_SLOTS; ++i) {
         FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
-        if (!sl->preference_bit) continue;
+        if (!sl->preference_bit && !(sl->in_use && sl->value &&
+            fx_z63_switch_index(&fs->menu2, i) != UINT32_MAX)) continue;
         sl->value = 0u;
         fx_z63_menu2_push_event_locked(sl, FX_Z63_MENU2_CONTROL_TOGGLE, 0u);
     }
@@ -237,15 +242,6 @@ int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs) {
 void fx_z63_nlog_nr_menu_changed(void) {
     FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
     if (fs) atomic_store(&fs->menu2.dirty, 1u);
-}
-
-/* Keep one position when the WLM takes over its switch. Never move a native row. */
-static void bind_switch(FxZ63Menu2State *m, uint32_t idx, uint32_t visible) {
-    uint32_t bound = fx_z63_switch_index(m, idx);
-    if (bound == UINT32_MAX || bound == idx) return;
-    m->slots[bound].visible = !visible;
-    m->slots[idx].place = m->slots[bound].place;
-    m->slots[idx].order = m->slots[bound].order;
 }
 
 static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, uint64_t token,
@@ -345,7 +341,8 @@ static FxResult menu2_update(FxZ63FeatureState *fs, uint64_t token,
     }
     if (fx_z63_gate_builtin_row(sl->gate_code)) upd.visible = 0u;
     bind_switch(&fs->menu2, upd.handle - 1u, upd.visible);
-    if (sl->preference_bit && sl->event_count) upd.value = sl->value;
+    if (sl->event_count && (sl->preference_bit || fx_z63_switch_index(&fs->menu2, upd.handle - 1u) != UINT32_MAX))
+        upd.value = sl->value;
     if (sdr) {
         if (!upd.visible || !upd.enabled) {
             sl->event_head = sl->event_count = 0u;

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "z63_features.h"
+#include "port_bootpkg.h"
 #include "fenestra_resources.h"
 
 static FxPortState port;
@@ -13,9 +14,14 @@ static _Atomic(FxPlatformOwner *) owners[2];
 static FxResident *residents[2];
 static const char *update;
 static FILE *handles[2];
-static unsigned ready, recording, opens, closes, allocations, corrupt, fail_close, revoke, phase, responded;
-_Atomic uint32_t fx_port_media_lost;
-int fx_z63_app_ready(void) { return ready; }
+static unsigned app_ready, recording, opens, closes, allocations, corrupt, fail_close, revoke, phase, responded;
+_Atomic uint32_t fx_port_media_lost, fx_port_format_state;
+static uint64_t ticks;
+static unsigned starts, stops, files, cursor;
+#define fx_load_ticks_now() ticks
+#define fx_load_frq_hz() 1000u
+#include "z63_plugin_switch.c"
+int fx_z63_app_ready(void) { return app_ready; }
 uint32_t fx_z63_recording_phase(void) { return recording; }
 uint32_t fxi_pc_plan_release(void) { return 0; }
 uint64_t fx_z63_debug_session(void) { return 0; }
@@ -32,15 +38,41 @@ FxNativeMenu *fx_port_core_menu(FxPortState *s) { abort(); }
 const FxPortHal *fx_port_hal(void) { abort(); }
 int fx_port_worker_responded(const FxPortModuleWorker *w) { return responded; }
 uint32_t fx_port_worker_phase(const FxPortModuleWorker *w) { return w ? phase : FX_PORT_WORKER_EMPTY; }
-FxResult fx_port_start_deferred(FxPortState *s, uint32_t i, uint32_t t, FxDemandCheck v) { abort(); }
+int fx_port_nvm_guard_latch(void) { port.nvm_guard_latched=1; return FX_OK; }
+FxResult fx_port_startup_health(void *s) { return FX_OK; }
+int fx_z63_pixel_idle(FxPortState *s) { return 1; }
+void fx_port_worker_unload(FxPortModuleWorker *w) {
+    assert(phase==FX_PORT_WORKER_ACTIVE); phase=FX_PORT_WORKER_STOPPING; ++stops;
+}
+FxResult fx_port_worker_reclaim(FxPortModuleWorker *w, uint32_t *bytes) {
+    assert(phase==FX_PORT_WORKER_QUIESCED); *bytes=4096; return FX_OK;
+}
+FxResult fx_port_start_deferred(FxPortState *s, uint32_t i, uint32_t t, FxDemandCheck v) {
+    assert(i==0 && v(s,i,t) && (s->deferred_slots&1));
+    ++starts; phase=FX_PORT_WORKER_ACTIVE; workers[i]=(FxPortModuleWorker *)&port;
+    s->deferred_slots&=~1ull;
+    if (s->boot_rows[i].staged) { fx_port_release(s->boot_rows[i].staged); s->boot_rows[i].staged=0; }
+    return FX_OK;
+}
 void *fx_port_allocate(uint32_t n) { ++allocations; return malloc(n); }
 void fx_port_release(void *p) { assert(p && allocations); --allocations; free(p); }
 int fx_service_name(const char *n, uint32_t size, int file) { return !!n[0]; }
-void fx_port_module_dir_path(char *p, uint32_t n) { abort(); }
-void fx_port_module_file_path(char *p, uint32_t n, const char *f) { abort(); }
-uint32_t test_card_dir_open(const char *p, int32_t *fd) { abort(); }
-uint32_t test_card_dir_close(int32_t fd) { abort(); }
+void fx_port_module_dir_path(char *p, uint32_t n) { strcpy(p,"PLUGINS"); }
+void fx_port_module_file_path(char *p, uint32_t n, const char *f) { strcpy(p,f); }
+uint32_t test_card_dir_open(const char *p, int32_t *fd) { cursor=0; *fd=3; return 0; }
+uint32_t test_card_dir_close(int32_t fd) { assert(fd==3); return 0; }
+uint32_t test_dir_next(int32_t fd, void *out) {
+    if (cursor>=files) return 0x80000030u;
+    const char *name=cursor++ ? "zed.wlm" : "pixshift.wlm";
+    uint8_t *p=out;
+    for (unsigned i=0; name[i]; ++i) p[14+2*i]=name[i];
+    FILE *f=fopen(name,"rb"); assert(f && !fseek(f,0,SEEK_END));
+    uint32_t n=(uint32_t)ftell(f); fclose(f); memcpy(p+0x218,&n,4); return 0;
+}
 int32_t test_card_open(const char *path, uint32_t flags, uint32_t attr) {
+    if (!strcmp(path,"pixshift.wlm") || !strcmp(path,"zed.wlm")) {
+        handles[1]=fopen(path,"rb"); assert(handles[1]); ++opens; return 1;
+    }
     int fd = !strcmp(path, "B:\\FENESTRA\\UPDATE.BIN");
     assert(!flags && !attr && (fd || !strcmp(path, "B:\\FENESTRA\\BOOTPKG.BIN")));
     if (fd && !update) return (int32_t)0x80000010;
@@ -78,8 +110,10 @@ int main(void) {
     port.feature_state=&fs; port.static_gates=port.boot_settled=port.nvm_guard_latched=1;
     port.phase=2; startup.phase=FX_STARTUP_RUNNING; port.deferred_slots=port.reclaim_slots=1;
     fs.gate.master_on=fs.gate.booted=fs.gate.next_mask=1;
+    fs.menu2.catalog_count=2; fs.menu2.boot_bits[1]=1; fs.gate.catalog_mask=3;
+    strcpy(port.boot_rows[0].id,"pixshift"); strcpy(port.boot_rows[1].id,"zed");
     FILE *f=fopen("BOOTPKG.BIN","rb"); assert(f && fread(port.retained_header,1,128,f)==128); fclose(f);
-    check(Z63_UPDATE_BUSY); ready=recording=1; check(Z63_UPDATE_BUSY); assert(!opens);
+    check(Z63_UPDATE_BUSY); app_ready=recording=1; check(Z63_UPDATE_BUSY); assert(!opens);
     recording=0; check(Z63_UPDATE_MISSING);
     update="BOOTPKG.BIN"; check(Z63_UPDATE_SAME);
     update="trigger.bin"; check(Z63_UPDATE_INVALID);
@@ -107,4 +141,48 @@ int main(void) {
     update="BOOTPKG.BIN"; check(Z63_UPDATE_RESTART); assert(port.update_data==saved);
     phase=FX_PORT_WORKER_QUIESCED; port.deferred_slots=1; check(Z63_UPDATE_STAGED);
     assert(!port.update_data && !allocations);
+    /* Start with no eager workers. A disabled replacement stays off. */
+    port.update_slot=0; port.nvm_guard_latched=0; workers[0]=0; fs.switch_pending=1;
+    ticks=1; app_ready=0; fx_z63_switch_tick(&port,&fs); assert(!starts);
+    app_ready=1; fx_z63_switch_tick(&port,&fs); assert(starts==1 && port.nvm_guard_latched);
+    fx_z63_switch_tick(&port,&fs); assert(!fs.switch_pending && fs.menu2.boot_mask==1);
+    update=0; files=2; fs.update_status=Z63_UPDATE_REQUEST;
+    fx_z63_update_tick(&port,&fs);
+    assert(fs.update_status==Z63_UPDATE_LOADING && fs.reload_slots==1 && allocations==1);
+    assert(port.boot_rows[1].loose.bytes && !port.boot_rows[1].staged && !workers[1]);
+    fx_z63_switch_tick(&port,&fs); ticks+=300; fx_z63_switch_tick(&port,&fs);
+    assert(stops==1 && fs.switch_stopping==1);
+    phase=FX_PORT_WORKER_QUIESCED; fx_z63_switch_tick(&port,&fs);
+    fx_z63_switch_tick(&port,&fs); fx_z63_switch_tick(&port,&fs); fx_z63_update_tick(&port,&fs);
+    assert(starts==2 && fs.reclaimed_bytes==4096 && !allocations && fs.update_status==Z63_UPDATE_LOADED);
+    check(Z63_UPDATE_SAME);
+    /* The disabled candidate is re-read and pinned to the digest chosen by the click. */
+    for (unsigned bad=0; bad<2; ++bad) {
+        FxBootPkg pkg; FxDiscoveredModule entry;
+        assert(!fx_port_bootpkg_reopen(&pkg,fx_port_platform()->identity,(FxFileObserver){0},port.retained_header));
+        port.boot_rows[1].loose.digest[0]^=bad;
+        assert(fx_port_bootpkg_selected(&pkg,&port,1,0,&entry)==(bad ? FX_INTEGRITY : FX_OK));
+        port.boot_rows[1].loose.digest[0]^=bad;
+        fx_port_bootpkg_release(&pkg); assert(!allocations);
+    }
+    fs.gate.next_mask=0; fs.switch_pending=1;
+    fx_z63_switch_tick(&port,&fs); ticks+=300; fx_z63_switch_tick(&port,&fs);
+    phase=FX_PORT_WORKER_QUIESCED; fx_z63_switch_tick(&port,&fs);
+    assert(stops==2 && !fs.menu2.boot_mask && !fs.switch_pending && fs.reclaimed_bytes==8192);
+    fs.gate.next_mask=1; fs.switch_pending=1; fx_z63_switch_tick(&port,&fs);
+    assert(starts==3 && opens==closes);
+    fx_z63_switch_tick(&port,&fs);
+    /* ON during STOP must wait for the old session and then launch exactly once. */
+    fs.gate.next_mask=0; fs.switch_pending=1;
+    fx_z63_switch_tick(&port,&fs); ticks+=300; fx_z63_switch_tick(&port,&fs);
+    fs.gate.next_mask=1; fx_z63_switch_tick(&port,&fs);
+    assert(stops==3 && starts==3 && fs.switch_pending && fs.switch_stopping);
+    phase=FX_PORT_WORKER_QUIESCED; fx_z63_switch_tick(&port,&fs);
+    fx_z63_switch_tick(&port,&fs); fx_z63_switch_tick(&port,&fs);
+    assert(starts==4 && !fs.switch_pending && !fs.switch_stopping && fs.menu2.boot_mask==1);
+    /* A stalled STOP must never release or replace a live session. */
+    fs.gate.next_mask=0; fs.switch_pending=1;
+    fx_z63_switch_tick(&port,&fs); ticks+=300; fx_z63_switch_tick(&port,&fs);
+    ticks+=3100; fx_z63_switch_tick(&port,&fs);
+    assert(fs.isolated_slots==1 && fs.switch_failed==1 && fs.reclaim_count==3 && starts==4);
 }

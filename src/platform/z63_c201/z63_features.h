@@ -177,7 +177,7 @@ typedef struct {
     uint64_t gate_used[2], gate_live[2];
     uint8_t by_place[Z63_MENU2_SLOTS], place_count, indexed;
     uint8_t boot_bits[FX_PORT_BOOT_ROWS];
-    uint64_t boot_mask;
+    _Atomic uint64_t boot_mask;
     _Atomic uint32_t catalog_count;
     _Atomic uint16_t own_title_id;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
@@ -186,7 +186,7 @@ typedef struct {
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
 
-/* Only the category switch can change its owner's next-boot choice. */
+/* Only the category switch can change its owner's load preference. */
 static inline uint32_t fx_z63_switch_index(const FxZ63Menu2State *m, uint32_t slot) {
     uint32_t count = atomic_load(&m->catalog_count);
     if (slot < count) return slot;
@@ -281,12 +281,21 @@ typedef struct FxZ63FeatureState {
     uint64_t idle_since[2];
     uint32_t reclaimed_bytes, reclaim_count;
     _Atomic uint32_t update_status;
+    /* Slot masks. The GUI publishes intent, only the loader changes worker lifetime. */
+    _Atomic uint64_t switch_pending, switch_failed, switch_enable;
+    uint64_t switch_stopping, switch_since[FX_PORT_BOOT_ROWS];
+    uint64_t reload_slots, scan_wait;
+    uint32_t scan_result;
+    uint32_t catalog_pixel, catalog_debug;
+    uint64_t catalog_reclaim;
 } FxZ63FeatureState;
 
 enum { Z63_UPDATE_IDLE, Z63_UPDATE_REQUEST, Z63_UPDATE_WAIT, Z63_UPDATE_STAGED,
        Z63_UPDATE_LOADING, Z63_UPDATE_LOADED, Z63_UPDATE_SAME, Z63_UPDATE_MISSING,
        Z63_UPDATE_BUSY, Z63_UPDATE_RESTART, Z63_UPDATE_INVALID, Z63_UPDATE_FAILED };
 int fx_z63_demand_allowed(FxZ63FeatureState *fs, uint32_t slot);
+int fx_z63_plugins_ready(FxPortState *s, FxZ63FeatureState *fs, uint32_t epoch);
+void fx_z63_switch_tick(FxPortState *s, FxZ63FeatureState *fs);
 void fx_z63_update_tick(FxPortState *s, FxZ63FeatureState *fs);
 
 enum { PX_IDLE, PX_REQUEST, PX_STARTED, PX_FAILED };

@@ -91,6 +91,11 @@ FxResult fx_port_bootpkg_reopen(FxBootPkg *out, const uint8_t identity[32], FxFi
 /* Explicit request only. UPDATE.BIN never participates in startup or loose discovery. */
 FxResult fx_port_bootpkg_update(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer);
 
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+FxResult fx_port_bootpkg_selected(FxBootPkg *, struct FxPortState *, uint32_t index, int updated,
+                                  FxDiscoveredModule *entry);
+#endif
+
 /* Do not advance while any worker still reads the current window. Finish closes
  * the reader without invalidating the last window, including on cancellation. */
 FxResult fx_port_bootpkg_advance(FxBootPkg *pkg, uint32_t index);
@@ -115,5 +120,6 @@ int fx_port_same_file_name(const char *a, const char *b);
 FxResult fx_port_card_module_read(void *context, const char *file, uint8_t *out,
                                   uint32_t capacity, uint32_t *bytes);
 void fx_port_card_dir_io(FxPortCardDir *dir, FxModuleDirectory *io);
+FxResult fx_port_read_plugin(FxFileObserver observer, const char *file, uint32_t bytes, uint8_t **out);
 
 #endif

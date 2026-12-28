@@ -95,7 +95,7 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
         return publish_slot(s, i, r, !late);
     }
     FxExecLayout layout;
-    int split = pkg_data && i < 64u && (s->reclaim_slots & (UINT64_C(1) << i));
+    int split = pkg_data && s->static_gates && i < 64u;
     FxResult mod_r = split ? fx_port_split_layout(entry->bytes, entry->image_bytes, entry->stacks, &layout)
                             : fx_port_session_layout_stacks(entry->bytes, entry->image_bytes, entry->stacks, &layout);
     if (mod_r != FX_OK) return publish_slot(s, i, mod_r, !late);
@@ -134,7 +134,8 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     FxPortModuleWorker *worker = 0;
     if (mod_r == FX_OK) mod_r = pkg_data
         ? fx_port_worker_start_wait_mem(w, bytes, session, session_bytes, entry, i + 1u, gen, caps,
-                                        be, fx_port_core_loader_wait(s), pkg_data, pkg_bytes, stack, &worker)
+                                        be, fx_port_core_loader_wait(s), pkg_data, pkg_bytes, stack,
+                                        split && !(s->reclaim_slots & (UINT64_C(1) << i)), &worker)
         : fx_port_worker_start_wait(w, bytes, session, session_bytes, entry, i + 1u, gen, caps,
                                     be, fx_port_core_loader_wait(s), &worker);
     s->workers[i] = worker;
@@ -252,6 +253,7 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
     if (r == FX_OK) r = fx_port_match_retained(s, pkg, 0);
     uint64_t launch = UINT64_MAX;
     if (r == FX_OK && pkg->static_gates) {
+        memset(s->boot_rows, 0, sizeof(s->boot_rows));
         const FxPortFeatureHooks *hooks = fx_port_hal()->features;
         launch = 0u;
         r = hooks && hooks->install_switches && pkg->count <= 64u
@@ -341,11 +343,9 @@ FxResult fx_port_start_deferred(FxPortState *s, uint32_t i, uint32_t ticket, FxD
         r = FX_STALE;
     if (r == FX_OK && (!demand_live(s, epoch) || !valid(s, i, ticket))) r = FX_INTERRUPTED;
     int updated = s->update_data && s->update_slot == i + 1u;
-    if (r == FX_OK && !updated) r = fx_port_bootpkg_advance(&pkg, i);
-    if (fx_port_bootpkg_finish(&pkg) != FX_OK) r = FX_CLOSE;
     FxDiscoveredModule entry;
-    if (updated) entry = s->update_entry;
-    else if (r == FX_OK) r = fx_port_bootpkg_preflight(&pkg, i, platform->module_identity, FX_SDK_CAPS, &entry);
+    if (r == FX_OK) r = fx_port_bootpkg_selected(&pkg, s, i, updated, &entry);
+    else if (fx_port_bootpkg_finish(&pkg) != FX_OK) r = FX_CLOSE;
     if (r == FX_OK && entry.entry_abi != FX_MODULE_ENTRY_SERVICES) r = FX_CAPABILITY;
     if (r == FX_OK && (!demand_live(s, epoch) || !valid(s, i, ticket))) r = FX_INTERRUPTED;
     if (r == FX_OK) {

@@ -130,6 +130,12 @@ FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t c
     *launch = 0u;
     for (uint32_t i = 0; i < count; ++i)
         init_catalog_slot(m, i, rows + i * FX_BOOTPKG_MENU_ROW_BYTES, bits[i], enabled, master, launch);
+    fs->catalog_pixel = pixel;
+    fs->catalog_debug = debug;
+    fs->catalog_reclaim = reclaim;
+    fs->switch_pending = fs->switch_failed = fs->switch_enable = fs->switch_stopping = 0u;
+    fs->reload_slots = fs->scan_wait = 0u;
+    memset(fs->switch_since, 0, sizeof(fs->switch_since));
     if (pixel && !(*launch & (UINT64_C(1) << (pixel - 1u)))) pixel = 0u;
     if (debug && !(*launch & (UINT64_C(1) << (debug - 1u)))) debug = 0u;
     s->deferred_slots = (pixel ? UINT64_C(1) << (pixel - 1u) : 0u) |
@@ -213,7 +219,7 @@ void fx_z63_demand_tick(FxPortState *s, FxZ63DemandStart start) {
         atomic_store(&fs->menu2.dirty, 1u);
         return;
     }
-    uint64_t waiting = fs->scene_slots & s->deferred_slots;
+    uint64_t waiting = fs->scene_slots & s->deferred_slots & ~fs->switch_pending & ~fs->isolated_slots;
     if (waiting) {
         uint64_t prepare = fx_z63_scene_mask(s);
         for (uint32_t i = 0; i < fs->menu2.catalog_count; ++i) {
@@ -229,7 +235,8 @@ void fx_z63_demand_tick(FxPortState *s, FxZ63DemandStart start) {
         }
     }
     slot = atomic_load(&fs->debug_slot);
-    if (!slot || !(s->deferred_slots & (UINT64_C(1) << (slot - 1u))) || !fx_z63_debug_session) return;
+    if (!slot || !(s->deferred_slots & ~fs->switch_pending & ~fs->isolated_slots & (UINT64_C(1) << (slot - 1u))) ||
+        !fx_z63_debug_session) return;
     uint64_t session = fx_z63_demand_allowed(fs, slot) ? fx_z63_debug_session() : 0u;
     ticket = atomic_load(&fs->debug_ticket);
     if (!session || (fs->debug_session == session && fs->debug_attempt == ticket)) return;
@@ -272,8 +279,14 @@ uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
             if (!next && index + 1u == fs->pixel_slot) fx_z63_cancel_pixel(fs);
             if (!next && index + 1u == fs->debug_slot) atomic_fetch_add(&fs->debug_ticket, 1u);
             fs->menu2.slots[index].value = next;
+            if (fs->gate.catalog_mask & (UINT64_C(1) << bit)) {
+                uint64_t flag = UINT64_C(1) << index;
+                if (!next) atomic_fetch_and(&fs->switch_enable, ~flag);
+                atomic_fetch_and(&fs->switch_failed, ~flag);
+                atomic_fetch_or(&fs->switch_pending, flag);
+            }
         }
-        if (slot == index) return 1u; /* Never replay the press in another session. */
+        if (slot == index) return 1u; /* The loader arms ON only for a newly started owner. */
     }
     sl->value = next;
     fx_z63_menu2_push_event_locked(sl, 1u, next);
@@ -298,10 +311,17 @@ void fx_z63_demand_loader_tick(FxPortState *s, FxZ63FeatureState *fs) {
 
 void fx_z63_demand_shutdown(FxPortState *s, FxZ63FeatureState *fs) {
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
+    for (uint32_t i = 0; i < fs->menu2.catalog_count; ++i) {
+        if (s->boot_rows[i].staged) fx_port_release(s->boot_rows[i].staged);
+        s->boot_rows[i].staged = 0;
+        s->boot_rows[i].loose.bytes = 0;
+    }
+    fs->reload_slots = fs->scan_wait = 0u;
     if (s->update_data) fx_port_release(s->update_data);
     s->update_data = 0;
     s->update_slot = 0u;
 #endif
+    fs->switch_pending = fs->switch_enable = fs->switch_failed = fs->switch_stopping = 0u;
     atomic_store(&fs->update_status, Z63_UPDATE_IDLE);
     atomic_store(&fs->pixel_slot, 0u);
     atomic_store(&fs->debug_slot, 0u);
