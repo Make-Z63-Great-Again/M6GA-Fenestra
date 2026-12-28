@@ -38,6 +38,7 @@ HARNESS = r'''
 #include "port_ai_model.h"
 
 extern const FxZ63ModuleService fx_z63_ai_model_service;
+void fx_z63_ai_model_tick(void);
 
 static int g_master_on = 1;
 int fx_z63_port_master_on(void) { return g_master_on; }
@@ -499,6 +500,28 @@ int main(void) {
     assert(!g_mtx_locked);
     assert(call_ai(FX_Z63_AI_DETECT, &spec744, sizeof(spec744), &a) == FX_OK);
     assert((int32_t)(uint32_t)a.value[0] == Z63_IPU_STATE_STOCK);
+
+    /* 10b. stop() keeps rollback intent across IPU mutex busy and master-off, tick finishes it */
+    req.spec.v4_crc = req.payload_crc = build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xE0u, 0u, 0);
+    assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_OK);
+    g_mtx_busy = 1;
+    fx_z63_ai_model_service.stop();
+    fx_z63_ai_model_tick();
+    g_master_on = 0;
+    fx_z63_ai_model_tick();
+    g_master_on = 1;
+    assert(call_ai(FX_Z63_AI_DETECT, &spec744, sizeof(spec744), &a) == FX_OK);
+    assert((int32_t)(uint32_t)a.value[0] == Z63_IPU_STATE_CUSTOM);
+    g_mtx_busy = 0;
+    g_master_on = 0; /* master-off must not block hardware rollback */
+    fx_z63_ai_model_tick();
+    g_master_on = 1;
+    assert(!g_mtx_locked);
+    assert(call_ai(FX_Z63_AI_DETECT, &spec744, sizeof(spec744), &a) == FX_OK);
+    assert((int32_t)(uint32_t)a.value[0] == Z63_IPU_STATE_STOCK);
+    /* Once rollback completed, tick is a no-op. */
+    fx_z63_ai_model_service.stop();
+    fx_z63_ai_model_tick();
 
     /* 11. RESTORE_ALL + RESTORE NOT_READY semantics */
     req.spec.v4_crc = req.payload_crc = build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xD0u, 0u, 0);

@@ -7,6 +7,7 @@
 #include "module_services/port_abi/port_r3d_ne.h"
 #include "module_services/port_abi/port_nlog_nr.h"
 #include "module_services/port_abi/port_photo_tools.h"
+#include "module_services/port_abi/port_ai_model.h"
 #include "module_services/opengate_glue.h"
 #include "native_menus/video_native_pages.h"
 #include "native_menus/imenu_strip.h"
@@ -22,6 +23,7 @@ extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
 #pragma weak fx_z63_m3_proj_tick_shortcuts
 #pragma weak fx_z63_demand_loader_tick
 #pragma weak fx_z63_demand_shutdown
+#pragma weak fx_z63_ai_model_tick
 
 static int binding_name_eq(const char *a, const char *b) {
     if (!a || !b) return 0;
@@ -427,6 +429,7 @@ static void z63_on_loader_tick(FxPortState *s) {
     fx_z63_nlog_nr_tick();
     fx_z63_photo_tools_tick();
     fx_z63_opengate_tick();
+    if (fx_z63_ai_model_tick) fx_z63_ai_model_tick();
     if (atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
         if (fs->gate.retry_ticks) --fs->gate.retry_ticks;
         else {
