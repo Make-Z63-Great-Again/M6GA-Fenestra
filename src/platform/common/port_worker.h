@@ -56,7 +56,7 @@ FxResult fx_port_worker_start_wait_mem(void *worker_allocation,uint32_t worker_b
                                        const FxDiscoveredModule *,uint32_t owner,uint32_t generation,
                                        uint32_t verified_capabilities,FxServiceBackend,
                                        FxWorkerWait *ready_wait,
-                                       const uint8_t *pkg_data,uint32_t pkg_bytes,void *stack,
+                                       const uint8_t *pkg_data,uint32_t pkg_bytes,void *stack,int sync_stop,
                                        FxPortModuleWorker **out);
 FxResult fx_port_worker_action(FxPortModuleWorker *,uint32_t action);
 FxResult fx_port_worker_restart(FxPortModuleWorker *, const FxDiscoveredModule *, uint32_t generation,
@@ -64,6 +64,7 @@ FxResult fx_port_worker_restart(FxPortModuleWorker *, const FxDiscoveredModule *
 FxResult fx_port_worker_reclaim(FxPortModuleWorker *,uint32_t *released);
 void fx_port_worker_park(FxPortModuleWorker *, int paused);
 void fx_port_worker_shutdown(FxPortModuleWorker *);
+void fx_port_worker_unload(FxPortModuleWorker *);
 int fx_port_worker_quiesced(const FxPortModuleWorker *);
 uint32_t fx_port_worker_phase(const FxPortModuleWorker *);
 int fx_port_worker_responded(const FxPortModuleWorker *);

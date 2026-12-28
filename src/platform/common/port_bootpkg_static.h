@@ -87,4 +87,27 @@ static FxResult advance_static(FxBootPkg *p, uint32_t i) {
     return r;
 }
 
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+/* Selection belongs to the loader. A staged buffer transfers to the package until worker startup. */
+FxResult fx_port_bootpkg_selected(FxBootPkg *pkg, FxPortState *s, uint32_t i, int updated,
+                                  FxDiscoveredModule *entry) {
+    if (!pkg || !s || !entry || i >= pkg->count || i >= FX_PORT_BOOT_ROWS) return FX_ARGUMENT;
+    FxPortBootRow *row = &s->boot_rows[i];
+    FxResult r = FX_OK;
+    if (!updated && !row->loose.bytes) r = fx_port_bootpkg_advance(pkg, i);
+    if (fx_port_bootpkg_finish(pkg) != FX_OK) return FX_CLOSE;
+    if (r != FX_OK) return r;
+    if (updated) { *entry = s->update_entry; return FX_OK; }
+    if (!row->loose.bytes)
+        return fx_port_bootpkg_preflight(pkg, i, fx_port_platform()->module_identity, FX_SDK_CAPS, entry);
+    *entry = row->loose;
+    pkg->raw = row->staged;
+    row->staged = 0;
+    if (pkg->raw) return FX_OK;
+    /* Reopening after an unload must see the exact file selected by the last scan. */
+    r = fx_port_read_plugin(pkg->observer, entry->file, entry->bytes, &pkg->raw);
+    if (r != FX_OK) return r;
+    return fx_bootpkg_verify_digest(pkg->raw, entry->bytes, entry->digest);
+}
+#endif
 #endif

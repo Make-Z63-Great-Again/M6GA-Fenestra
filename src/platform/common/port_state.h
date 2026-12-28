@@ -39,7 +39,12 @@
 typedef struct {
     char id[FX_MODULE_ID_BYTES];
     FxResult result;
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    FxDiscoveredModule loose;
+    uint8_t *staged;
+#endif
 } FxPortBootRow;
+_Static_assert(sizeof(FxPortBootRow) * FX_PORT_BOOT_ROWS <= 16385u, "boot rows share discovery scratch");
 
 struct FxPortState {
     /* Must remain at offset 0: Nikon Setup page->descriptor points to (uintptr_t)s. */

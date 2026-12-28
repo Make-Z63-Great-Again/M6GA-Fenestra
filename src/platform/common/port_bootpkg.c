@@ -255,6 +255,19 @@ FxResult fx_port_card_module_read(void *context, const char *file, uint8_t *out,
     return closed ? FX_CLOSE : error ? FX_IO : FX_OK;
 }
 
+FxResult fx_port_read_plugin(FxFileObserver observer, const char *file, uint32_t bytes, uint8_t **out) {
+    if (!bytes || bytes > FX_NATIVE_MODULE_PACKAGE_LIMIT) return FX_BOUNDS;
+    FxPortCardDir dir = {-1, observer, 0, 0};
+    uint8_t *data = fx_port_allocate(bytes + 1u);
+    if (!data) return FX_BUDGET;
+    uint32_t got = 0u;
+    FxResult r = fx_port_card_module_read(&dir, file, data, bytes + 1u, &got);
+    if (r == FX_OK && got != bytes) r = FX_IO;
+    if (r == FX_OK) *out = data;
+    else fx_port_release(data);
+    return r;
+}
+
 void fx_port_card_dir_io(FxPortCardDir *dir, FxModuleDirectory *io) {
     if (io) *io = (FxModuleDirectory){dir, card_dir_open, card_dir_next, card_dir_close, fx_port_card_module_read};
 }
