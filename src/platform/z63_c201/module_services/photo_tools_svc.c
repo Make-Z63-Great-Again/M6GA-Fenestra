@@ -320,6 +320,7 @@ int fx_z63_photo_tools_record_busy(void)
 
 int fx_z63_photo_tools_admitted(void)
 {
+    fx_z63_photo_tools_sync_gate();
     return !fx_z63_pt_state.stop_pending && photo_feature_on(Z63_FEATURE_PHOTO_TOOLS) &&
            atomic_load_explicit(&fx_z63_pt_state.feature_on, memory_order_acquire) != 0u;
 }
@@ -397,6 +398,7 @@ void fx_z63_photo_tools_sdr_revoke(void)
     atomic_fetch_add(&fx_z63_pt_state.sdr_epoch, 1u);
     fx_z63_pt_state.sdr_arm = 0u;
     fx_z63_pt_state.sdr_paused = 0u;
+    if (!fx_z63_photo_tools_admitted()) pt_i_revoke_wide();
 }
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
