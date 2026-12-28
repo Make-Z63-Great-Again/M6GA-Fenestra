@@ -40,6 +40,15 @@ static inline int category(uint32_t place) {
            (place >= FX_Z63_MENU_PLACE_CAT_ASSIST && place <= FX_Z63_MENU_PLACE_CAT_OTHER);
 }
 
+/* Keep one position when the WLM takes over its switch. Never move a native row. */
+static inline void bind_switch(FxZ63Menu2State *m, uint32_t idx, uint32_t visible) {
+    uint32_t bound = fx_z63_switch_index(m, idx);
+    if (bound == UINT32_MAX || bound == idx) return;
+    m->slots[bound].visible = !visible;
+    m->slots[idx].place = m->slots[bound].place;
+    m->slots[idx].order = m->slots[bound].order;
+}
+
 /* Restore a request through the normal WLM path. A preference cannot grant a live gate. */
 static inline void restore_switch(FxZ63FeatureState *fs, FxZ63Menu2Slot *sl) {
     static const struct { char stem[8], id[13]; uint8_t place, bit; } map[] = {
@@ -57,6 +66,16 @@ static inline void restore_switch(FxZ63FeatureState *fs, FxZ63Menu2Slot *sl) {
                   : !id_eq(fx_port_state()->boot_rows[idx].id, map[i].stem)) return;
         sl->preference_bit = map[i].bit;
         break;
+    }
+    uint64_t slot = UINT64_C(1) << idx;
+    if (idx < count && category(sl->place) && sl->visible && sl->enabled &&
+        (atomic_fetch_and(&fs->switch_enable, ~slot) & slot)) {
+        uint64_t bit = UINT64_C(1) << fs->menu2.boot_bits[idx];
+        if (!sl->value && (fs->gate.next_mask & bit) && fs->gate.master_on && !fx_port_media_removed()) {
+            sl->value = 1u;
+            fx_z63_menu2_push_event_locked(sl, FX_Z63_MENU2_CONTROL_TOGGLE, 1u);
+        }
+        return;
     }
     if (!sl->preference_bit) return;
     uint64_t mask = UINT64_C(1) << sl->preference_bit;

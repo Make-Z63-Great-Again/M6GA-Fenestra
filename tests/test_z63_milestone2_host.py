@@ -310,6 +310,7 @@ static void test_gate(void) {
     uint64_t launch = 0;
     assert(fx_z63_install_switches(&g_port, row, 1, &launch) == FX_OK && !launch);
     assert(fx_z63_toggle_locked(&g_fs, 0) && g_fs.gate.dirty);
+    assert(g_fs.switch_pending == 1 && !g_fs.switch_enable);
     assert(g_fs.gate.enabled_mask == Z63_GATE_DEFAULT_MASK && !g_fs.menu2.slots[0].event_count);
     g_fail_save = 1;
     assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STORE && g_fs.gate.dirty);
@@ -323,7 +324,7 @@ static void test_gate(void) {
     assert(!fx_z63_gate_save_to_card(&g_port));
     assert(!fx_z63_gate_record_decode(g_mock_file, g_mock_file_len, &m, &mask));
     assert(m && mask == Z63_GATE_DEFAULT_MASK);
-    /* An inactive photo plugin has only the package switch until the next boot. */
+    /* Persist the catalog choice even if power is lost before the loader runs. */
     const uint64_t profile = UINT64_C(0x10c0354ee4c2), look = UINT64_C(1) << 49;
     uint8_t photo[384] = "photlook";
     strcpy((char *)photo + 16, "org.m6ga.photo_look"); strcpy((char *)photo + 48, "photo_look");
@@ -418,6 +419,12 @@ static void test_switch_restart(void) {
             }
             if (boot == 2) break;
             assert(fx_z63_toggle_locked(&g_fs, slot) && g_fs.gate.dirty);
+            if (catalog && !boot) {
+                assert(g_fs.switch_pending == 1);
+                g_fs.switch_enable = 1;
+                uint32_t h = register_switch(&owner, cases[i].id, cases[i].place);
+                assert(!g_fs.switch_enable && poll_switch(&owner,h) == 1 && poll_switch(&owner,h) == -1);
+            }
             assert(!fx_z63_gate_save_to_card(&g_port));
             int master; uint64_t mask;
             assert(!fx_z63_gate_record_decode(g_mock_file, g_mock_file_len, &master, &mask));

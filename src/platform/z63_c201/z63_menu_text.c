@@ -369,6 +369,11 @@ static void append_m2_toggle(FxZ63FeatureState *fs, FxZ63Menu2Slot *sl,
     uint64_t next = atomic_load(&fs->gate.next_mask);
     if (atomic_load(&fs->gate.save_error))
         (void)append_u16(sl->text_buf, 64u, pos, li ? u" (未儲存)" : u" (未保存)");
+    else if (fs->switch_failed & (UINT64_C(1) << index))
+        (void)append_u16(sl->text_buf, 64u, pos, li ? u" (請重啟)" : u" (请重启)");
+    else if (fs->switch_pending & (UINT64_C(1) << index))
+        (void)append_u16(sl->text_buf, 64u, pos, (next & mask) ? (li ? u" (載入中)" : u" (加载中)")
+                                                              : (li ? u" (關閉中)" : u" (关闭中)"));
     else if ((fs->menu2.boot_mask ^ next) & mask & fs->gate.catalog_mask) {
         if (atomic_load(&fs->gate.dirty) || atomic_load(&fs->gate.saving))
             (void)append_u16(sl->text_buf, 64u, pos, li ? u" (儲存中)" : u" (保存中)");

@@ -8,6 +8,7 @@ static void fx_z63_reclaim_tick(FxPortState *s, FxZ63FeatureState *fs, uint64_t 
         uint32_t slot = k ? fs->debug_slot : fs->pixel_slot;
         if (!slot || slot > s->capacity || slot > 64u) continue;
         uint64_t mask = UINT64_C(1) << (slot - 1u);
+        if (fs->switch_stopping & mask) continue;
         if (!(s->reclaim_slots & mask) || ((s->deferred_slots | fs->isolated_slots) & mask)) continue;
         FxPortModuleWorker *w = s->workers[slot - 1u];
         uint32_t phase = fx_port_worker_phase(w);

@@ -39,7 +39,9 @@ class UpdateTests(unittest.TestCase):
         other_path.write_text(json.dumps(other), encoding='utf8')
         (tmp / 'both.bin').write_bytes(case.pack(*flags))
         case.out.write_bytes(original)
-        (tmp / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf8')
+        profile = STUB_PROFILE.replace('#define FX_PORT_CARD_DIR_NEXT ((uintptr_t)0)',
+            'uint32_t test_dir_next(int32_t, void *);\n#define FX_PORT_CARD_DIR_NEXT ((uintptr_t)test_dir_next)')
+        (tmp / 'platform_port_profile.h').write_text(profile, encoding='utf8')
         common = ROOT / 'src/platform/common'
         port = ROOT / 'src/platform/z63_c201'
         exe = tmp / 'check.exe'
