@@ -23,6 +23,9 @@
 #define PC_M_MODE               0x294u
 #define PC_M_Q                  0x26cu
 #define PC_M_WRITE              0x2498u
+#define PC_M_RAW_RECT           0x280u
+#define PC_M_IMG_W              0x178u
+#define PC_M_IMG_H              0x17cu
 #define PC_E_BLK                0x30u
 #define PC_E_PAY                0x40u
 #define PC_E_LEN                0x48u
@@ -48,7 +51,6 @@ enum {
 };
 
 extern uint32_t fx_z63_pc_stock_setting_get(uint32_t key);
-extern int32_t fx_z63_pc_stock_batch_get(const uint32_t *keys, int32_t *values, uint32_t count);
 extern uint64_t fx_z63_pc_stock_mark(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t fx_z63_pc_stock_free(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -59,7 +61,6 @@ extern uint64_t fx_z63_pc_stock_fill(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
 
 __attribute__((visibility("hidden"))) uint32_t fxi_pc_plan_release(void);
-__attribute__((visibility("hidden"))) uint32_t fxi_pc_hsfc_release(void);
 __attribute__((visibility("hidden"))) FxZ63PcRing *fxi_pc_ring_ptr(void);
 __attribute__((visibility("hidden"))) void fxi_pc_note_strip(uint32_t dims, uint32_t raw48,
                                                              uint64_t pay, int refused);
