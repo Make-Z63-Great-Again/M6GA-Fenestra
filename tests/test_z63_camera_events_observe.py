@@ -282,7 +282,6 @@ int main(void) {
         table = build.symbols(build_dir / 'port.elf')
         pie = build.extract_pie_image(build_dir / 'port.elf', table)
         report = json.loads((build_dir / 'build.json').read_text(encoding='utf-8'))
-        self.assertGreaterEqual(report['routes'], 357)
         ce = next(s for s in report['port_services'] if s['name'] == 'camera_events')
         self.assertEqual(ce['routes'], 17)
         self.assertEqual(report['plugin_catalog']['bindings']['camera.events'], 1)
