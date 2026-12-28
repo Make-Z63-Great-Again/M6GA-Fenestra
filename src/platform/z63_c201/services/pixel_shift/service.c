@@ -26,8 +26,9 @@ static struct {
 static FxResult close_dir(void)
 {
     int32_t fd = scan.fd[--scan.depth];
-    if (!fx_z63_app_ready() || fx_port_media_removed()) return FX_INTERRUPTED;
-    return FX_PORT_FN(FX_PORT_CARD_DIR_CLOSE, uint32_t (*)(int32_t))(fd) ? FX_CLOSE : FX_OK;
+    if (fx_port_media_removed()) return FX_INTERRUPTED;
+    FxResult closed = FX_PORT_FN(FX_PORT_CARD_DIR_CLOSE, uint32_t (*)(int32_t))(fd) ? FX_CLOSE : FX_OK;
+    return fx_z63_app_ready() ? closed : FX_INTERRUPTED;
 }
 
 static FxResult end_job(void);
@@ -230,8 +231,10 @@ static FxResult read_window(Seek64 seek, uint32_t index, uint32_t offset, uint32
         allowed() && seek(fd, offset, FX_SEEK_SET, &pos) == 1u && pos == offset &&
         allowed() && !fx_port_card_read_aligned(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
                 fd, bounce, bytes, &got) && got == bytes) result = FX_OK;
-    if (!fx_z63_app_ready() || fx_port_media_removed() || path[0] != fx_port_active_drive()) return FX_INTERRUPTED;
-    if (FX_PORT_CLOSE_FILE(fd)) return FX_CLOSE;
+    FxResult closed = FX_PORT_CLOSE_FILE(fd) ? FX_CLOSE : FX_OK;
+    if (!fx_z63_app_ready() || fx_port_media_removed() || path[0] != fx_port_active_drive())
+        return FX_INTERRUPTED;
+    if (closed != FX_OK) return closed;
     return allowed() ? result : FX_INTERRUPTED;
 }
 

@@ -85,7 +85,7 @@ static uint32_t dir_close(int32_t fd) {
     return 0u;
 }
 
-static uint32_t file_opens, file_closes, reads, fail_read, fail_seek, fail_close, stop_read;
+static uint32_t file_opens, file_closes, reads, fail_read, fail_seek, fail_close, stop_read, drop_ready_read;
 static uint64_t file_size = (UINT64_C(1) << 32) + 3u, position;
 
 /* One writable descriptor. Occupied slots are never opened for writing. */
@@ -175,6 +175,7 @@ uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
     assert(position + n <= file_size && allowed());
     ++reads;
     if (stop_read) fx_z63_registration.service->stop();
+    if (drop_ready_read) ready = 0;
     for (uint32_t i = 0; i < n; ++i) ((uint8_t *)buf)[i] = (uint8_t)(position + i);
     *done = n - fail_read;
     return 0;
@@ -183,7 +184,7 @@ uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
 uint32_t test_card_close(int32_t fd) {
     if (fd == 9) { assert(checked_fd); checked_fd = 0; return 0; }
     if (fd == 10) { assert(write_fd); write_fd = 0; return fail_close; }
-    assert(fd == 7 && ready && !fx_port_media_removed());
+    assert(fd == 7 && !fx_port_media_removed());
     ++file_closes;
     return fail_close;
 }
@@ -289,6 +290,16 @@ static void check_reads(void) {
     }
     assert(reads == 4);
     check_scan(4u);
+    assert(invoke(FX_Z63_PIXEL_SHIFT_SELECT, &sel, sizeof(sel)) == FX_OK);
+    drop_ready_read = 1;
+    uint32_t before_open = file_opens;
+    assert(invoke(op, &r, sizeof(r)) == FX_INTERRUPTED);
+    assert(!reply.bytes && file_opens == before_open + 1u && file_opens == file_closes);
+    drop_ready_read = 0;
+    ready = 1;
+    check_scan(4u);
+    assert(invoke(FX_Z63_PIXEL_SHIFT_SELECT, &sel, sizeof(sel)) == FX_OK);
+    assert(invoke(op, &r, sizeof(r)) == FX_OK && file_opens == file_closes);
 }
 
 static void check_stream(void) {
@@ -376,7 +387,7 @@ static void check_stream(void) {
         }
         assert(!allocs && !checked_fd && occupied == 1);
         if (i != 10 && i != 11 && i != 16) assert(!staging[0]);
-        if (i == 13 || i == 14) write_fd = 0; /* lost media owns the old handle */
+        if (i == 13) write_fd = 0; /* removed media owns the old handle */
         assert(!write_fd);
         ready = gate = 1; fx_port_media_lost = 0;
         wrong_size = refuse = short_by = recording = fail_close = bad_read = battery.exhausted = 0;
