@@ -149,6 +149,45 @@ static __attribute__((noinline)) void *copy_encoder_row(void *to, const void *fr
 }
 
 /* A detached setting may still serve its take. Other callers always bypass observation. */
+/* Pure helper shared by the gate and host tests: scale one stock byte/s rate for
+ow.
+ * word is an atomic snapshot of state and session the current recording mark (0 when idle). */
+uint32_t rwhq_scale_display_bps(const RwhqRow *row, uint32_t stock_byte_rate, uint32_t percent,
+                               uint32_t formats) {
+    if (!row || percent >= RWHQ_PERCENT_STOCK || !stock_byte_rate) return stock_byte_rate;
+    uint32_t format = rwhq_row_format(row);
+    if (!format || !(format & formats)) return stock_byte_rate;
+    uint64_t target = (uint64_t)row->bps * percent / 100u;
+    if (!target) return stock_byte_rate;
+    uint32_t target_bps = target > UINT32_MAX ? UINT32_MAX : (uint32_t)target;
+    if (CLASS_UNVERIFIED) target_bps = keep_class(row->bps, target_bps);
+    return (uint32_t)(target_bps >> 3);
+}
+
+typedef void *(*RowSelectorFn)(void *, const void *);
+static __attribute__((noinline)) uint32_t display_rate_inner(uint32_t stock_byte_rate, uint32_t w0, uint32_t w1, uint32_t w3) {
+    /* 0x40D08C50 builds {kind_flag, bit_flag, size, fps} on the stack for 0x402FFDCC. */
+    if (w3 > 2u || w0 > 4u || w1 > 11u) return stock_byte_rate;
+    uint32_t req[4] = { w3 ? 1u : 0u, w3 == 2u ? 1u : 0u, w0, w1 };
+    RwhqRow row;
+    __builtin_memset(&row, 0, sizeof(row));
+    ((RowSelectorFn)(uintptr_t)RWHQ_FW_CAPACITY_SELECTOR)(&row, req);
+    const uint32_t session = fx_z63_recording_preset_session();
+    const uint32_t setting = rwhq_state_look(atomic_load_explicit(&state, memory_order_acquire), session);
+    if (!setting || (setting & RWHQ_STATE_CLOSED)) return stock_byte_rate;
+    return rwhq_scale_display_bps(&row, stock_byte_rate, rwhq_setting_percent(setting),
+                                  rwhq_setting_formats(setting));
+}
+
+uint32_t rwhq_display_rate(uint32_t stock_byte_rate, uint32_t w0, uint32_t w1, uint32_t w3) {
+    /* Once the BL at 0x40D07664 is branched to our gate it no longer holds the stock
+     * instruction word; require the route to be ours instead of matching stock. */
+    if (UNVERIFIED || contact_failure() ||
+        fw_route(RWHQ_FW_DISPLAY_CALL, RWHQ_FW_DISPLAY_CALL_WORD) != FW_ROUTE_READY) return stock_byte_rate;
+    if (!stock_byte_rate) return stock_byte_rate;
+    return display_rate_inner(stock_byte_rate, w0, w1, w3);
+}
+
 void *rwhq_copy_row_for(void *to, const void *from, uint64_t bytes, uint64_t return_address) {
     if (RWHQ_FACT_ROW_COPY_VERIFIED && return_address == RWHQ_FW_ENCODER_CALL_RETURN &&
         (service.lease || (!UNVERIFIED && (atomic_load(&state) & RWHQ_STATE_SETTING))))

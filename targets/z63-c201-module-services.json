@@ -480,6 +480,12 @@
       "symbol": "rwhq_copy_row"
     },
     {
+      "site": "0x40d07664",
+      "before": "0x9400057b",
+      "link": true,
+      "symbol": "rwhq_display_rate_gate"
+    },
+    {
       "site": "0x40d22ae4",
       "before": "0xb9000128",
       "link": false,

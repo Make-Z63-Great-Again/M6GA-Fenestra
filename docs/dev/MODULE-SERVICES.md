@@ -75,6 +75,13 @@ with SET locked. Detaching cannot carry a setting into another take.
 * H.265 changes only the encoder caller's copy during preparation or recording. A reduction stops at the
   original class floor of 240 or 288 Mbit/s when applicable. Queries, buffer sizing, playback and the
   original table stay unchanged. STATUS reports the requested percentage and the resulting target separately.
+  In addition, the remaining-recording-time byte-rate call at `0x40d07664` is wrapped to scale
+  the displayed estimate by the active H.265 percentage for the matching format row. Only
+  this display estimate call site is wrapped: reverse time-to-capacity math (`0x40d076f8`),
+  timed estimates (`0x40d077fc`), buffer sizing and the hard-stop path (`0x40d245e0` ->
+  `0x40d25034`) are unchanged, so displayed remaining time and the actual hard-stop limit
+  can differ while a reduced rate is selected. ProRes display time is intentionally not
+  scaled because its hard-stop duration stays at the HQ rate.
 * ProRes 422 checks both the encoder's start copy and the grade used for frame dispatch before changing a MOV
   description. The first verdict belongs to that encoder start. A confirmed grade survives the same take's drain.
   Only a complete stock description can be relabelled. The Port cleans the modified cache lines and restores
