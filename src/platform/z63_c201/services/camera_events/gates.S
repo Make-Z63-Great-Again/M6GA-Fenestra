@@ -190,21 +190,37 @@ GATE_ENTRY fx_z63_ev_precap_gate
 8:  .quad EV_PRECAP_TARGET
 .size fx_z63_ev_precap_gate, .-fx_z63_ev_precap_gate
 
-/* DSID setter return (link=False at and w0, w20, #1): [sp,#0xc]=key, [sp,#8]=value. */
-GATE_ENTRY fx_z63_ev_dsid_ret_gate
-    and w16, w20, #1
+/* DSID commit wrapper (link=True on BL 0x410df484): x0=keys, x1=values, w2=count.
+ * Observe only when stock commit returns w0 != 0 (success). */
+.macro DSID_COMMIT_GATE name
+GATE_ENTRY \name
+    adrp x16, fx_z63_event_users
+    add x16, x16, :lo12:fx_z63_event_users
+    ldr w16, [x16]
     cbz w16, 9f
-    ldr w0, [sp, #0xc]
-    ldr w1, [sp, #8]
-    stp x30, xzr, [sp, #-0x10]!
-    bl fx_z63_obs_setting
-    ldp x30, xzr, [sp], #0x10
-9:  and w0, w20, #1
+    OBSERVE_PROLOGUE
     ldr x16, 8f
+    blr x16
+    str w0, [sp, #0x50]
+    cbz w0, 1f
+    ldr x0, [sp, #0x00]
+    ldr x1, [sp, #0x08]
+    ldr w2, [sp, #0x10]
+    bl fx_z63_obs_dsid_commit
+1:  ldr w0, [sp, #0x50]
+    OBSERVE_EPILOGUE
+    ret
+9:  ldr x16, 8f
     br x16
     .balign 8
-8:  .quad EV_DSID_RET_RESUME
-.size fx_z63_ev_dsid_ret_gate, .-fx_z63_ev_dsid_ret_gate
+8:  .quad EV_DS_COMMIT_TARGET
+.size \name, .-\name
+.endm
+
+DSID_COMMIT_GATE fx_z63_ev_dsid_commit0_gate
+DSID_COMMIT_GATE fx_z63_ev_dsid_commit1_gate
+DSID_COMMIT_GATE fx_z63_ev_dsid_commit2_gate
+DSID_COMMIT_GATE fx_z63_ev_dsid_commit3_gate
 
 /* OSD enable / disable calls: observe the stock OSD ready flag after stock returns. */
 .macro OSD_GATE name, target

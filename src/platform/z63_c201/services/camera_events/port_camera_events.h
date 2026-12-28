@@ -7,10 +7,16 @@
 
 /* SNAPSHOT, NEXT and DISPLAY_GET take no payload. SETTING_GET passes one u32 DSID key
  * as its 4-byte payload and returns a 4-byte value. Key 0 or keys >= 0x10000000 return
- * FX_ARGUMENT. An unknown or invalid DSID reads as 0, matching the stock getter. */
+ * FX_ARGUMENT. An unknown or invalid DSID reads as 0, matching the stock getter.
+ * SETTING_FILTER (optional, command 4) takes u32 count (0..32) plus count u32 keys in
+ * q->data (4 + 4*count bytes); only SETTING events for those keys are delivered, while
+ * non-SETTING events still reach every reader. count=0 clears the filter. Applying a
+ * filter drops this reader's queued events and resumes from the next event. Readers
+ * that never call SETTING_FILTER receive every event exactly as before. */
 enum {
     FX_Z63_EVENTS_SNAPSHOT, FX_Z63_EVENTS_NEXT,
-    FX_Z63_EVENTS_SETTING_GET, FX_Z63_EVENTS_DISPLAY_GET
+    FX_Z63_EVENTS_SETTING_GET, FX_Z63_EVENTS_DISPLAY_GET,
+    FX_Z63_EVENTS_SETTING_FILTER
 };
 enum {
     FX_Z63_EV_PREPARE = 1, FX_Z63_EV_WRITER_OPEN, FX_Z63_EV_ACTIVE,

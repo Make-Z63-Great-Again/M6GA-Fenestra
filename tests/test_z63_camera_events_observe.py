@@ -34,6 +34,8 @@ void fx_z63_events_publish(uint32_t kind, uint32_t session, uint32_t key, uint32
     (void)session;
     kinds[published] = kind; keys[published] = key; vals[published] = value; ++published;
 }
+static uint32_t invalidations;
+void fx_z63_events_invalidate(void) { ++invalidations; }
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     (void)bytes;
     if (at == 0xa03ab9788ull || at == 0xa048850c4ull) return (const volatile uint8_t *)(uintptr_t)at;
@@ -48,6 +50,7 @@ void fx_z63_obs_shutter(uint32_t);
 void fx_z63_obs_photo_req(const uint32_t *, uint32_t);
 void fx_z63_obs_precap(const uint32_t *, uint32_t);
 void fx_z63_obs_setting(uint32_t, uint32_t);
+void fx_z63_obs_dsid_commit(uint64_t, uint64_t, uint32_t);
 void fx_z63_obs_gesture(uint32_t, uint64_t);
 void fx_z63_obs_lens_op(uint32_t, uint64_t);
 
@@ -80,23 +83,31 @@ int main(void) {
     fx_z63_obs_setting(0x06000206u, 3u);
     fx_z63_obs_setting(0x06000206u, 4u);
     assert(published == 10u && kinds[8] == FX_Z63_EV_SETTING && vals[8] == 3u && vals[9] == 4u);
+    uint32_t ks[3] = {0x06000210u, 0u, 0x06000211u}, vs[3] = {11u, 99u, 12u};
+    fx_z63_obs_dsid_commit((uint64_t)ks, (uint64_t)vs, 3u);
+    assert(published == 12u && kinds[10] == FX_Z63_EV_SETTING && keys[10] == ks[0] && vals[10] == 11u &&
+           keys[11] == ks[2] && vals[11] == 12u && invalidations == 0u);
+    fx_z63_obs_dsid_commit((uint64_t)ks, (uint64_t)vs, 65u);
+    assert(published == 12u && invalidations == 1u);
+    fx_z63_obs_dsid_commit(0u, (uint64_t)vs, 1u);
+    assert(invalidations == 2u);
 
     uint8_t ev[64] = {0};
     ev[0x0c] = 1u; ev[0x0d] = 3u; ev[0x0e] = 2u;
     ev[0x16] = 0x56; ev[0x17] = 0x02; ev[0x18] = 0xbc; ev[0x19] = 0x01;
     fx_z63_obs_gesture(0u, (uint64_t)ev);
-    assert(published == 11u && kinds[10] == FX_Z63_EV_GESTURE &&
-           keys[10] == (0x0256u | (0x01bcu << 16)) && vals[10] == (1u | (3u << 8) | (2u << 16)));
+    assert(published == 13u && kinds[12] == FX_Z63_EV_GESTURE &&
+           keys[12] == (0x0256u | (0x01bcu << 16)) && vals[12] == (1u | (3u << 8) | (2u << 16)));
     fx_z63_obs_gesture(1u, (uint64_t)ev); /* non-dispatch mode ignored */
     ev[0x0d] = 12u; /* out of enum range ignored */
     fx_z63_obs_gesture(0u, (uint64_t)ev);
-    assert(published == 11u);
+    assert(published == 13u);
     uint32_t payload = 0x11223344u;
     fx_z63_obs_lens_op(0x16u, (uint64_t)&payload);
     fx_z63_obs_lens_op(0x17u, (uint64_t)&payload);
     fx_z63_obs_lens_op(2u, 0u);
-    assert(published == 13u && kinds[11] == FX_Z63_EV_LENS_OP && keys[11] == 0x16u && vals[11] == 0x11223344u
-           && keys[12] == 2u && vals[12] == 0u);
+    assert(published == 15u && kinds[13] == FX_Z63_EV_LENS_OP && keys[13] == 0x16u && vals[13] == 0x11223344u
+           && keys[14] == 2u && vals[14] == 0u);
     return 0;
 }
 ''', encoding='ascii')
@@ -203,6 +214,42 @@ int main(void) {
     assert(fx_z63_registration.service->shared(FX_RESOURCE_CALL, &owner, token, &q, &a) == FX_ARGUMENT);
     q = make_q(FX_Z63_EVENTS_NEXT); q.arg[3] = 1u;
     assert(fx_z63_registration.service->shared(FX_RESOURCE_CALL, &owner, token, &q, &a) == FX_ARGUMENT);
+
+    /* SETTING_FILTER (4): unfiltered reader keeps getting all events; filtered reader
+     * only queues matching SETTING keys and still receives non-SETTING events. */
+    FxPlatformOwner owner2; memset(&owner2, 0, sizeof(owner2)); owner2.owner = 2u; owner2.generation = 2u;
+    uint64_t token2 = (2ull << 48) | (2ull << 16) | 9u;
+    assert(fx_z63_registration.service->shared(FX_RESOURCE_ATTACH, &owner2, token2, 0, &a) == FX_OK);
+    uint32_t payload[3] = {2u, 0x06000206u, 0x06000207u};
+    q = make_q(FX_Z63_EVENTS_SETTING_FILTER); q.bytes = 4u + 8u; memcpy(q.data, payload, sizeof(payload));
+    assert(fx_z63_registration.service->shared(FX_RESOURCE_CALL, &owner, token, &q, &a) == FX_OK);
+    fx_z63_events_publish(FX_Z63_EV_SETTING, 0, 0x06000208u, 8u);
+    fx_z63_events_publish(FX_Z63_EV_SETTING, 0, 0x06000207u, 7u);
+    fx_z63_events_publish(FX_Z63_EV_OSD, 0, 1u, 0u);
+    q = make_q(FX_Z63_EVENTS_NEXT);
+    memset(&a, 0, sizeof(a));
+    assert(fx_z63_registration.service->shared(FX_RESOURCE_CALL, &owner, token, &q, &a) == FX_OK);
+    FxZ63CameraEvent ev; memcpy(&ev, a.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_EV_SETTING && ev.key == 0x06000207u && ev.value == 7u);
+    assert(fx_z63_registration.service->shared(FX_RESOURCE_CALL, &owner, token, &q, &a) == FX_OK);
+    memcpy(&ev, a.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_EV_OSD);
+    assert(fx_z63_registration.service->shared(FX_RESOURCE_CALL, &owner, token, &q, &a) == FX_EMPTY);
+    /* Unfiltered reader saw all three events. */
+    for (uint32_t i = 0; i < 3u; ++i)
+        assert(fx_z63_registration.service->shared(FX_RESOURCE_CALL, &owner2, token2, &q, &a) == FX_OK);
+    /* Invalid filter payloads are rejected without changing the active filter. */
+    payload[1] = 0u;
+    q = make_q(FX_Z63_EVENTS_SETTING_FILTER); q.bytes = 8u; memcpy(q.data, payload, 8u);
+    assert(fx_z63_registration.service->shared(FX_RESOURCE_CALL, &owner, token, &q, &a) == FX_ARGUMENT);
+    uint32_t zero = 0u; payload[0] = zero;
+    q = make_q(FX_Z63_EVENTS_SETTING_FILTER); q.bytes = 4u; memcpy(q.data, payload, 4u);
+    assert(fx_z63_registration.service->shared(FX_RESOURCE_CALL, &owner, token, &q, &a) == FX_OK);
+    fx_z63_events_publish(FX_Z63_EV_SETTING, 0, 0x06000208u, 9u);
+    q = make_q(FX_Z63_EVENTS_NEXT);
+    assert(fx_z63_registration.service->shared(FX_RESOURCE_CALL, &owner, token, &q, &a) == FX_OK);
+    memcpy(&ev, a.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_EV_SETTING && ev.key == 0x06000208u && ev.value == 9u);
     fx_z63_registration.service->stop();
     assert(fx_z63_event_users == 0u);
     return 0;
@@ -235,7 +282,7 @@ int main(void) {
         table = build.symbols(build_dir / 'port.elf')
         pie = build.extract_pie_image(build_dir / 'port.elf', table)
         report = json.loads((build_dir / 'build.json').read_text(encoding='utf-8'))
-        self.assertEqual(report['routes'], 354)
+        self.assertEqual(report['routes'], 357)
         self.assertEqual(report['plugin_catalog']['bindings']['camera.events'], 1)
         self.assertIn('camera.events', report['plugin_catalog']['portable_bindings'])
         self.assertIn('camera.audio.capture_filter', report['plugin_catalog']['portable_bindings'])
@@ -263,7 +310,7 @@ int main(void) {
 
         for name in ('fx_z63_obs_file_open', 'fx_z63_obs_file_close', 'fx_z63_obs_file_write',
                      'fx_z63_obs_shutter', 'fx_z63_obs_photo_req', 'fx_z63_obs_precap', 'fx_z63_obs_setting',
-                     'fx_z63_obs_osd', 'fx_z63_obs_gesture', 'fx_z63_obs_lens_op'):
+                     'fx_z63_obs_osd', 'fx_z63_obs_gesture', 'fx_z63_obs_lens_op', 'fx_z63_obs_dsid_commit'):
             addr = symbols.get(name)
             if addr:
                 cpu.hook_add(uc.UC_HOOK_CODE, lambda u, _a, _s, _d=None, n=name: obs_hook(u, n), begin=addr, end=addr)
@@ -279,6 +326,10 @@ int main(void) {
             'fx_z63_ev_precap_gate': 0x40f65f34,
             'fx_z63_ev_osd_on_gate': 0x40e44aac,
             'fx_z63_ev_osd_off_gate': 0x40e44b74,
+            'fx_z63_ev_dsid_commit0_gate': 0x410df484,
+            'fx_z63_ev_dsid_commit1_gate': 0x410df484,
+            'fx_z63_ev_dsid_commit2_gate': 0x410df484,
+            'fx_z63_ev_dsid_commit3_gate': 0x410df484,
         }
         for gname, stock in target_patch.items():
             gaddr = symbols[gname]
@@ -415,8 +466,30 @@ int main(void) {
         cpu.emu_start(ga, stack, count=10000)
         self.assertEqual(cpu.reg_read(reg.UC_ARM64_REG_X0), 4321)
 
-        # Mid-function gates (shutter, dsid_ret) preserve registers and NZCV.
-        for name in ('fx_z63_ev_shutter_gate', 'fx_z63_ev_dsid_ret_gate'):
+        # DSID commit wrapper gates only notify observer on stock success and return rc.
+        for idx in range(4):
+            name = f'fx_z63_ev_dsid_commit{idx}_gate'
+            self.assertEqual(run_gate(name, (0x71000060, 0x71000080, 3), zero_users=True), (0x1234, 0))
+            self.assertEqual(run_gate(name, (0x71000060, 0x71000080, 3))[1], 1)
+            self.assertEqual(recorded[0][0], 'fx_z63_obs_dsid_commit')
+            self.assertEqual(recorded[0][1][:3], (0x71000060, 0x71000080, 3))
+            # Failure return (x0=0) skips observer and still returns 0.
+            gaddr = symbols[name]
+            for off in range(0, 0x100, 8):
+                val, = struct.unpack('<Q', bytes(cpu.mem_read(gaddr + off, 8)))
+                if val == fake_stock:
+                    cpu.mem_write(gaddr + off, struct.pack('<Q', fw_base + 0x9100))
+                    break
+            cpu.mem_write(fw_base + 0x9100, struct.pack('<II', 0xaa1f03e0, 0xd65f03c0))
+            self.assertEqual(run_gate(name, (0x71000060, 0x71000080, 3)), (0, 0))
+            for off in range(0, 0x100, 8):
+                val, = struct.unpack('<Q', bytes(cpu.mem_read(gaddr + off, 8)))
+                if val == fw_base + 0x9100:
+                    cpu.mem_write(gaddr + off, struct.pack('<Q', fake_stock))
+                    break
+
+        # Mid-function shutter gate preserves registers and NZCV.
+        for name in ('fx_z63_ev_shutter_gate',):
             gaddr = symbols[name]
             resume_lit = None
             for off in range(0, 0x180, 8):
@@ -435,9 +508,6 @@ int main(void) {
             cpu.reg_write(reg.UC_ARM64_REG_X30, stack)
             cpu.emu_start(gaddr, stack, count=10000)
             self.assertEqual(cpu.reg_read(reg.UC_ARM64_REG_PC), stack)
-            if name == 'fx_z63_ev_dsid_ret_gate':
-                self.assertEqual(cpu.reg_read(reg.UC_ARM64_REG_X0) & 1, 1)
-                self.assertTrue(any(r[0] == 'fx_z63_obs_setting' and r[1][:2] == (0x06000206, 99) for r in recorded))
 
 
 if __name__ == '__main__':

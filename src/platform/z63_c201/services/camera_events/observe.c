@@ -7,8 +7,9 @@
 
 extern _Atomic uint32_t fx_z63_event_users;
 void fx_z63_events_publish(uint32_t kind, uint32_t session, uint32_t key, uint32_t value);
+void fx_z63_events_invalidate(void);
 
-enum { PATH_HASH_MAX = 96u, DSID_CACHE_SLOTS = 32u };
+enum { PATH_HASH_MAX = 96u, DSID_CACHE_SLOTS = 64u, DSID_COMMIT_MAX = 64u };
 
 static uint32_t path_hash(uint64_t address)
 {
@@ -82,7 +83,7 @@ void fx_z63_obs_setting(uint32_t key, uint32_t value)
     if (!fx_z63_event_users) return;
     const uint64_t packed = ((uint64_t)key << 32) | value;
     uint32_t slot = (key ^ (key >> 8)) & (DSID_CACHE_SLOTS - 1u);
-    for (uint32_t i = 0u; i < 4u; ++i, slot = (slot + 1u) & (DSID_CACHE_SLOTS - 1u)) {
+    for (uint32_t i = 0u; i < 8u; ++i, slot = (slot + 1u) & (DSID_CACHE_SLOTS - 1u)) {
         uint64_t cur = atomic_load_explicit(&dsid_seen[slot], memory_order_relaxed);
         if (cur == packed) return;
         if (!cur) {
@@ -101,6 +102,24 @@ void fx_z63_obs_setting(uint32_t key, uint32_t value)
         }
     }
     fx_z63_events_publish(FX_Z63_EV_SETTING, 0u, key, value);
+}
+
+/* Low-level DSID commit succeeded: x0=keys[], x1=values[], w2=count. Runs on native
+ * setter tasks under the stock DSID lock, so never sleep, allocate or touch the card. */
+void fx_z63_obs_dsid_commit(uint64_t keys_addr, uint64_t values_addr, uint32_t count)
+{
+    if (!fx_z63_event_users || !count) return;
+    if (count > DSID_COMMIT_MAX || !keys_addr || !values_addr ||
+        !fw_view(keys_addr, (uint64_t)count * 4u) || !fw_view(values_addr, (uint64_t)count * 4u)) {
+        fx_z63_events_invalidate();
+        return;
+    }
+    const volatile uint32_t *keys = (const volatile uint32_t *)(uintptr_t)keys_addr;
+    const volatile uint32_t *values = (const volatile uint32_t *)(uintptr_t)values_addr;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t key = keys[i], value = values[i];
+        if (key && key < (uint32_t)EV_DS_KEY_MAX) fx_z63_obs_setting(key, value);
+    }
 }
 
 void fx_z63_obs_osd(void)
