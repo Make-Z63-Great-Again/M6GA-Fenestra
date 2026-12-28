@@ -116,6 +116,7 @@ static int pt_menu_preimage_hw(void)
         return 0;
     static const struct { uint64_t va; uint32_t word; } k_menu_words[] = {
         {Z63_PT_LEAF_GET_SITE,  Z63_PT_LEAF_GET_WORD},
+        {Z63_PT_LEAF_SET_SITE,  Z63_PT_LEAF_SET_WORD},
         {Z63_PT_UI_FIND_SITE,   Z63_PT_UI_FIND_WORD},
         {Z63_PT_UI_SELECT_SITE, Z63_PT_UI_SELECT_WORD},
         {Z63_PT_UI_STATE_SITE,  Z63_PT_UI_STATE_WORD},
@@ -127,10 +128,6 @@ static int pt_menu_preimage_hw(void)
         if (FW_AT(uint32_t, k_menu_words[i].va) != k_menu_words[i].word)
             return 0;
     }
-    /* The DSID leaf's epilogue instruction is observed by camera.events when linked. */
-    if (FW_AT(uint32_t, Z63_PT_LEAF_SET_SITE) != Z63_PT_LEAF_SET_WORD &&
-        !pt_installed(Z63_PT_LEAF_SET_SITE, Z63_PT_LEAF_SET_WORD, 0u))
-        return 0;
     return 1;
 }
 
