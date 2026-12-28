@@ -33,6 +33,36 @@ pinned until restart.
 entry ABI, image address/size, capabilities and target identity. It does not
 export private core structure layouts.
 
+## Z6III C2.01 camera events
+
+Open `camera.events` v1 with `FX_SDK_BINDING`. Use the wire types in
+[port_camera_events.h](../src/platform/z63_c201/services/camera_events/port_camera_events.h).
+Each open instance has its own cursor. Reopening the same cached handle shares
+its cursor. The Port keeps 32 events for up to 16 independent readers in RAM.
+It samples the view and media flags at most ten times per second while subscribed.
+
+1. Call `SNAPSHOT` (0) without a payload. The 32-byte reply sets the cursor and
+   gives the sequence, recording session and phase, media flags, history capacity,
+   live view and available event kinds (bit `1u << kind`).
+2. Call `NEXT` (1) without a payload. Check the 24-byte reply's sequence and
+   session before using its kind, key and value. On `FX_EMPTY` or `FX_BUSY` wait
+   for a later worker tick. On `FX_STALE` or a sequence gap, take a fresh snapshot.
+   A native task can drop a publication under contention. For lost settings or
+   switches, query their respective services again. Close the handle on STOP.
+
+| Event | Meaning of key and value |
+| --- | --- |
+| PREPARE, WRITER_OPEN, ACTIVE, REJECT | PREPARE starts a session. WRITER_OPEN carries the writer bit and cumulative mask. ACTIVE reports the confirmed writer mask. REJECT ends a rejected start. |
+| DRAIN, ABORT, IDLE | DRAIN and ABORT carry the previous and finishing phases. IDLE carries the completed session ID. |
+| FILE_CREATE, SPLIT | Successful movie-name create on the observed path, or the existing split callback's result in value. Neither confirms final file close. |
+| PHOTO_PASS | Key is a processing step (0–4). Several passes may belong to one photo. Exposure and card completion are outside this signal. |
+| SETTING, SWITCH | Published setting key and value, or a one-based catalog slot and requested next-boot state. Slot numbers can change on repack. |
+| MEDIA, VIEW | Old and new media bitmasks or live-view modes. Unknown view includes periods without a reliable shooting screen. |
+
+The media flags describe removal, formatting and power holds for file or settings
+writes. They grant no write access. Removal may stop the worker before the last
+notification. A master-off sweep, detach or panic releases subscriptions.
+
 ## Shared streams
 
 `core.streams` registers, looks up and removes stream tokens. A stream is a

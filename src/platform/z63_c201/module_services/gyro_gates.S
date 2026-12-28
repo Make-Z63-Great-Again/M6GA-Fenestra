@@ -68,17 +68,40 @@ fx_z63_gyro_create_gate:
     add x16, x16, :lo12:fx_z63_gyro_hook_armed
     ldar w17, [x16]
     cbnz w17, 1f
+#if FX_Z63_SERVICE_COUNT
+    /* Event readers never arm the high-frequency EVR gate. */
+    adrp x16, fx_z63_event_users
+    add x16, x16, :lo12:fx_z63_event_users
+    ldar w17, [x16]
+    cbz w17, 3f
+    adrp x16, fx_z63_recording_word
+    add x16, x16, :lo12:fx_z63_recording_word
+    ldar w17, [x16]
+    cbnz w17, 1f
+3:
+#endif
     PIE_JUMP Z63_GYRO_OPEN_CORE_RESUME
 1:  sub sp, sp, #32
     stp x0, x19, [sp, #0]
     str x30, [sp, #16]
+#if FX_Z63_SERVICE_COUNT
+    adrp x16, fx_z63_recording_word
+    add x16, x16, :lo12:fx_z63_recording_word
+    ldar w17, [x16]
+    str w17, [sp, #24]
+#endif
     ldr x16, .Lopen_core
     blr x16
     mov x19, x0
     tbnz w0, #31, 2f
     ldr x0, [sp, #0]
+#if FX_Z63_SERVICE_COUNT
+    ldr w1, [sp, #24]
+    bl fx_z63_movie_created
+#else
     mov w1, #1
     bl fx_z63_gyro_note_video_open
+#endif
 2:  mov x0, x19
     ldr x19, [sp, #8]
     ldr x30, [sp, #16]

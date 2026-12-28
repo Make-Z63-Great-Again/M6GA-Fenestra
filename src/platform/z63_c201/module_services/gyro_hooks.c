@@ -1,5 +1,6 @@
 /* camera.motion.gyro v1 firmware wrappers, EVR/video hooks, init and tick. */
 #include "gyro_internal.h"
+#include "recording_state.h"
 #include "../../common/port_media.h"
 
 /* --- Firmware wrappers (PIE-safe typed calls on target; host test hooks) --- */
@@ -224,6 +225,14 @@ void fx_z63_gyro_note_video_open(const char *path, int created)
     }
     fxi_gyro_stream_give();
 }
+
+#if FX_Z63_SERVICE_COUNT
+void fx_z63_movie_created(const char *path, uint32_t ticket)
+{
+    if (ticket && path && fxi_gyro_movie_name(path)) fx_z63_recording_created(ticket);
+    fx_z63_gyro_note_video_open(path, 1);
+}
+#endif
 
 int fx_z63_gyro_set_video_fps(uint32_t fps_num, uint32_t fps_den)
 {

@@ -26,13 +26,18 @@ static uint32_t judge(const PowerReading *p, uint32_t floor)
     return flags;
 }
 
-int power_status_refuses(uint32_t kind)
+uint32_t power_status_holds(void)
 {
     const uint32_t floor = highest_floor();
-    if (!floor) return 0;
+    if (!floor) return 0u;
     PowerReading p;
     power_status_read(&p);
-    if (!(judge(&p, floor) & (kind == POWER_WRITE_SETTINGS ? PORT_POWER_HOLD_SETTINGS : PORT_POWER_HOLD_FILES))) return 0;
+    return judge(&p, floor) & (PORT_POWER_HOLD_SETTINGS | PORT_POWER_HOLD_FILES);
+}
+
+int power_status_refuses(uint32_t kind)
+{
+    if (!(power_status_holds() & (kind == POWER_WRITE_SETTINGS ? PORT_POWER_HOLD_SETTINGS : PORT_POWER_HOLD_FILES))) return 0;
     atomic_fetch_add_explicit(&refused, 1u, memory_order_relaxed);
     return 1;
 }
