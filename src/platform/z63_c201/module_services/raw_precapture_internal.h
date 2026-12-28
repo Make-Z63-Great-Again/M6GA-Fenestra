@@ -50,6 +50,9 @@ enum {
     PC_ADMIT_FAIL_FRAME = 5u,
 };
 
+extern uint32_t fx_z63_pc_stock_hsfc(void);
+uint32_t fx_z63_pc_ui_hsfc(void);
+uint32_t fx_z63_pc_icon_read(uint32_t key);
 extern uint32_t fx_z63_pc_stock_setting_get(uint32_t key);
 extern uint64_t fx_z63_pc_stock_mark(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);

@@ -20,7 +20,7 @@
 #define Z63_PC_EXT_HI              PC_U64(0x900000000)
 #define Z63_PC_ALIAS               PC_U64(0x400000000)
 
-/* --- Call-site hooks (4 BL call sites only; stock HSFC/settings stay intact) --- */
+/* --- Capture call sites (independent of the UI-only quality selector) --- */
 #define Z63_PC_MARK_SITE           PC_U64(0x40f7f3e4)
 #define Z63_PC_MARK_STOCK          PC_U32(0x97ffc3fc)
 
@@ -38,6 +38,7 @@
 #define Z63_PC_STOCK_FREE          PC_U64(0x41045c14)
 #define Z63_PC_STOCK_NOW           PC_U64(0x40c7a5f0)
 #define Z63_PC_STOCK_FILL          PC_U64(0x40e91e44)
+#define Z63_PC_STOCK_HSFC          PC_U64(0x403bdd94)
 #define Z63_PC_STOCK_SETTING_GET   PC_U64(0x403ffcd0)
 
 #endif

@@ -35,6 +35,8 @@ HARNESS = r'''
 #include "services.h"
 #include "blacklevel_addrs.h"
 #include "raw_precapture_addrs.h"
+extern uint32_t fx_z63_pc_ui_hsfc(void);
+extern uint32_t fx_z63_pc_icon_read(uint32_t key);
 #include "port_blacklevel.h"
 #include "port_raw_precapture.h"
 
@@ -123,6 +125,10 @@ static uint32_t g_pc_keys[3];
 int fx_test_z63_pc_window(uint64_t address, uint64_t bytes, uint32_t mode) {
     (void)address; (void)bytes; (void)mode;
     return g_pc_win_ok;
+}
+
+uint32_t fx_z63_pc_stock_hsfc(void) {
+    return g_pc_hdr == 1u && !g_pc_raw_lossless && g_pc_release - 3u < 4u;
 }
 
 uint32_t fx_z63_pc_stock_setting_get(uint32_t key) {
@@ -408,6 +414,43 @@ static void make_raw_entry(uint64_t y_addr, uint8_t *entry) {
     memcpy(entry + 0x2b8u, &wmode, 4u);
 }
 
+static void test_quality_picker(void) {
+    FxPlatformOwner owner = {.owner = 1u, .generation = 1u};
+    FxServiceRequest q = {0};
+    FxServiceReply a = {0};
+    const uint32_t key = FX_Z63_PC_KEY_EFF_QUALITY;
+    g_ready = g_pc_gate = 1;
+    assert(fx_z63_pc_ui_hsfc() == 1u && fx_z63_pc_icon_read(key) == 6u);
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &q, &a) == FX_OK);
+    for (g_pc_release = 2u; g_pc_release <= 7u; ++g_pc_release) {
+        for (g_pc_comp = 2u; g_pc_comp <= 4u; ++g_pc_comp) {
+            int stock = g_pc_release >= 3 && g_pc_release <= 6;
+            int regular = stock && g_pc_release != 4 && g_pc_comp >= 3;
+            assert(fx_z63_pc_ui_hsfc() == (unsigned)(stock && !regular));
+            assert(fx_z63_pc_stock_hsfc() == (unsigned)stock);
+            for (g_pc_tier = 0u; g_pc_tier <= 2u; ++g_pc_tier) {
+                g_pc_quality = 0u;
+                assert(fx_z63_pc_icon_read(key) == (regular ? g_pc_tier : 6u));
+                g_pc_quality = 1u;
+                assert(fx_z63_pc_icon_read(key) == (regular ? 3u : 6u));
+                g_pc_quality = 3u;
+                assert(fx_z63_pc_icon_read(key) == (regular ? 5u + g_pc_tier : 6u));
+                assert(fx_z63_pc_stock_setting_get(key) == 6u);
+                assert(fx_z63_pc_icon_read(FX_Z63_PC_KEY_RELEASE) == g_pc_release);
+            }
+        }
+    }
+    g_pc_release = 3; g_pc_comp = 4; g_pc_tier = 1; g_pc_quality = 0;
+    g_master_on = 0;
+    assert(fx_z63_pc_ui_hsfc() == 1u && fx_z63_pc_icon_read(key) == 6u);
+    g_master_on = 1; g_pc_gate = 0;
+    assert(fx_z63_pc_ui_hsfc() == 1u && fx_z63_pc_icon_read(key) == 6u);
+    g_pc_gate = 1;
+    fx_z63_raw_precapture_service.stop();
+    assert(fx_z63_pc_ui_hsfc() == 1u && fx_z63_pc_icon_read(key) == 6u);
+    g_ready = g_pc_gate = 0;
+}
+
 static void test_raw_precapture(void) {
     FxPlatformOwner own = {.owner = 1u, .generation = 1u};
     FxServiceRequest q;
@@ -580,6 +623,7 @@ static void test_raw_precapture(void) {
 
 int main(void) {
     test_blacklevel();
+    test_quality_picker();
     test_raw_precapture();
     printf("PASS blacklevel + raw_precapture\n");
     return 0;
@@ -631,7 +675,20 @@ class BlacklevelRawPrecaptureTests(unittest.TestCase):
 
         pc_h = (MS / 'raw_precapture_addrs.h').read_text(encoding='utf-8')
         pc_sites = re.findall(r'^#define\s+(Z63_PC_\w+_SITE)\s+PC_U64\((0x[0-9a-fA-F]+)\)', pc_h, re.M)
-        self.assertEqual(len(pc_sites), 4)
+        self.assertEqual(len(pc_sites), 4)  # Capture sites only
+        routes = json.loads((ROOT / "targets/z63-c201-module-services.json").read_text())["routes"]
+        ui = [r for r in routes if r["symbol"] in ("fx_z63_pc_ui_hsfc", "fx_z63_pc_icon_read")]
+        self.assertEqual(len(ui), 20)
+        self.assertEqual(len(set(r["site"] for r in ui)), len(ui))
+        self.assertEqual(sum(r["symbol"] == "fx_z63_pc_icon_read" for r in ui), 1)
+        for r in ui:
+            self.assertTrue(r["link"])
+            word = int(r["before"], 0)
+            self.assertEqual(word >> 26, 0x25)  # BL only, no replaced function entries
+            dest = int(r["site"], 0) + (((word & 0x03ffffff) ^ 0x02000000) - 0x02000000) * 4
+            expected = "SETTING_GET" if r["symbol"] == "fx_z63_pc_icon_read" else "HSFC"
+            match = re.search(rf"Z63_PC_STOCK_{expected} +PC_U64\((0x[0-9a-f]+)\)", pc_h)
+            self.assertEqual(dest, int(match[1], 0))
 
         all_addrs = [int(addr, 16) for _, addr in bl_sites + pc_sites]
         self.assertEqual(len(all_addrs), len(set(all_addrs)), 'duplicate route site address')

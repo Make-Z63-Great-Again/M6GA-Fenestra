@@ -7,6 +7,9 @@
 
 /* The dial can outrun CONFIGURE. Only the confirmed HSFC mode (3..6) is armed. */
 static _Atomic uint32_t s_pc_plan_release;
+/* The quality picker must also work when JPEG is selected and there is
+ * no RAW plan. A successful plugin snapshot owns it until service detach. */
+static _Atomic uint32_t s_pc_ui_attached;
 static FxZ63PcRing s_ring;
 static _Atomic uint32_t s_pc_mark_calls;
 static _Atomic uint32_t s_pc_admit_calls;
@@ -148,6 +151,43 @@ int fx_z63_pc_ring_holds(const FxZ63PcRing *ring, uintptr_t strip)
     for (uint32_t i = 0u; i < FX_Z63_PC_RING_SLOTS; ++i)
         if (ring->pins[i].strip == strip) return 1;
     return 0;
+}
+
+/* Only the two still-quality picker layouts, their labels, cursor, dial
+ * and icon call this adapter. Both layout dispatchers must pick their
+ * matching 13-item descriptor (2 or 0x57) before a cursor can exceed 1.
+ * Never change the recorder's HSFC predicate,
+ * the settings provider, or the global effective quality. */
+static int pc_regular_picker(void)
+{
+    if (!atomic_load_explicit(&s_pc_ui_attached, memory_order_acquire) ||
+        !video_feature_on(Z63_FEATURE_RAW_PRECAPTURE)) return 0;
+    const uint32_t release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
+    /* C120 uses unverified cropped strips. Keep its two stock choices. */
+    if (release == 4u) return 0;
+    return fxi_pc_he_release(release, fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION));
+}
+
+uint32_t fx_z63_pc_ui_hsfc(void)
+{
+    const uint32_t stock = fx_z63_pc_stock_hsfc();
+    return stock && pc_regular_picker() ? 0u : stock;
+}
+
+/* The quick-menu icon reads effective quality before choosing its table.
+ * Keep the Nikon star/tier lookup and change only this one read. */
+uint32_t fx_z63_pc_icon_read(uint32_t key)
+{
+    const uint32_t stock = fx_z63_pc_stock_setting_get(key);
+    if (key != FX_Z63_PC_KEY_EFF_QUALITY || !pc_regular_picker() ||
+        !fx_z63_pc_stock_hsfc()) return stock;
+    const uint32_t type = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
+    const uint32_t tier = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_JPEG_TIER);
+    if (type == FX_Z63_RAW_PRECAPTURE_FRAME_RAW) return 3u;
+    if (tier > 2u) return stock;
+    if (type == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG) return tier;
+    if (type == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG) return 5u + tier;
+    return stock;
 }
 
 static void fill_snapshot(FxZ63RawPrecaptureInputs *inputs)
@@ -294,6 +334,7 @@ static FxResult raw_pc_call(FxPlatformOwner *owner, uint32_t op,
         if (q->bytes) return FX_ARGUMENT;
         FxZ63RawPrecaptureInputs in;
         fill_snapshot(&in);
+        atomic_store_explicit(&s_pc_ui_attached, in.control_on, memory_order_release);
         memcpy(a->data, &in, sizeof(in));
         a->bytes = (uint32_t)sizeof(in);
         return FX_OK;
@@ -305,6 +346,7 @@ static FxResult raw_pc_call(FxPlatformOwner *owner, uint32_t op,
 
 static void raw_pc_stop(void)
 {
+    atomic_store_explicit(&s_pc_ui_attached, 0u, memory_order_release);
     (void)fx_z63_raw_pc_clear();
 }
 

@@ -22,6 +22,7 @@ static FxNativeLayoutProfile g_layout;
 static FxPortHal g_hal;
 static FxPortFeatureHooks g_hooks;
 static FxNativeRow g_donor_row;
+static FxNativePage g_stock_quality;
 static FxNativeEvent g_nav[4];
 static uint32_t g_stock_cb_calls, g_10a_refreshes;
 static uint32_t g_check_on[8], g_check_rid[8], g_check_n;
@@ -126,6 +127,7 @@ FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id) {
     if (id == 0x10au) return &g_stock_10a;
     if (id == 0x116u) return &g_stock_116;
     if (id == 0x117u) return &g_stock_117;
+    if (id == 0x02eu) return &g_stock_quality;
     if (id == 0x02du) return &g_stock_2d;
     return 0;
 }
@@ -176,6 +178,56 @@ static uint32_t fire_row_sel(FxNativePage *pg, uint32_t idx) {
     const FxNativeEvent *ev = (const FxNativeEvent *)((const uintptr_t *)d->events)[idx];
     if (ev->condition && !((uint32_t (*)(void *))ev->condition)(0)) return 0u;
     return ev->callback ? ((uint32_t (*)(void *))ev->callback)(0) : 1u;
+}
+
+/* A category toggle must not replace the native Image Quality entry. */
+static void test_photo_quality_toggle(void) {
+    static FxNativeDescriptor desc;
+    static FxNativeRow rows[2];
+    static uintptr_t events[2];
+    rows[0].word[6] = 0x2a1cu;
+    rows[1].word[6] = 0x2ed0u;
+    init_page(&g_stock_quality, &desc, rows, events, 0x2eu, 2u);
+    desc.flags = 0x80001000u;
+    FxPlatformOwner owner = {.owner = 1u, .generation = 1u};
+    FxZ63Menu2Row row = {.size = sizeof(row), .version = FX_Z63_MENU2_VERSION,
+        .place = FX_Z63_MENU_PLACE_CAT_PHOTO, .order = 5, .control = FX_Z63_MENU2_CONTROL_TOGGLE,
+        .visible = 1u, .enabled = 1u, .value = 1u, .title_en = u"RAW Pre-Capture",
+        .help_en = u"Buffer RAW pre-capture."};
+    FxServiceRequest req = {.bytes = sizeof(row)};
+    FxServiceReply rep = {0};
+    uint64_t cookie = 1u;
+    req.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+    strcpy(row.id, "rawprec.gate");
+    memcpy(req.data, &row, sizeof(row));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner, 99, &cookie, &req, &rep) == FX_OK);
+    uint32_t cat = (uint32_t)rep.value[0];
+    assert(cat && g_fs.menu2.slots[cat - 1].gate_code == 39u);
+    assert(!fx_z63_project_menu_page(&g_port, 2u, 0x2eu));
+    strcpy(row.id, "rawprec.photo");
+    row.place = FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x02eu);
+    memcpy(req.data, &row, sizeof(row));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner, 99, &cookie, &req, &rep) == FX_OK);
+    uint32_t h = (uint32_t)rep.value[0];
+    assert(h && h != cat);
+    FxNativePage *page = fx_z63_project_menu_page(&g_port, 2u, 0x2eu);
+    assert(page && page != &g_stock_quality);
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
+    const FxNativeRow *r = (const FxNativeRow *)d->rows;
+    assert(d->count == 3 && r[0].word[6] == 0x2a1cu && r[1].word[6] == 0x2ed0u);
+    assert(fire_row_sel(page, 2));
+    req.bytes = 8u;
+    req.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_EVENT;
+    memset(req.data, 0, req.bytes);
+    memcpy(req.data, &h, sizeof(h));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner, 99, &cookie, &req, &rep) == FX_OK);
+    FxZ63Menu2Event event;
+    assert(rep.bytes == sizeof(event));
+    memcpy(&event, rep.data, sizeof(event));
+    assert(event.handle == h && event.event == FX_Z63_MENU2_CONTROL_TOGGLE && event.value == 0);
+    g_current = 0;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &owner, 99, &cookie, 0, 0) == FX_OK);
+    assert(!fx_z63_project_menu_page(&g_port, 2u, 0x2eu));
 }
 
 int main(void) {
@@ -713,6 +765,7 @@ int main(void) {
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_SLIDER_CHANGE && ev.value == 6u);
 
+    test_photo_quality_toggle();
     puts("PASS z63.menu v3 end-to-end projection");
     return 0;
 }

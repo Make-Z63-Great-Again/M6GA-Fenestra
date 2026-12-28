@@ -2,9 +2,8 @@
  * Every exit back to NOR stock firmware uses a 64-bit literal indirect jump
  * (PIE_JUMP) so DDR Port placement >24 GiB from NOR never overflows b/bl.
  *
- * Route sites (4 total: 4 BL call sites only; HSFC predicate, 0x2403 effective
- * quality and tier/star callbacks stay stock so C120 configuration, rXXX and
- * parameter tables keep stock values):
+ * Capture routes (4). Only quality UI callers select the regular picker.
+ * The global HSFC function, setting service and tier/star callbacks stay stock.
  *   Z63_PC_MARK_SITE         (call)  -> fx_z63_pc_mark
  *   Z63_PC_KEEP_SITE         (call)  -> fx_z63_pc_keep_gate
  *   Z63_PC_RESTORE_SITE      (call)  -> fx_z63_pc_restore_gate
@@ -59,3 +58,4 @@ PC_STOCK_TRAMP fx_z63_pc_stock_free,        Z63_PC_STOCK_FREE
 PC_STOCK_TRAMP fx_z63_pc_stock_now,         Z63_PC_STOCK_NOW
 PC_STOCK_TRAMP fx_z63_pc_stock_fill,        Z63_PC_STOCK_FILL
 PC_STOCK_TRAMP fx_z63_pc_stock_setting_get, Z63_PC_STOCK_SETTING_GET
+PC_STOCK_TRAMP fx_z63_pc_stock_hsfc,        Z63_PC_STOCK_HSFC
