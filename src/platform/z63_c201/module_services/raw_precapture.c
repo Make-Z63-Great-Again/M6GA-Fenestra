@@ -8,7 +8,6 @@
 /* The dial can outrun CONFIGURE. Only the confirmed HSFC mode (3..6) is armed. */
 static _Atomic uint32_t s_pc_plan_release;
 static FxZ63PcRing s_ring;
-static _Atomic uint32_t s_cancel_pins;
 static _Atomic uint32_t s_pc_mark_calls;
 static _Atomic uint32_t s_pc_admit_calls;
 static _Atomic uint32_t s_pc_admit_fail_why;
@@ -19,18 +18,11 @@ static _Atomic uint32_t s_pc_strip_logged;
 static _Atomic uint32_t s_pc_strip_dims, s_pc_strip_raw48;
 static _Atomic uint32_t s_pc_strip_pay_lo, s_pc_strip_pay_hi;
 
-static const struct { uint64_t at; uint32_t stock; } k_pc_sites[11] = {
+static const struct { uint64_t at; uint32_t stock; } k_pc_sites[4] = {
     {Z63_PC_MARK_SITE,         Z63_PC_MARK_STOCK},
     {Z63_PC_KEEP_SITE,         Z63_PC_KEEP_STOCK},
     {Z63_PC_RESTORE_SITE,      Z63_PC_RESTORE_STOCK},
     {Z63_PC_FILL_SITE,         Z63_PC_FILL_STOCK},
-    {Z63_PC_QMENU_ICON_SITE,   Z63_PC_QMENU_ICON_STOCK},
-    {Z63_PC_VIEW_Q_A_SITE,     Z63_PC_VIEW_Q_A_STOCK},
-    {Z63_PC_VIEW_Q_B_SITE,     Z63_PC_VIEW_Q_B_STOCK},
-    {Z63_PC_UI_BATCH_GET_SITE, Z63_PC_UI_BATCH_GET_STOCK},
-    {Z63_PC_HSFC_SITE,         Z63_PC_HSFC_STOCK},
-    {Z63_PC_STAR_SITE,         Z63_PC_STAR_STOCK},
-    {Z63_PC_TIER_SITE,         Z63_PC_TIER_STOCK},
 };
 
 uint32_t fx_z63_raw_pc_routes_check(int32_t *detail)
@@ -53,11 +45,8 @@ uint32_t fxi_pc_plan_release(void)
 
 FxZ63PcRing *fxi_pc_ring_ptr(void)
 {
-    /* Only the frame path mutates pins. The service revokes them without freeing stock buffers. */
-    if (atomic_exchange_explicit(&s_cancel_pins, 0u, memory_order_acq_rel)) {
-        memset(s_ring.pins, 0, sizeof(s_ring.pins));
-        s_ring.used = 0u;
-    }
+    /* Pins belong to in-flight frames. Clearing the plan never orphans them;
+     * restore/fill hand each kept strip back to stock teardown. */
     return &s_ring;
 }
 
@@ -111,14 +100,6 @@ uint32_t fxi_pc_stock_hsfc_values(uint32_t hdr, uint32_t raw, uint32_t release)
 }
 
 /* Preserve stock read order. Single and timer can retain the last HSFC code. */
-uint32_t fxi_pc_hsfc_release(void)
-{
-    const uint32_t hdr = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_HDR);
-    const uint32_t release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
-    const uint32_t raw = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RAW_LOSSLESS);
-    return fxi_pc_stock_hsfc_values(hdr, raw, release) ? release : 0u;
-}
-
 int fxi_pc_he_release(uint32_t release, uint32_t compression)
 {
     return (release - 3u) < 4u && (compression == 3u || compression == 4u);
@@ -185,14 +166,13 @@ FxResult fx_z63_raw_pc_clear(void)
 {
     if (atomic_exchange_explicit(&s_pc_plan_release, 0u, memory_order_acq_rel))
         fx_z63_pc_note_clear(1u);
-    atomic_store_explicit(&s_cancel_pins, 1u, memory_order_release);
     return FX_OK;
 }
 
 void fx_z63_pc_diag(uint32_t *plan_valid, uint32_t *frame_mode, uint32_t *mark_calls)
 {
     const uint32_t rel = fxi_pc_plan_release();
-    const uint32_t pv = rel && rel == fxi_pc_hsfc_release();
+    const uint32_t pv = rel && rel == fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
     uint32_t fm = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
     if (pv) {
         const uint32_t q = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
@@ -239,7 +219,8 @@ static FxResult pc_op_status(const FxServiceRequest *q, FxServiceReply *a)
     const int active = in.control_on && stock_hsfc && fxi_pc_plan_release() == in.release &&
         fxi_pc_he_release(in.release, in.compression) && in.quality <= FX_Z63_RAW_PRECAPTURE_FRAME_RAW &&
         in.jpeg_tier <= 2u && in.star <= 1u;
-    const uint32_t hsfc = active ? 0u : stock_hsfc;
+    /* Stock HSFC stays on; marked frames temporarily switch M+0x294 to add RAW. */
+    const uint32_t hsfc = stock_hsfc;
     FxZ63RawPrecaptureStatus status = {
         .allowed = (uint32_t)active,
         .release = in.release,
@@ -247,7 +228,7 @@ static FxResult pc_op_status(const FxServiceRequest *q, FxServiceReply *a)
         .compression = in.compression,
         .frame_mode = active ? in.quality : FX_Z63_RAW_PRECAPTURE_FRAME_JPEG,
         .hsfc = hsfc,
-        .ring_used = atomic_load_explicit(&s_cancel_pins, memory_order_acquire) ? 0u : s_ring.used,
+        .ring_used = s_ring.used,
         .ring_rejected = s_ring.rejected,
         .admitted = s_ring.admitted,
         .kept = s_ring.kept,
@@ -279,7 +260,8 @@ static FxResult pc_op_configure(const FxServiceRequest *q)
         plan.quality != plan.selected_mode || plan.quality > FX_Z63_RAW_PRECAPTURE_FRAME_RAW ||
         !fxi_pc_he_release(plan.release, plan.compression) || plan.jpeg_tier > 2u || plan.star > 1u ||
         !fxi_pc_stock_hsfc_values(plan.hdr_mode, plan.raw_lossless, plan.release) ||
-        plan.hsfc_result || plan.status_hsfc || plan.status_frame_mode != plan.quality)
+        plan.hsfc_result != 1u || plan.status_hsfc != 1u ||
+        plan.status_frame_mode != plan.quality)
         return FX_ARGUMENT;
     if (!video_feature_on(Z63_FEATURE_RAW_PRECAPTURE)) return FX_INTERRUPTED;
     if (fx_z63_raw_pc_routes_check(0) != FW_ROUTE_READY) {

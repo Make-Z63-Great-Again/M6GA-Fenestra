@@ -84,10 +84,6 @@ FxZ63PcRingResult fx_z63_pc_ring_pin(FxZ63PcRing *ring, uintptr_t strip, uint64_
 uintptr_t fx_z63_pc_ring_unpin(FxZ63PcRing *ring, uintptr_t strip);
 int fx_z63_pc_ring_holds(const FxZ63PcRing *ring, uintptr_t strip);
 
-int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow);
-uint32_t fx_z63_pc_hsfc(void);
-uint32_t fx_z63_pc_quality_read(uint32_t key);
-int32_t fx_z63_pc_quality_batch(const uint32_t *keys, int32_t *values, uint32_t count);
 uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
                         uint64_t a3, uint64_t a4, uint64_t a5,
                         uint64_t a6, uint64_t a7);
