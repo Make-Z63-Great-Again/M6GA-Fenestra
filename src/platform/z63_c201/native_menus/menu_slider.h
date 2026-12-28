@@ -21,6 +21,23 @@ static inline int fx_z63_slider_ram(const void *p, uint32_t n) {
            a <= (uintptr_t)FX_PORT_DDR_MAX && n <= (uintptr_t)FX_PORT_DDR_MAX - a;
 }
 
+/* The stock mark function dereferences the per-row state at page+0x48. */
+static inline void fx_z63_mark_list_rows(const FxPortHal *hal, FxNativePage *page, uint32_t selected) {
+    const FxNativeLayoutProfile *layout = hal->ui.layout;
+    if (!layout || !layout->reset_check || hal->ui.current_page() != page ||
+        !fx_z63_slider_ram((const void *)(uintptr_t)page->unknown[2], 16u)) return;
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
+    if (!d || !d->rows || d->count > FX_NATIVE_ROWS) return;
+    const FxNativeRow *rows = (const FxNativeRow *)d->rows;
+    void (*set_check)(FxNativePage *, uint32_t, uint32_t) =
+        (void (*)(FxNativePage *, uint32_t, uint32_t))layout->reset_check;
+    for (uint32_t i = 0u; i < d->count; ++i) {
+        uint32_t id = rows[i].word[6];
+        if (id >= Z63_ROW_LIST_BASE && id < Z63_ROW_LIST_BASE + FX_Z63_MENU2_LIST_MAX)
+            set_check(page, id, id - Z63_ROW_LIST_BASE == selected);
+    }
+}
+
 static inline void fx_z63_make_slider_row(FxNativeRow *row, int keep_arrow) {
     if (!row) return;
     row->word[4] = (row->word[4] & ~(keep_arrow ? UINT32_C(0x01) : UINT32_C(0x41))) |
