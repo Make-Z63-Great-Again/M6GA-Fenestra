@@ -897,7 +897,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         timeout=timeout,
     )
     if services:
-        z63_port_services.verify_registry(services, pie, table)
+        catalog = z63_port_services.verify_registry(services, pie, table)
 
     hashes_off = table['fx_core_import_hashes'][0] if imported_core_syms else 0
     iat_off = table['fx_core_iat'][0] if imported_core_syms else 0
@@ -975,6 +975,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         nvm_virtual_persistence=True,
     )
     if services:
+        report['plugin_catalog'] = catalog
         report['port_services'] = [dict(name=s.name, binding=s.binding, version=s.version, routes=len(s.routes))
                                    for s in services]
     (out / 'build.json').write_text(json.dumps(report, indent=2) + '\n', encoding='ascii')

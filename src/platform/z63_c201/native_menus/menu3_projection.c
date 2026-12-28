@@ -28,11 +28,6 @@
 #pragma weak fx_z63_menu3_get_list_meta
 #pragma weak fx_z63_menu3_list_label_at
 #pragma weak fx_z63_menu3_pick_list_item
-#pragma weak fx_z63_fn3_report_slot
-#pragma weak fx_z63_menu3_dispatch_shortcut
-extern uint32_t *fx_z63_fn3_report_slot(void);
-extern int fx_z63_menu3_dispatch_shortcut(uint32_t context, uint32_t key_role);
-
 #define M3_STOCK_EV_SLOTS 16u
 #define M3_SLOT_ROW       0u
 #define M3_SLOT_DECOR     1u
@@ -54,6 +49,9 @@ typedef struct {
 } M3StockEvSlot;
 
 static M3RenderSlot s_render[Z63_M3_RENDER_SLOTS];
+/* Published with the projected rows under menu2.lock, independent of mutable text slots. */
+typedef struct { uint32_t identity, cap; } M3ProjectedOp;
+static M3ProjectedOp s_projected[Z63_M3_RENDER_SLOTS];
 static M3StockEvSlot s_stock_ev[M3_STOCK_EV_SLOTS];
 static uint32_t s_active_g, s_active_p;
 
@@ -220,6 +218,11 @@ int fx_z63_m3_proj_mutex_label(FxNativeRow *row, uint32_t page_id, uint32_t grou
 }
 
 int fx_z63_m3_proj_is_row(uint32_t r) { return r >= Z63_ROW_M3_BASE && r < Z63_ROW_M3_BASE + Z63_M3_RENDER_SLOTS; }
+uint32_t fx_z63_m3_proj_slot_cap(uint32_t identity, uint32_t row) {
+    if (!fx_z63_m3_proj_is_row(row)) return 0u;
+    const M3ProjectedOp *op = &s_projected[row - Z63_ROW_M3_BASE];
+    return op->identity == identity ? op->cap : 0u;
+}
 static int m3_mutex_row_match(uint32_t row_id, int need_active) {
     if (!fx_z63_m3_proj_is_row(row_id) || !fx_z63_menu3_get_row) return 0;
     uint32_t idx = row_id - Z63_ROW_M3_BASE;
@@ -379,14 +382,6 @@ int fx_z63_m3_proj_has_content(uint32_t g, uint32_t p) { return fx_z63_menu3_has
 int fx_z63_m3_proj_has_parent_cond(uint32_t g, uint32_t p) { return fx_z63_menu3_has_parent_cond ? fx_z63_menu3_has_parent_cond(g, p) : 0; }
 uint32_t fx_z63_m3_proj_take_dirty(void) { return fx_z63_menu3_take_dirty ? fx_z63_menu3_take_dirty() : 0u; }
 
-void fx_z63_m3_proj_tick_shortcuts(uint8_t *prev) {
-    if (!prev || !fx_z63_fn3_report_slot || !fx_z63_menu3_dispatch_shortcut) return;
-    uint32_t *slot = fx_z63_fn3_report_slot();
-    uint32_t down = slot ? atomic_load_explicit((_Atomic uint32_t *)slot, memory_order_acquire) != 0u : 0u;
-    if (down && !*prev) (void)fx_z63_menu3_dispatch_shortcut(FX_Z63_M3_CTX_ANY, FX_Z63_M3_KEY_FN3);
-    *prev = (uint8_t)down;
-}
-
 static int m3_row_exists(const FxNativeRow *rows, uint32_t total, uint32_t row_id) {
     for (uint32_t i = 0u; i < total; ++i)
         if (rows[i].word[6] == row_id) return 1;
@@ -413,7 +408,7 @@ static uintptr_t m3_wrap_stock_events(uint32_t g, uint32_t p, uint32_t row_id,
         if (has_sub && (ev == Z63_VN_EV_RIGHT_0 || ev == Z63_VN_EV_RIGHT_1)) {
             if (!st->orig_cond_sub) st->orig_cond_sub = orig[n].condition;
             st->wrapped[n].condition = (uintptr_t)m3_stock_cond_sub;
-            st->wrapped[n].callback = (uintptr_t)fx_port_noop;
+            st->wrapped[n].callback = (uintptr_t)fx_z63_m3_proj_stock_right;
             st->wrapped[n].next = Z63_PAGE_OWN;
         } else if ((has_mutex || has_state) && m3_is_sel_event(ev, profile) &&
                    (orig[n].callback != 0u || orig[n].next != profile->stay)) {
@@ -502,6 +497,10 @@ uint32_t fx_z63_m3_proj_splice_rows(uint32_t group, uint32_t id,
             memmove(&dst_events[pos + 1u], &dst_events[pos], (total - pos) * sizeof(uintptr_t));
         }
         dst_rows[pos] = r; dst_events[pos] = evp;
+        uint32_t op = evp && (!preserve_base || rr->kind != FX_Z63_MENU3_MUTEX_OPTION) &&
+                      (rr->kind != FX_Z63_MENU3_LIST_EXTEND || rr->anchor_row_id == FX_Z63_M3_LIST_GENERIC)
+                      ? 1u << (rr->kind - 1u) : 0u;
+        s_projected[rs] = (M3ProjectedOp){(id << 16) | group, op};
         ++total; ++placed;
     }
     m3_decorate_stock_rows(group, id, dst_rows, dst_events, total, m3_opt_ids, m3_opt_n, profile, preserve_base);

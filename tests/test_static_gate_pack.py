@@ -26,13 +26,13 @@ class StaticGatePackTests(unittest.TestCase):
         self.port = self.folder / "port.bin"
         self.port.write_bytes(b"FNP1" + bytes(12) + self.identity)
 
-    def module(self, stem, pid, *, target=PORTABLE_IDENTITY, trigger=None):
+    def module(self, stem, pid, *, target=PORTABLE_IDENTITY, trigger=None, caps=0x10000):
         code = b"test" + stem.encode()
-        data = _emit_package([(0, code, len(code), 5, 16)], [], 0, target, 0x10000,
+        data = _emit_package([(0, code, len(code), 5, 16)], [], 0, target, caps,
                              entry_abi=1, explicit_stacks=False)
         (self.folder / f"{stem}.wlm").write_bytes(data)
         doc = build_manifest(package_id=pid, feature_id=f"org.test.{pid}", byte_size=len(data),
-                             sha256=hashlib.sha256(data).hexdigest(), required_capabilities=0x10000)
+                             sha256=hashlib.sha256(data).hexdigest(), required_capabilities=caps)
         doc.update(card_stem=stem, always_keep=stem == "zed", name_en="Fallback",
                    switch={"id": f"gate_{stem}", "default": False},
                    menus={"extensions_switch": {"place": "cat_assist", "control": "toggle"}},
@@ -73,6 +73,111 @@ class StaticGatePackTests(unittest.TestCase):
         self.pack("--font", str(font), fail=True)
         font.write_bytes(b"broken")
         self.pack("--static-gates", "--font", str(font), fail=True)
+
+    def port_report(self):
+        catalog = dict(switches={"vidrate": "vidrate", "afoverly": "af_subject_overlay"},
+                       reserved=["card_write", "burst_c40"], portable_slots=10, portable_caps=0x710000,
+                       portable_bindings=["camera.events", "z63.menu"], places=0x1ffffe,
+                       bindings={"camera.events": 1, "camera.video.quality": 2, "z63.menu": 1},
+                       binding_caps=dict.fromkeys(("camera.events", "camera.video.quality", "z63.menu"), 0x200000),
+                       menu3={"ops_mask": 0x3fff, "key_mask": 0x22})
+        report = self.folder / "build.json"
+        report.write_text(json.dumps(dict(target="z63-c201", port_version="v0.4.0-alpha.5",
+                                          port_sha256=hashlib.sha256(self.port.read_bytes()).hexdigest(),
+                                          plugin_catalog=catalog)), encoding="utf-8")
+        return ("--static-gates", "--port-report", str(report))
+
+    def ordinary(self, stem, pid, caps=0x310000):
+        path, doc = self.module(stem, pid, caps=caps)
+        doc.update(feature_id="org.m6ga." + pid, switch=dict(id=pid, default=False), always_keep=False)
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        return path, doc
+
+    def test_automatic_catalog_and_legacy_report(self):
+        self.port = self.folder / "FENESTRA/PORTS/P_TEST.BIN"
+        self.port.parent.mkdir(parents=True)
+        self.port.write_bytes((self.folder / "port.bin").read_bytes())
+        args = self.port_report()
+        report = Path(args[-1])
+        data = json.loads(report.read_text(encoding="utf-8"))
+        self.module("a", "a")  # Legacy identity is only packable without a linked policy.
+        self.out.write_bytes(b"previous")
+        self.assertIn("ordinary plugin identity", self.pack("--static-gates", fail=True))
+        del data["plugin_catalog"]
+        report.write_text(json.dumps(data), encoding="utf-8")
+        self.assertIn("plugin_catalog", self.pack(*args, fail=True))
+        self.assertEqual(self.pack("--static-gates")[:8], b"FXBPKG02")
+        self.out.write_bytes(b"previous")
+        self.port.write_bytes(self.port.read_bytes() + b"changed")
+        self.assertIn("Port SHA-256", self.pack("--static-gates", fail=True))
+
+    def test_service_open_needs_binding_capability(self):
+        args = self.port_report()
+        report = Path(args[-1])
+        data = json.loads(report.read_text(encoding="utf-8"))
+        data["plugin_catalog"]["binding_caps"]["camera.events"] = 0x10000
+        report.write_text(json.dumps(data), encoding="utf-8")
+        path, doc = self.ordinary("observer", "observer", 0x10000)
+        doc["requires"] = [dict(service="camera.events")]
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        self.out.write_bytes(b"previous")
+        self.assertIn("insufficient capabilities", self.pack(*args, fail=True))
+
+    def test_report_matches_port_and_rejects_incompatible_wlm_before_publish(self):
+        args = self.port_report()
+        path, doc = self.ordinary("event", "event_watch")
+        doc["requires"] = [dict(service="camera.events", version=1),
+                           dict(service="z63.menu", version=1, menu3=dict(ops_mask=0x2000, key_mask=0x20)),
+                           dict(service="missing", version=9, optional=True)]
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        raw = self.pack(*args)
+        self.assertEqual(struct.unpack_from("<I", raw, 280 + 88)[0], 1)
+        self.out.write_bytes(b"previous")
+        self.assertIn("--port-report", self.pack("--static-gates", fail=True))
+        for bad in (dict(service="missing"), dict(service="camera.events", version=2),
+                    dict(service="camera.events", version=True), dict(service="camera.video.quality", version=2),
+                    dict(service="z63.menu", menu3={"key_mask": 4}), dict(service="z63.menu", menu3={"typo": 0})):
+            with self.subTest(requirement=bad):
+                path.write_text(json.dumps(dict(doc, requires=[bad])), encoding="utf-8")
+                self.pack(*args, fail=True)
+        for change in (dict(always_keep=True), dict(min_port_version="v0.4.0-alpha.6"),
+                       dict(feature_id="org.m6ga.wrong"), dict(switch=dict(id="other", default=False)),
+                       dict(menus=dict(doc["menus"], native_menus=[dict(place="native_page:0:0x0044")])),
+                       dict(menus={"extensions_switch": dict(place="cat_debug", control="toggle")})):
+            path.write_text(json.dumps(dict(doc, **change)), encoding="utf-8")
+            self.pack(*args, fail=True)
+        self.ordinary("event", "event_watch", 0x350000)
+        self.assertIn("capabilities", self.pack(*args, fail=True))
+        self.port.write_bytes(self.port.read_bytes() + b"changed")
+        self.assertIn("Port SHA-256", self.pack(*args, fail=True))
+
+    def test_catalog_limits_and_identity_collisions(self):
+        args = self.port_report()
+        self.ordinary("watch", "observer")
+        self.out.write_bytes(b"previous")
+        for pid in ("watch", "af_subject_overlay", "afoverly", "card_write", "dev_mode", "noise_filter",
+                    "burstc40", "x" * 23):
+            with self.subTest(pid=pid):
+                self.ordinary("test", pid)
+                self.pack(*args, fail=True)
+        self.ordinary("test", "x" * 22)
+        for i in range(8):
+            self.ordinary(f"w{i}", f"w{i}")
+        self.assertEqual(struct.unpack_from("<I", self.pack(*args), 16)[0], 10)
+        self.ordinary("extra", "extra")
+        self.out.write_bytes(b"previous")
+        self.assertIn("too many ordinary", self.pack(*args, fail=True))
+
+    def test_reviewed_service_requires_exact_nonzero_version(self):
+        args = self.port_report()
+        path, doc = self.ordinary("vidrate", "vidrate", 0x370000)
+        for version in (0, 2, 1):
+            doc["requires"] = [dict(service="camera.video.quality", version=version)]
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            self.out.write_bytes(b"previous")
+            self.pack(*args, fail=version == 1)
+        self.ordinary("vidrate", "other")
+        self.assertIn("identity", self.pack(*args, fail=True))
 
     def test_front_directory_follows_table_order_and_payload_alignment(self):
         self.module("a", "a")

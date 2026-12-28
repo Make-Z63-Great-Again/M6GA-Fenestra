@@ -145,6 +145,15 @@ typedef struct {
     uint32_t value[Z63_GATE_EVENT_SLOTS];
 } FxZ63GateEventRing;
 
+/* Bits 54..63 are local to a validated directory. FXGT7 stores names only. */
+#define Z63_PORTABLE_FIRST 54u
+#define Z63_PORTABLE_COUNT (64u - Z63_PORTABLE_FIRST)
+#define Z63_PORTABLE_MASK (UINT64_MAX << Z63_PORTABLE_FIRST)
+#define Z63_PORTABLE_CAPS (FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING | FX_SDK_SIMD)
+#define Z63_PORTABLE_BINDINGS 9u
+typedef struct { char stem[9], id[23]; } FxZ63PortableKey;
+#define Z63_GATE_V7_BYTES (Z63_GATE_RECORD_BYTES + Z63_PORTABLE_COUNT * sizeof(FxZ63PortableKey))
+
 typedef struct {
     _Atomic uint32_t master_on, dev_mode, booted, dirty, save_error, last_save_rc;
     _Atomic uint64_t enabled_mask;
@@ -153,8 +162,10 @@ typedef struct {
     uint64_t armed_mask, failed_rollback_mask;
     _Atomic uint32_t saving;
     uint32_t retry_ticks;
-    uint8_t on_card[Z63_GATE_RECORD_BYTES];
-    uint32_t on_card_valid, master_only;
+    uint8_t on_card[Z63_GATE_V7_BYTES];
+    uint32_t on_card_bytes, master_only;
+    FxZ63PortableKey saved[Z63_PORTABLE_COUNT];
+    _Atomic uint32_t saved_valid;
     int32_t last_result;
     FxZ63GateEventRing events;
 } FxZ63GateState;
@@ -177,6 +188,7 @@ typedef struct {
     uint64_t gate_used[2], gate_live[2];
     uint8_t by_place[Z63_MENU2_SLOTS], place_count, indexed;
     uint8_t boot_bits[FX_PORT_BOOT_ROWS];
+    FxZ63PortableKey portable[Z63_PORTABLE_COUNT];
     _Atomic uint64_t boot_mask;
     _Atomic uint32_t catalog_count;
     _Atomic uint16_t own_title_id;
@@ -186,7 +198,12 @@ typedef struct {
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
 
-/* Only the category switch can change its owner's load preference. */
+static inline int fx_z63_portable_owner(const FxZ63Menu2State *m, const FxPlatformOwner *owner) {
+    return owner && owner->owner && owner->owner <= atomic_load(&m->catalog_count) &&
+           m->boot_bits[owner->owner - 1u] >= Z63_PORTABLE_FIRST;
+}
+
+/* Only the category switch can change its owner's next-boot choice. */
 static inline uint32_t fx_z63_switch_index(const FxZ63Menu2State *m, uint32_t slot) {
     uint32_t count = atomic_load(&m->catalog_count);
     if (slot < count) return slot;
@@ -248,6 +265,8 @@ typedef struct {
 typedef struct FxZ63FeatureState {
     FxPlatform platform;
     FxNamedBinding bindings[Z63_MAX_MERGED_BINDINGS];
+    FxPlatform portable_platform;
+    FxNamedBinding portable_bindings[Z63_PORTABLE_BINDINGS];
     FxZ63GateState gate;
     FxZ63FontState font;
     FxZ63Menu2State menu2;

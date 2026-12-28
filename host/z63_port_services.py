@@ -9,6 +9,7 @@ from card_port_inputs import SYMBOL
 from platform_profiles import BASE, ROOT
 
 SERVICES = ROOT / 'src/platform/z63_c201/services'
+SDK_MENU, SDK_BINDING = 1 << 20, 1 << 21  # fenestra_services.h
 REGISTRY = '''.fx_z63_services ALIGN(8) : {
     fx_z63_service_registry = .;
     KEEP(*(.fx_z63_services))
@@ -116,14 +117,19 @@ def verify_registry(services, pie, table):
             raise ValueError('invalid linked binding name')
         return image[pointer:nul].decode('ascii')
 
-    names = set()
+    names, capabilities = {}, {}
     # FxNamedBinding and the compact name/version/id table both start with a name pointer.
     for label, stride in (('fx_target_bindings', 56), ('fx_z63_abi_bindings', 56), ('fx_z63_builtin_bindings', 16)):
         addr, size, _ = table.get(label, (0, 0, None))
         if not size or size % stride or addr + size > rx:
             raise ValueError(f'invalid linked binding table: {label}')
         for pos in range(addr, addr + size, stride):
-            names.add(read_name(struct.unpack_from('<Q', image, pos)[0]))
+            name = read_name(struct.unpack_from('<Q', image, pos)[0])
+            names[name] = struct.unpack_from('<I', image, pos + (16 if stride == 56 else 8))[0]
+            if stride == 56:
+                capabilities[name] = struct.unpack_from('<I', image, pos + 24)[0]
+            else:  # add_service_binding() replaces the base display binding.
+                capabilities[name] = SDK_BINDING | (SDK_MENU if name == 'camera.display.scene' else 0)
     if len(names) + len(services) > 256:  # Z63_MAX_MERGED_BINDINGS
         raise ValueError('merged Z63 bindings exceed capacity')
     for index, service in enumerate(services):
@@ -140,3 +146,30 @@ def verify_registry(services, pie, table):
         if (bool(call) == bool(shared) or not stop or
                 any(fn % 4 or fn >= rx or bool(fn) != (slot in relocs) for slot, fn in callbacks)):
             raise ValueError(f'{service.name}: invalid service callbacks')
+        names[service.binding] = version
+        capabilities[service.binding] = SDK_BINDING
+
+    # Use the linked tables, so a packager can check the exact Port being deployed.
+    def records(label, layout):
+        addr, size, _ = table.get(label, (0, 0, None))
+        if not size or size % struct.calcsize(layout) or addr + size > rx:
+            raise ValueError(f'invalid linked switch table: {label}')
+        return struct.iter_unpack(layout, image[addr:addr + size])
+
+    switches = {stem.rstrip(bytes(1)).decode('ascii'): gate.rstrip(bytes(1)).decode('ascii')
+                for stem, gate in records('fx_z63_boot_switches', '<9s21sx')}
+    reserved = [read_name(ptr) for ptr, in records('fx_z63_gate_catalog', '<8xQ')]
+    addr, size, _ = table.get('fx_z63_portable_policy', (0, 0, None))
+    if size < 24 or addr + size > rx:
+        raise ValueError('invalid portable plugin policy')
+    caps, slots, places, count = struct.unpack_from('<4I', image, addr)
+    if size != 16 + 8 * count or not 0 < slots <= 64:
+        raise ValueError('invalid portable plugin limits')
+    portable = [read_name(ptr) for ptr in struct.unpack_from(f'<{count}Q', image, addr + 16)]
+    menu, = records('fx_z63_menu3_caps', '<12I')
+    if menu[:2] != (3, 48):
+        raise ValueError('invalid linked menu v3 capabilities')
+    masks = dict(zip(('ops_mask', 'cond_mask', 'list_targets_mask', 'context_mask', 'key_mask', 'imenu_page_mask'),
+                     menu[2:5] + menu[9:]))
+    return dict(bindings=names, binding_caps=capabilities, switches=switches, reserved=reserved,
+                portable_bindings=portable, portable_caps=caps, portable_slots=slots, places=places, menu3=masks)

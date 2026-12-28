@@ -3,12 +3,25 @@
  * Zero raw firmware addresses (reuses HAL & video_native_pages_addrs.h). */
 #include "../z63_features.h"
 #include "menu3_projection.h"
+#include "menu2_projection.h"
+#include "../module_services/live_view.h"
+#include "ai_native_pages_addrs.h"
+#include "photo_native_pages_addrs.h"
 #include "video_native_pages_addrs.h"
 #include "../../../core_port_profiles.h"
 
 #pragma weak fx_z63_menu3_lookup_row_state
 #pragma weak fx_z63_menu3_has_child_for_row
 #pragma weak fx_z63_menu3_lookup_badge
+
+#pragma weak fx_z63_fn3_report_slot
+#pragma weak fx_z63_menu3_dispatch_shortcut
+extern uint32_t *fx_z63_fn3_report_slot(void);
+extern int fx_z63_app_ready(void);
+#pragma weak fx_z63_app_ready
+#if !defined(__aarch64__) || !defined(FX_FREESTANDING)
+#pragma weak fx_test_view
+#endif
 
 #define M3_RADIO_EV_SLOTS 8u
 #define M3_STOCK_DYNAMIC_SLOT_MAX 0x12bu
@@ -20,6 +33,90 @@ typedef struct {
 } M3RadioEvSlot;
 
 static M3RadioEvSlot s_radio_ev[M3_RADIO_EV_SLOTS];
+
+/* Only inspect Port-owned projected arrays. A UI callback, firmware page lookup
+ * or following an unverified descriptor pointer is unsafe on the worker. */
+static void projected_target(const FxZ63Menu3TargetQuery *r, FxZ63Menu3TargetInfo *out,
+                             const Z63ProjectedPage *p, const FxNativeRow *pool,
+                             const uintptr_t *events, uint32_t capacity) {
+    const FxNativeDescriptor *d = &p->descriptor;
+    if (p->page.identity != ((r->page_id << 16) | r->group) || p->page.descriptor != (uintptr_t)d ||
+        p->page.callbacks != (uintptr_t)p->callbacks || !p->callbacks[0] || !p->original_open ||
+        !p->base_count || p->base_count > d->count || d->count > capacity || d->rows < (uintptr_t)pool) return;
+    uintptr_t offset = d->rows - (uintptr_t)pool;
+    if (offset % sizeof(*pool) || offset / sizeof(*pool) > capacity - (uint32_t)d->count) return;
+    if (d->events != (uintptr_t)(events + offset / sizeof(*pool))) return;
+    const FxNativeRow *rows = pool + offset / sizeof(*pool);
+    if (r->scope == FX_Z63_M3_NATIVE_PAGE) {
+        out->evidence |= FX_Z63_M3_EVIDENCE_PROJECTED;
+        out->ops_mask |= FX_Z63_M3_CAP_PAGE_HOOK;
+        for (uint32_t i = 0u; i < d->count; ++i)
+            out->ops_mask |= fx_z63_m3_proj_slot_cap(p->page.identity, rows[i].word[6]);
+        return;
+    }
+    if (r->row_or_slot >= Z63_ROW_M2_BASE) return;
+    for (uint32_t i = 0u; i < d->count; ++i) {
+        if (rows[i].word[6] != r->row_or_slot) continue;
+        out->evidence |= FX_Z63_M3_EVIDENCE_PROJECTED;
+        out->ops_mask |= FX_Z63_M3_CAP_ROW_STATE;
+        return;
+    }
+}
+
+void fx_z63_m3_proj_target(const FxZ63Menu3TargetQuery *r, FxZ63Menu3TargetInfo *out) {
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    if (!fs || atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) return;
+    const FxZ63MenuProjection *proj = &fs->projection;
+    if (proj->linked) {
+        for (uint32_t i = 0; i < Z63_NATIVE_PAGE_COUNT; ++i)
+            projected_target(r, out, &proj->fixed[i], proj->rows, proj->events, Z63_NATIVE_ROW_POOL);
+        for (uint32_t i = 0; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
+            const Z63DynamicPage *dyn = atomic_load_explicit(&proj->dynamic[i], memory_order_acquire);
+            if (dyn) projected_target(r, out, &dyn->projected, dyn->rows, dyn->events, Z63_DYNAMIC_ROW_CAP);
+        }
+    }
+    atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
+}
+
+static uint32_t m3_live_context(void) {
+#if !defined(__aarch64__) || !defined(FX_FREESTANDING)
+    if (!fx_test_view) return FX_Z63_M3_CTX_ANY;
+#endif
+    if (!fx_z63_app_ready || !fx_z63_app_ready()) return FX_Z63_M3_CTX_ANY;
+    uint32_t view = fx_z63_live_view();
+    return view == Z63_VIEW_PHOTO ? FX_Z63_M3_CTX_PHOTO :
+           view == Z63_VIEW_VIDEO ? FX_Z63_M3_CTX_VIDEO : FX_Z63_M3_CTX_ANY;
+}
+
+void fx_z63_m3_proj_tick_shortcuts(uint8_t *prev) {
+    if (!prev || !fx_z63_fn3_report_slot || !fx_z63_menu3_dispatch_shortcut) return;
+    const _Atomic uint32_t *slot = (const _Atomic uint32_t *)fx_z63_fn3_report_slot();
+    /* fn3_gates.S: slot[0] enables synthesis, slot[1] is 1 while both keys are down, 3 on rolling release. */
+    int down = slot && atomic_load_explicit(&slot[0], memory_order_acquire) == 1u &&
+               atomic_load_explicit(&slot[1], memory_order_acquire) == 1u;
+    if (down && !*prev) (void)fx_z63_menu3_dispatch_shortcut(m3_live_context(), FX_Z63_M3_KEY_FN3);
+    *prev = (uint8_t)down;
+}
+
+/* Only the accepted RIGHT callback fires. Condition probes do not emit input. */
+uint32_t fx_z63_m3_proj_stock_right(void *p) {
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    if (fs && fx_z63_menu3_dispatch_shortcut) {
+        uint32_t origin = fs->menu2.own_origin;
+        uint32_t ctx = FX_Z63_M3_CTX_ANY;
+        if ((origin & 0xffffu) == Z63_VN_MENU_GROUP) {
+            switch (origin >> 16) {
+            case Z63_PNP_PAGE_IMAGE_ID: case Z63_PNP_PAGE_AREA_ID: case Z63_PNP_PAGE_TONE_ID:
+            case Z63_AI_NATIVE_PAGE_PHOTO_AF: ctx = FX_Z63_M3_CTX_PHOTO; break;
+            case Z63_VN_PAGE_ROOT: case Z63_VN_PAGE_FILE: case Z63_VN_PAGE_TONE:
+            case Z63_AI_NATIVE_PAGE_VIDEO_169: case Z63_AI_NATIVE_PAGE_VIDEO_16A:
+                ctx = FX_Z63_M3_CTX_VIDEO; break;
+            }
+        }
+        (void)fx_z63_menu3_dispatch_shortcut(ctx, FX_Z63_M3_KEY_RIGHT);
+    }
+    return fx_port_noop(p);
+}
 
 static int is_sel_event(uint32_t ev, const FxNativeMenuProfile *profile) {
     if (!profile) return 0;

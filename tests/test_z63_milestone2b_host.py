@@ -245,6 +245,16 @@ class Z63Milestone2BHostTests(unittest.TestCase):
 
 static FxNamedBinding g_base_bindings[3];
 static FxPortState st;
+static FxSharedAccounts accounts;
+void *fx_port_map_allocate(void *ctx, uint32_t n) { (void)ctx; return calloc(1u, n); }
+void fx_port_map_release(void *ctx, void *p) { (void)ctx; free(p); }
+FxSharedAccounts *fx_port_core_accounts(FxPortState *s) { (void)s; return &accounts; }
+FxCapacityRegistry *fx_port_core_capacity(FxPortState *s) { (void)s; return 0; }
+FxNativeUiDispatch *fx_port_core_ui_dispatch(FxPortState *s) { (void)s; return 0; }
+FxResult fx_ui_dispatch_register(FxNativeUiDispatch *d, FxPlatformOwner *o) { (void)d; (void)o; return FX_OK; }
+FxResult fx_port_services_init(FxPortServices *s, uint32_t i, uint32_t g, uint32_t c) {
+    (void)s; (void)i; (void)g; (void)c; return FX_STATE;
+}
 static FxPtp g_ptp;
 static int g_ptp_enable_calls;
 static int g_ptp_last_on;
@@ -532,6 +542,31 @@ int main(void) {
 
     /* 2. Existing config (slot != UINT32_MAX): first_boot_synced stays 0 */
     FxZ63FeatureState *fs = fx_z63_fs(&st);
+    st.static_gates = 1u;
+    fs->menu2.boot_bits[1] = Z63_PORTABLE_FIRST;
+    fs->menu2.catalog_count = 2u;
+    const FxPlatform *restricted = fx_z63_feature_hooks.worker_platform(&st, 1u, FX_SDK_BINDING);
+    assert(restricted && restricted != merged && restricted->count == 5u);
+    for (uint32_t i = 0; i < restricted->count; ++i) {
+        const char *name = restricted->bindings[i].name;
+        assert(!strcmp(name, "z63.gate") || !strcmp(name, "z63.menu") || !strcmp(name, "camera.display.scene") ||
+               !strcmp(name, "z63.log_curve") || !strcmp(name, "module.memory"));
+    }
+    assert(!fx_z63_feature_hooks.worker_platform(&st, 1u, FX_SDK_FILES));
+    assert(!fx_z63_feature_hooks.worker_platform(&st, 1u, FX_SDK_NATIVE));
+    assert(!fx_z63_feature_hooks.worker_platform(&st, 2u, FX_SDK_BINDING));
+    assert(fx_z63_feature_hooks.worker_platform(&st, 0u, FX_SDK_FILES) == merged);
+    FxPortServices svc = {0};
+    assert(fx_port_init_worker_services(&st, &svc, 1u, 1u, FX_SDK_BINDING, restricted, 0u) == FX_OK);
+    assert(!fx_platform_find(&svc.platform, "rtos.memory.allocate"));
+    FxBindingLease *leases[FX_BINDING_INLINE_LEASES + 1u] = {0};
+    for (unsigned i = 0; i <= FX_BINDING_INLINE_LEASES; ++i)
+        assert(fx_binding_store_take(&svc.platform.bindings, i + 1u, 0u, &leases[i]) == FX_OK);
+    for (unsigned i = 0; i <= FX_BINDING_INLINE_LEASES; ++i)
+        assert(fx_binding_store_release(&svc.platform.bindings, leases[i]) == FX_OK);
+    assert(fx_binding_store_destroy(&svc.platform.bindings) == FX_OK);
+    fs->menu2.catalog_count = 0u;
+    st.static_gates = 0u;
     assert(!gate_reads);
     fx_z63_feature_hooks.on_loader_ready(&st);
     fx_z63_feature_hooks.on_loader_ready(&st);
@@ -644,6 +679,7 @@ int main(void) {
                 str(ROOT / 'src/platform_ui_snapshot.c'),
                 str(ROOT / 'src/platform_ui_store.c'),
                 str(ROOT / 'src/binding_store.c'),
+                str(ROOT / 'src/accounting.c'),
                 str(ROOT / 'src/memory.c'),
                 '-o', str(exe),
             ]

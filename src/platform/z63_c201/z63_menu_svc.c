@@ -218,6 +218,8 @@ int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs) {
     if (!menu2_lock(&fs->menu2, 200u)) return Z63_GATE_ERR_STATE;
     memset(fs->menu2.gate_live, 0, sizeof(fs->menu2.gate_live));
     fs->gate.restore_mask = 0u;
+    atomic_store(&fs->gate.saved_valid, 0u);
+    atomic_fetch_and(&fs->gate.enabled_mask, ~Z63_PORTABLE_MASK);
     atomic_store(&fs->gate.next_mask, 0u);
     atomic_store(&fs->switch_enable, 0u);
     fx_z63_cancel_pixel(fs);
@@ -229,8 +231,11 @@ int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs) {
     }
     for (uint32_t i = fs->menu2.catalog_count; i < Z63_MENU2_SLOTS; ++i) {
         FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
-        if (!sl->preference_bit && !(sl->in_use && sl->value &&
-            fx_z63_switch_index(&fs->menu2, i) != UINT32_MAX)) continue;
+        uint32_t index = fx_z63_switch_index(&fs->menu2, i);
+        int portable = index != UINT32_MAX && fs->menu2.boot_bits[index] >= Z63_PORTABLE_FIRST;
+        if (!sl->preference_bit && !portable && !(sl->in_use && sl->value && index != UINT32_MAX))
+            continue;
+        sl->event_head = sl->event_count = 0u;
         sl->value = 0u;
         fx_z63_menu2_push_event_locked(sl, FX_Z63_MENU2_CONTROL_TOGGLE, 0u);
     }
@@ -249,20 +254,13 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     if (q->bytes != sizeof(FxZ63Menu2Row)) return FX_ARGUMENT;
     FxZ63Menu2Row row;
     memcpy(&row, q->data, sizeof(row));
-    if (row.size != sizeof(FxZ63Menu2Row) || row.version != FX_Z63_MENU2_VERSION ||
-        row.reserved || !row.id[0] || !place_ok(&row) ||
-        row.control < FX_Z63_MENU2_CONTROL_TOGGLE || row.control > FX_Z63_MENU2_CONTROL_LIST ||
-        row.option_count > FX_Z63_MENU2_OPTIONS)
-        return FX_ARGUMENT;
-    if (category(row.place)) {
-        if (row.control == FX_Z63_MENU2_CONTROL_TOGGLE) {
-            if (row.option_count > 2u || row.value > 1u) return FX_ARGUMENT;
-        } else if (row.control != FX_Z63_MENU2_CONTROL_STATUS || row.option_count > 1u) {
-            return FX_ARGUMENT;
-        }
-    }
+    if (!row_ok(&row)) return FX_ARGUMENT;
     row.id[FX_Z63_MENU2_ID_BYTES - 1u] = '\0';
     uint32_t cat_code = fx_z63_gate_lookup_code(0, row.id);
+    if (fx_z63_portable_owner(&fs->menu2, owner) &&
+        (cat_code || row.place == FX_Z63_MENU_PLACE_CAT_DEBUG || row.place == FX_Z63_MENU_PLACE_RETIRED_12 ||
+         id_eq(row.id, "dev_mode") || id_eq(row.id, "phototls.sdr") || id_eq(row.id, "phototls.gate") ||
+         id_eq(row.id, "videocol.lut"))) return FX_INTERRUPTED;
     if (id_eq(row.id, "nlog_nr.level") && (row.place != FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE ||
         row.control != FX_Z63_MENU2_CONTROL_CHOICE || row.option_count != FX_Z63_NLOG_NR_COUNT ||
         row.value >= row.option_count)) return FX_ARGUMENT;

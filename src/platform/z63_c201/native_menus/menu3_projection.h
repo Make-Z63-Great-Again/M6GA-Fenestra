@@ -20,6 +20,8 @@ int fx_z63_m3_proj_action(uint32_t row_id);
 int fx_z63_m3_proj_resolve_text(uint32_t off, uint32_t li,
                                 const uint16_t **text, uint32_t *bytes);
 void fx_z63_m3_proj_notify_page(uint32_t group, uint32_t page_id, int enter);
+void fx_z63_m3_proj_target(const FxZ63Menu3TargetQuery *r, FxZ63Menu3TargetInfo *out);
+uint32_t fx_z63_m3_proj_slot_cap(uint32_t identity, uint32_t row);
 int fx_z63_m3_proj_has_content(uint32_t group, uint32_t page_id);
 int fx_z63_m3_proj_has_parent_cond(uint32_t group, uint32_t page_id);
 uint32_t fx_z63_m3_proj_find_splice_pos(const FxZ63Menu3ProjectionRow *rr,
@@ -31,6 +33,7 @@ void fx_z63_m3_proj_apply_mutex_marks(FxNativePage *page, uint32_t group,
                                       uint32_t page_id, int move_cursor);
 int fx_z63_m3_proj_has_stock_decor(FxNativePage *page, uint32_t group, uint32_t page_id);
 void fx_z63_m3_proj_apply_stock_state(FxNativePage *page, uint32_t group, uint32_t page_id);
+uint32_t fx_z63_m3_proj_stock_right(void *p);
 void fx_z63_m3_proj_tick_shortcuts(uint8_t *prev);
 uint32_t fx_z63_m3_proj_take_dirty(void);
 uint32_t fx_z63_m3_proj_splice_rows(uint32_t group, uint32_t id,

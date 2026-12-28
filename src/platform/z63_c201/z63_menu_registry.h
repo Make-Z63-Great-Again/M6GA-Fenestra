@@ -49,6 +49,27 @@ static inline void bind_switch(FxZ63Menu2State *m, uint32_t idx, uint32_t visibl
     m->slots[idx].order = m->slots[bound].order;
 }
 
+static inline int portable_name(const char *s, uint32_t size) {
+    uint32_t i = 0u;
+    for (; i < size && s[i]; ++i) {
+        char c = s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              (i && (c == '-' || c == '_')))) return 0;
+    }
+    if (!i || i == size) return 0;
+    for (; i < size; ++i) if (s[i]) return 0;
+    return 1;
+}
+
+static inline int portable_key_ok(const FxZ63PortableKey *keys, uint32_t n) {
+    const FxZ63PortableKey *key = &keys[n];
+    if (!portable_name(key->stem, sizeof(key->stem)) || !portable_name(key->id, sizeof(key->id))) return 0;
+    for (uint32_t i = 0; i < n; ++i)
+        if (id_eq(keys[i].stem, key->stem) || id_eq(keys[i].id, key->id) ||
+            id_eq(keys[i].stem, key->id) || id_eq(keys[i].id, key->stem)) return 0;
+    return 1;
+}
+
 /* Restore a request through the normal WLM path. A preference cannot grant a live gate. */
 static inline void restore_switch(FxZ63FeatureState *fs, FxZ63Menu2Slot *sl) {
     static const struct { char stem[8], id[13]; uint8_t place, bit; } map[] = {
@@ -113,6 +134,16 @@ static inline int place_ok(const FxZ63Menu2Row *row) {
         return group >= 1u && group <= 15u && FX_Z63_MENU_PLACE_PAGE_ID(place) != 0u;
     }
     return place > 0u && place < 32u && ((Z63_MENU2_SUPPORTED_PLACES >> place) & 1u) != 0u;
+}
+
+static inline int row_ok(const FxZ63Menu2Row *row) {
+    if (row->size != sizeof(*row) || row->version != FX_Z63_MENU2_VERSION ||
+        row->reserved || !row->id[0] || !place_ok(row) ||
+        row->control < FX_Z63_MENU2_CONTROL_TOGGLE || row->control > FX_Z63_MENU2_CONTROL_LIST ||
+        row->option_count > FX_Z63_MENU2_OPTIONS) return 0;
+    if (!category(row->place)) return 1;
+    if (row->control == FX_Z63_MENU2_CONTROL_TOGGLE) return row->option_count <= 2u && row->value <= 1u;
+    return row->control == FX_Z63_MENU2_CONTROL_STATUS && row->option_count <= 1u;
 }
 
 #endif

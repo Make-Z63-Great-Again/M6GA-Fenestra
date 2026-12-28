@@ -1,5 +1,6 @@
 /* Only the recorder's selected RAW take owns these names and sample entries. */
 #include "r3d_ne_internal.h"
+#include "camera_events.h"
 #define PATH_BYTES 32u
 #define ENTRY_BYTES 86u
 static _Atomic uint32_t s_take;
@@ -83,12 +84,20 @@ uint32_t fx_z63_r3d_split_path(uintptr_t object, uintptr_t old_path, uintptr_t f
 {
     typedef uintptr_t (*GetPath)(uintptr_t, uint32_t);
     typedef uint32_t (*Split)(uintptr_t, uintptr_t, uintptr_t);
+#if FX_Z63_SERVICE_COUNT
+    const uint32_t session = fx_z63_recording_session();
+#endif
     if (selected_take() && object && fw_view(object, 0x2cu) &&
         (FW_AT(uint32_t, object + 0x28u) & 15u) == 6u) {
         const uintptr_t path = ((GetPath)(uintptr_t)Z63_R3D_PATH)(object, 0x101u);
-        if (path != object + 0x74u || !name_raw(object, 0u, 0)) return Z63_R3D_DCF_INVALID;
+        if (path != object + 0x74u || !name_raw(object, 0u, 0)) {
+            FX_Z63_NOTIFY(FX_Z63_EV_SPLIT, session, 0u, Z63_R3D_DCF_INVALID);
+            return Z63_R3D_DCF_INVALID;
+        }
     }
-    return ((Split)(uintptr_t)Z63_R3D_SPLIT)(object, old_path, file);
+    const uint32_t rc = ((Split)(uintptr_t)Z63_R3D_SPLIT)(object, old_path, file);
+    FX_Z63_NOTIFY(FX_Z63_EV_SPLIT, session, 0u, rc);
+    return rc;
 }
 
 static uint32_t be16(const volatile uint8_t *p)

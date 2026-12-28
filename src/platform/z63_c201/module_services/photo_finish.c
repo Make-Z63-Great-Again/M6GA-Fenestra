@@ -1,5 +1,6 @@
 /* camera.photo.finish v1 and camera.photo.log v1 on Z6III C2.01. */
 #include "services.h"
+#include "camera_events.h"
 #include "firmware.h"
 #include "ms_addrs.h"
 #include "photo_finish.h"
@@ -80,7 +81,9 @@ void fx_z63_photo_finished(uint64_t descriptor, uint64_t settings, uint64_t retu
     };
     uint32_t step = 0u;
     while (step < 5u && steps[step] != return_address) ++step;
-    if (step == 5u || !descriptor || !fx_photo_finish_wanted()) return;
+    if (step == 5u || !descriptor) return;
+    FX_Z63_NOTIFY(FX_Z63_EV_PHOTO_PASS, 0u, step, 0u);
+    if (!fx_photo_finish_wanted()) return;
     const FxPhotoDescriptor d = *(const FxPhotoDescriptor *)(uintptr_t)descriptor;
     FxPhotoFound f = {
         .picture = {.step = step, .format = d.format, .posture = FX_PHOTO_POSTURE_UNKNOWN},

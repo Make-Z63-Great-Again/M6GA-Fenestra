@@ -52,6 +52,7 @@ void fxi_m3_unlock(void);
 int fxi_m3_valid_native(uint32_t group, uint32_t page_id);
 int fxi_m3_valid_conds(const FxZ63Menu3Cond c[FX_Z63_MENU3_COND_MAX]);
 int fxi_m3_eval_conds_locked(const FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX]);
+FxResult fxi_m3_query_target(const FxServiceRequest *q, FxServiceReply *a);
 void fxi_m3_push_ev(uint64_t token, uint32_t handle, uint32_t kind, uint32_t group,
                     uint32_t page_id, uint32_t row_or_opt, uint32_t value);
 void fxi_m3_free_slot(M3Slot *sl);

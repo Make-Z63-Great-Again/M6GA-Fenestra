@@ -9,6 +9,7 @@
 #include "src/platform/z63_c201/native_menus/menu2_projection.h"
 #include "src/platform/z63_c201/native_menus/menu3_projection.h"
 #include "src/platform/z63_c201/native_menus/menu3_registry.h"
+#include "src/platform/z63_c201/module_services/ms_addrs.h"
 
 static FxPortState g_port;
 static FxZ63FeatureState g_fs;
@@ -43,6 +44,15 @@ static void test_reset_check(FxNativePage *p, uint32_t rid, uint32_t on) {
     if (g_check_n < 8u) { g_check_rid[g_check_n] = rid; g_check_on[g_check_n] = on; ++g_check_n; }
 }
 uint32_t *fx_z63_fn3_report_slot(void) { return g_fn3_slot; }
+static uint8_t shooting, movie;
+static uint32_t pipeline;
+int fx_z63_app_ready(void) { return 1; }
+const volatile uint8_t *fx_test_view(uint64_t addr, uint64_t bytes) {
+    if (addr == Z63_DS_SHOOTING_SCREEN && bytes == 1u) return &shooting;
+    if (addr == Z63_DS_PIPE_STATE && bytes == 4u) return (const uint8_t *)&pipeline;
+    if (addr == Z63_GRID_MODE_ADDR && bytes == 1u) return &movie;
+    return 0;
+}
 void test_gui_lock(void *p) { (void)p; }
 void test_gui_unlock(void *p) { (void)p; }
 void *test_gui_find_row(uint32_t row, void *content) { (void)row; (void)content; return 0; }
@@ -145,6 +155,18 @@ static FxResult call_m3(uint64_t tok, uint32_t op, const void *data, uint32_t by
     if (data && bytes) memcpy(req.data, data, bytes);
     memset(rep, 0, sizeof(*rep));
     return fx_z63_menu3_call(&own, tok, op, &req, rep);
+}
+
+static uint32_t projected_ops(uint64_t token, uint32_t page, uint32_t row) {
+    FxZ63Menu3TargetQuery query = {sizeof(query), FX_Z63_MENU3_VERSION,
+        row ? FX_Z63_M3_NATIVE_ROW : FX_Z63_M3_NATIVE_PAGE, 2u, page, row};
+    FxZ63Menu3TargetInfo info;
+    FxServiceReply rep;
+    assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &query, sizeof(query), &rep) == FX_OK);
+    assert(rep.bytes == sizeof(info));
+    memcpy(&info, rep.data, sizeof(info));
+    assert(info.evidence == (info.ops_mask ? FX_Z63_M3_EVIDENCE_PROJECTED : 0u));
+    return info.ops_mask;
 }
 
 static uint32_t fire_row_sel(FxNativePage *pg, uint32_t idx) {
@@ -253,11 +275,26 @@ int main(void) {
     assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &sv, sizeof(sv), &rep) == FX_OK);
     assert(fx_z63_menu3_take_dirty() == 0u);
 
+    /* Registering a binding alone does not prove that a page can be projected. */
+    assert(!projected_ops(TOK, 0x119u, 0u));
     FxNativePage *p119 = fx_z63_project_menu_page(&g_port, 2u, 0x119u);
     assert(p119);
     const FxNativeDescriptor *d119 = (const FxNativeDescriptor *)p119->descriptor;
     const FxNativeRow *r119 = (const FxNativeRow *)d119->rows;
     assert(d119->count == 4u && r119[0].word[6] == 0x31b6u && r119[2].word[6] == 0x31b7u);
+    assert(projected_ops(TOK, 0x119u, 0u) == (FX_Z63_M3_CAP_PAGE_HOOK | FX_Z63_M3_CAP_MUTEX_OPTION));
+    assert(projected_ops(TOK, 0x119u, 0x31b6u) == FX_Z63_M3_CAP_ROW_STATE);
+    assert(!projected_ops(TOK, 0x119u, 0x31b8u));
+    assert(!projected_ops(TOK, 0x119u, r119[1].word[6]));
+    assert(!projected_ops(TOK, 0x1234u, 0u));
+    atomic_store(&g_fs.menu2.lock, 1u);
+    assert(!projected_ops(TOK, 0x119u, 0x31b6u));
+    assert(atomic_exchange(&g_fs.menu2.lock, 0u) == 1u);
+    uintptr_t rows = d119->rows;
+    ((FxNativeDescriptor *)p119->descriptor)->rows = UINTPTR_MAX;
+    assert(!projected_ops(TOK, 0x119u, 0x31b6u));
+    ((FxNativeDescriptor *)p119->descriptor)->rows = rows;
+    assert(!fx_z63_menu3_take_dirty());
     assert(fx_z63_m3_proj_is_mutex_row(r119[1].word[6]) && fx_z63_m3_proj_is_mutex_row(r119[3].word[6]));
     assert(r119[1].word[4] == 0x101000u && r119[3].word[4] == 0x101000u);
     const FxNativeEvent *ev_fine = (const FxNativeEvent *)((const uintptr_t *)d119->events)[1];
@@ -504,11 +541,62 @@ int main(void) {
     uint8_t prev = 0u;
     g_fn3_slot[0] = 1u;
     fx_z63_m3_proj_tick_shortcuts(&prev);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    g_fn3_slot[1] = 1u;
+    fx_z63_m3_proj_tick_shortcuts(&prev);
     fx_z63_m3_proj_tick_shortcuts(&prev); /* held -> no duplicate */
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_KEY_SHORTCUT && ev.page_id == FX_Z63_M3_KEY_FN3);
+    assert(ev.group == FX_Z63_M3_CTX_ANY);
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+
+    /* A later exact binding wins over ANY. Changing modes while held is silent. */
+    sc.context = FX_Z63_M3_CTX_VIDEO;
+    sc.target_handle = 77u;
+    assert(call_m3(TOK, FX_Z63_MENU3_KEY_SHORTCUT, &sc, sizeof(sc), &rep) == FX_OK);
+    shooting = 1u;
+    pipeline = 2u;
+    for (movie = 0u; movie <= 2u; ++movie) {
+        fx_z63_m3_proj_tick_shortcuts(&prev);
+        assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+        g_fn3_slot[1] = 3u;
+        fx_z63_m3_proj_tick_shortcuts(&prev);
+        assert(!prev && call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+        g_fn3_slot[1] = 0u;
+        fx_z63_m3_proj_tick_shortcuts(&prev);
+        g_fn3_slot[1] = 1u;
+        fx_z63_m3_proj_tick_shortcuts(&prev);
+        assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+        memcpy(&ev, rep.data, sizeof(ev));
+        assert(ev.group == (movie == 0 ? FX_Z63_M3_CTX_PHOTO : movie == 1 ? FX_Z63_M3_CTX_VIDEO : FX_Z63_M3_CTX_ANY));
+        assert(ev.value == (movie == 1 ? 77u : 0u));
+    }
+    g_fn3_slot[0] = 0u;
+    fx_z63_m3_proj_tick_shortcuts(&prev);
+    assert(!prev && call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+
+    /* Observe a real attached RIGHT action, never a condition check or a stock click. */
+    sc.key_role = FX_Z63_M3_KEY_RIGHT;
+    assert(call_m3(TOK, FX_Z63_MENU3_KEY_SHORTCUT, &sc, sizeof(sc), &rep) == FX_OK);
+    FxZ63Menu3Subpage sub = {.size = sizeof(sub), .version = FX_Z63_MENU3_VERSION,
+        .group = 2u, .page_id = 0x10au, .stock_row_id = 0x31b5u, .target_kind = FX_Z63_M3_TARGET_OWN_PAGE};
+    assert(call_m3(TOK, FX_Z63_MENU3_ATTACH_SUBPAGE, &sub, sizeof(sub), &rep) == FX_OK);
+    FxNativeRow row = g_rows_10a[0];
+    uintptr_t events = (uintptr_t)g_ev_stock, handlers[3] = {0};
+    uint32_t count = 1u;
+    FxNativeMenuProfile profile = {.terminal = 2u};
+    fx_z63_m3_proj_splice_rows(2u, 0x10au, &row, &row, &events, &count, 1u, &profile, handlers, 0);
+    const FxNativeEvent *right = (const FxNativeEvent *)events + 2;
+    g_current = &g_stock_10a;
+    assert(right->next == Z63_PAGE_OWN && right->condition && right->callback);
+    assert(((uint32_t (*)(void *))right->condition)(0));
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    assert(((uint32_t (*)(void *))right->callback)(0));
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_M3_EV_KEY_SHORTCUT && ev.group == FX_Z63_M3_CTX_VIDEO && ev.page_id == FX_Z63_M3_KEY_RIGHT);
+    assert(g_ev_stock[2].callback == (uintptr_t)stock_cb);
 
     /* 7. VALUE_SLIDER idempotent SET_VALUE must not mark dirty or enqueue duplicate event */
     FxZ63Menu3Slider sl = {

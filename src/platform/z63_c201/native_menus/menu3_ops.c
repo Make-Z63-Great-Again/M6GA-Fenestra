@@ -1,5 +1,10 @@
 /* Per-primitive registration validators & writers for z63.menu v3. */
 #include "menu3_internal.h"
+#include "imenu_strip_addrs.h"
+#include "video_native_pages_addrs.h"
+
+/* Registry-only builds have no GUI. Never try to open a page to probe it. */
+extern void fx_z63_m3_proj_target(const FxZ63Menu3TargetQuery *, FxZ63Menu3TargetInfo *) __attribute__((weak));
 
 static int ok_hdr(const void *data, uint32_t bytes, uint32_t expect,
                   uint32_t group, uint32_t page_id, int need_native,
@@ -9,6 +14,49 @@ static int ok_hdr(const void *data, uint32_t bytes, uint32_t expect,
     if (h[0] != expect || h[1] != FX_Z63_MENU3_VERSION) return 0;
     if (need_native && !fxi_m3_valid_native(group, page_id)) return 0;
     return !cond || fxi_m3_valid_conds(cond);
+}
+
+static uint32_t fixed_native_ops(const FxZ63Menu3TargetQuery *r) {
+    if (r->group != Z63_VN_MENU_GROUP) return 0u;
+    const uint32_t row = r->row_or_slot;
+    if (r->page_id == Z63_VN_PAGE_FILE) {
+        if (!row) return FX_Z63_M3_CAP_PAGE_HOOK | FX_Z63_M3_CAP_MUTEX_OPTION;
+        if (row >= Z63_VN_FILE_EXTRA_BASE && row < Z63_VN_FILE_EXTRA_BASE + 3u)
+            return FX_Z63_M3_CAP_MUTEX_OPTION | FX_Z63_M3_CAP_ROW_STATE;
+        if (row == Z63_VN_FILE_SINGLE_ID) return FX_Z63_M3_CAP_MUTEX_OPTION;
+    } else if (r->page_id == Z63_VN_PAGE_TONE) {
+        if (!row) return FX_Z63_M3_CAP_PAGE_HOOK | FX_Z63_M3_CAP_MUTEX_OPTION;
+        if (row == Z63_VN_TONE_EXTRA_A || row == Z63_VN_TONE_EXTRA_A + 1u ||
+            row == Z63_VN_TONE_EXTRA_B || row == Z63_VN_TONE_EXTRA_B2) return FX_Z63_M3_CAP_MUTEX_OPTION;
+    }
+    return 0u;
+}
+
+FxResult fxi_m3_query_target(const FxServiceRequest *q, FxServiceReply *a) {
+    FxZ63Menu3TargetQuery r;
+    if (q->bytes != sizeof(r)) return FX_ARGUMENT;
+    memcpy(&r, q->data, sizeof(r));
+    if (!ok_hdr(&r, q->bytes, sizeof(r), 0u, 0u, 0, 0)) return FX_ARGUMENT;
+    FxZ63Menu3TargetInfo info = {sizeof(info), FX_Z63_MENU3_VERSION, 0u, 0u};
+    if (r.scope == FX_Z63_M3_NATIVE_PAGE || r.scope == FX_Z63_M3_NATIVE_ROW) {
+        if (!fxi_m3_valid_native(r.group, r.page_id) || (r.scope == FX_Z63_M3_NATIVE_ROW) != (r.row_or_slot != 0u))
+            return FX_ARGUMENT;
+        info.ops_mask = fixed_native_ops(&r);
+        if (info.ops_mask) info.evidence = FX_Z63_M3_EVIDENCE_FIXED;
+        if (fx_z63_m3_proj_target) fx_z63_m3_proj_target(&r, &info);
+    } else if (r.scope == FX_Z63_M3_IMENU_PAGE || r.scope == FX_Z63_M3_IMENU_SLOT) {
+        if (r.group || r.page_id < FX_Z63_M3_IMENU_PHOTO || r.page_id > FX_Z63_M3_IMENU_PLAYBACK ||
+            (r.scope == FX_Z63_M3_IMENU_PAGE && r.row_or_slot)) return FX_ARGUMENT;
+        /* imenu_strip.c calls dispatch only for a successfully applied extended slot. */
+        if (r.page_id == FX_Z63_M3_IMENU_VIDEO && (r.scope == FX_Z63_M3_IMENU_PAGE ||
+            (r.row_or_slot >= Z63_IMENU_STOCK_COUNT && r.row_or_slot < Z63_IMENU_MAX_COUNT))) {
+            info.evidence = FX_Z63_M3_EVIDENCE_FIXED;
+            info.ops_mask = FX_Z63_M3_CAP_IMENU_BIND;
+        }
+    } else return FX_ARGUMENT;
+    memcpy(a->data, &info, sizeof(info));
+    a->bytes = sizeof(info);
+    return FX_OK;
 }
 
 static M3Slot *claim_excl(FxPlatformOwner *own, uint64_t tok, uint32_t op,
@@ -187,7 +235,9 @@ static FxResult reg_shortcut(FxPlatformOwner *own, uint64_t tok, const FxService
     FxZ63Menu3Shortcut r;
     if (q->bytes != sizeof(r)) return FX_ARGUMENT;
     memcpy(&r, q->data, sizeof(r));
-    if (!ok_hdr(&r, q->bytes, sizeof(r), 0u, 0u, 0, r.cond) || !r.key_role) return FX_ARGUMENT;
+    if (!ok_hdr(&r, q->bytes, sizeof(r), 0u, 0u, 0, r.cond) || !r.key_role ||
+        r.key_role > FX_Z63_M3_KEY_DISP || r.context > FX_Z63_M3_CTX_PLAYBACK) return FX_ARGUMENT;
+    if (!(M3_CONTEXTS & (1u << r.context)) || !(M3_KEYS & (1u << r.key_role))) return FX_CAPABILITY;
     FxResult err = FX_OK;
     M3Slot *sl = claim_excl(own, tok, FX_Z63_MENU3_KEY_SHORTCUT, r.context, r.key_role, 0u, 0u, &err);
     if (!sl) return err;
@@ -240,6 +290,7 @@ static FxResult reg_imenu(FxPlatformOwner *own, uint64_t tok, const FxServiceReq
     if (!ok_hdr(&r, q->bytes, sizeof(r), 0u, 0u, 0, r.cond) ||
         r.imenu_page < FX_Z63_M3_IMENU_PHOTO || r.imenu_page > FX_Z63_M3_IMENU_PLAYBACK)
         return FX_ARGUMENT;
+    if (!(M3_IMENU_PAGES & (1u << r.imenu_page))) return FX_CAPABILITY;
     FxResult err = FX_OK;
     M3Slot *sl = claim_excl(own, tok, FX_Z63_MENU3_IMENU_BIND, r.imenu_page, r.slot_index, 0u, 0u, &err);
     if (!sl) return err;

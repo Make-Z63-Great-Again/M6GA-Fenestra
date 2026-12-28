@@ -1,5 +1,6 @@
 /* The validated package supplies labels and positions. Only the Port assigns persistent gates. */
-#include "z63_menu_registry.h"
+#include "z63_gate_record.h"
+#include "module_services/camera_events.h"
 #include "../common/port_bootpkg.h"
 #include "../common/port_worker.h"
 #include "module_services/opengate_glue.h"
@@ -12,8 +13,13 @@
 
 /* The card names a switch, never its persistent bit. Keep the existing FXGT positions.
  * Bit 41 selects the debug WLM only. Developer mode and write access remain volatile. */
-static int boot_bit(const uint8_t *row) {
-    static const struct { char stem[9], id[21]; uint8_t bit; } map[] = {
+static int reserved_name(const char *name) {
+    return id_eq(name, "dev_mode") || id_eq(name, "burstc40") || id_eq(name, "af_overlay") ||
+           fx_z63_gate_lookup_code(0, name);
+}
+
+static int boot_bit(const uint8_t *row, FxZ63PortableKey *keys, uint32_t *used) {
+    static const struct { char stem[9], id[21]; uint8_t bit; } map[] __asm__("fx_z63_boot_switches") = {
         {"batguard", "battery_guard", 0}, {"cfgmenu", "cfgmenu", 1}, {"compose", "compose", 2},
         {"gyroside", "gyro_sidecar", 4}, {"aimodels", "ai_model_switch", 6},
         {"nrawtier", "nraw_tier", 7}, {"r3d_ne", "r3d_ne", 11}, {"videocol", "video_color_lut", 13},
@@ -28,17 +34,25 @@ static int boot_bit(const uint8_t *row) {
         {"photlook", "photo_look", 49}, {"recfx", "recfx", 50}, {"theme", "theme", 51},
         {"vidrate", "vidrate", Z63_GATE_VIDRATE_INDEX}, {"vorient", "vorient", 53},
     };
-    const char *feature = (const char *)row + 16u;
+    const char *stem = (const char *)row, *feature = stem + 16u, *id = stem + 48u;
     for (uint32_t i = 0; i < sizeof(map) / sizeof(map[0]); ++i) {
-        if (!id_eq((const char *)row, map[i].stem)) continue;
+        if (!id_eq(stem, map[i].stem)) {
+            if (id_eq(id, map[i].id) || id_eq(id, map[i].stem) || id_eq(stem, map[i].id)) return -1;
+            continue;
+        }
         if (map[i].bit != 22u) {
             if (memcmp(feature, "org.m6ga.", 9u)) return -1;
             feature += 9u;
         }
-        if (id_eq(feature, map[i].id) && id_eq((const char *)row + 48u, map[i].id)) return map[i].bit;
-        break;
+        return id_eq(feature, map[i].id) && id_eq(id, map[i].id) ? map[i].bit : -1;
     }
-    return -1;
+    if (*used >= Z63_PORTABLE_COUNT || memcmp(feature, "org.m6ga.", 9u) ||
+        memcmp(feature + 9u, id, 23u) || !portable_name(stem, 16u) || !portable_name(id, 32u)) return -1;
+    FxZ63PortableKey *key = &keys[*used];
+    memcpy(key->stem, stem, sizeof(key->stem));
+    memcpy(key->id, id, sizeof(key->id));
+    if (!portable_key_ok(keys, *used) || reserved_name(id) || reserved_name(stem)) return -1;
+    return (int)(Z63_PORTABLE_FIRST + (*used)++);
 }
 
 #include "z63_scene_policy.h"
@@ -53,16 +67,22 @@ static int scene_bit(int bit) {
     }
 }
 
-static int parse_catalog_rows(const uint8_t *rows, uint32_t count, uint8_t *bits,
+static int parse_catalog_rows(const uint8_t *rows, uint32_t count, uint8_t *bits, FxZ63PortableKey *keys,
                               uint64_t *mask, uint32_t *pixel, uint32_t *debug,
                               uint64_t *reclaim, uint64_t *scenes) {
+    uint32_t used = 0u;
     for (uint32_t i = 0; i < count; ++i) {
         const uint8_t *row = rows + i * FX_BOOTPKG_MENU_ROW_BYTES;
-        int bit = boot_bit(row);
+        int bit = boot_bit(row, keys, &used);
         uint32_t place, trigger;
         memcpy(&place, row + 80u, sizeof(place));
         if (bit < 0 || !category(place) || (*mask & (UINT64_C(1) << bit))) return 0;
         memcpy(&trigger, row + FX_BOOTPKG_TRIGGER_OFFSET, sizeof(trigger));
+        if ((uint32_t)bit >= Z63_PORTABLE_FIRST) {
+            uint32_t flags;
+            memcpy(&flags, row + 88u, sizeof(flags));
+            if (flags != 1u || trigger || place == FX_Z63_MENU_PLACE_CAT_DEBUG) return 0;
+        }
         if ((trigger == FX_BOOTPKG_NATIVE_MENU || trigger == FX_BOOTPKG_PIXEL_IDLE) &&
             bit == 23 && place == FX_Z63_MENU_PLACE_CAT_PHOTO)
             *pixel = i + 1u;
@@ -80,13 +100,15 @@ static int parse_catalog_rows(const uint8_t *rows, uint32_t count, uint8_t *bits
 }
 
 static void init_catalog_slot(FxZ63Menu2State *m, uint32_t i, const uint8_t *row,
-                              uint8_t bit, uint64_t enabled, uint32_t master, uint64_t *launch) {
+                              uint8_t bit, uint64_t next, uint64_t eligible, uint64_t *launch) {
     FxZ63Menu2Slot *sl = &m->slots[i];
+    uint32_t visible = m->catalog_count && bit >= Z63_PORTABLE_FIRST ? sl->visible : 1u;
     memset(sl, 0, sizeof(*sl));
     m->boot_bits[i] = bit;
-    sl->in_use = sl->enabled = sl->visible = 1u;
+    sl->in_use = sl->enabled = 1u;
+    sl->visible = visible;
     sl->control = FX_Z63_MENU2_CONTROL_TOGGLE;
-    sl->value = (uint32_t)((enabled >> bit) & 1u);
+    sl->value = (uint32_t)((next >> bit) & 1u);
     memcpy(&sl->place, row + 80u, sizeof(sl->place));
     memcpy(&sl->order, row + 84u, sizeof(sl->order));
     memcpy(sl->title, row + 92u, sizeof(sl->title));
@@ -101,7 +123,18 @@ static void init_catalog_slot(FxZ63Menu2State *m, uint32_t i, const uint8_t *row
 #endif
         return;
     }
-    if (bit != 1u && master && sl->value) *launch |= UINT64_C(1) << i;
+    if (bit != 1u && sl->value && (eligible & (UINT64_C(1) << bit))) *launch |= UINT64_C(1) << i;
+}
+
+static uint64_t portable_grants(const FxZ63GateState *gate, const FxZ63PortableKey *keys) {
+    uint32_t state = atomic_load(&gate->saved_valid);
+    if (!(state & Z63_GRANTS_SAVED)) return 0u;
+    uint64_t matched = 0u;
+    for (uint32_t i = 0; i < Z63_PORTABLE_COUNT && keys[i].stem[0]; ++i)
+        for (uint32_t j = 0; j < Z63_PORTABLE_COUNT && gate->saved[j].stem[0]; ++j)
+            if (!memcmp(&keys[i], &gate->saved[j], sizeof(keys[i])))
+                matched |= UINT64_C(1) << (Z63_PORTABLE_FIRST + i);
+    return state & Z63_GRANTS_RETRY ? matched & atomic_load(&gate->next_mask) : matched;
 }
 
 FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t count, uint64_t *launch) {
@@ -110,13 +143,20 @@ FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t c
     if (!atomic_load(&fs->gate.booted)) return FX_STATE;
     FxZ63Menu2State *m = &fs->menu2;
     uint8_t bits[FX_PORT_BOOT_ROWS];
+    FxZ63PortableKey keys[Z63_PORTABLE_COUNT] = {0};
     uint64_t mask = 0u, reclaim = 0u, scenes = 0u;
     uint32_t pixel = 0u, debug = 0u;
-    if (!parse_catalog_rows(rows, count, bits, &mask, &pixel, &debug, &reclaim, &scenes))
+    if (!parse_catalog_rows(rows, count, bits, keys, &mask, &pixel, &debug, &reclaim, &scenes))
         return FX_INTEGRITY;
     uint64_t prepare = scenes ? fx_z63_scene_mask(s) : UINT64_MAX;
     if (!menu2_lock(m, 200u)) return FX_BUSY;
-    if (m->catalog_count && m->catalog_count != count) { menu2_unlock(m); return FX_STALE; }
+    uint64_t retained = atomic_load(&fs->gate.catalog_mask) & Z63_PORTABLE_MASK;
+    int retry = (atomic_load(&fs->gate.saved_valid) & Z63_GRANTS_RETRY) != 0u;
+    if ((m->catalog_count || retained || retry) &&
+        (m->catalog_count != count || memcmp(m->portable, keys, sizeof(keys)))) {
+        menu2_unlock(m);
+        return FX_STALE;
+    }
     for (uint32_t i = 0; i < count; ++i) {
         if ((m->catalog_count && m->boot_bits[i] != bits[i]) || m->slots[i].owner) {
             menu2_unlock(m);
@@ -125,11 +165,22 @@ FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t c
     }
     /* FXGT1 has only a master switch. Its legacy defaults are not per-plugin consent. */
     if (fs->gate.master_only) fs->gate.enabled_mask = Z63_GATE_DEFAULT_MASK;
+    if (!m->catalog_count) memcpy(m->portable, keys, sizeof(keys));
+    if ((mask & Z63_PORTABLE_MASK) && !retained) {
+        atomic_fetch_and(&fs->gate.enabled_mask, ~Z63_PORTABLE_MASK);
+        atomic_fetch_or(&fs->gate.enabled_mask, portable_grants(&fs->gate, keys));
+    }
     uint64_t enabled = atomic_load(&fs->gate.enabled_mask);
     uint32_t master = atomic_load(&fs->gate.master_on);
+    /* Same-boot retries must keep pending choices without granting an early launch. */
+    uint64_t keep = retry ? mask & Z63_PORTABLE_MASK : retained;
+    uint64_t next = (enabled & ~keep) | (atomic_load(&fs->gate.next_mask) & keep);
+    uint64_t boot_mask = (atomic_load(&m->boot_mask) & retained) | (master ? enabled & ~retained : 0u);
+    atomic_store(&m->boot_mask, boot_mask);
+    uint64_t eligible = master ? boot_mask & enabled : 0u;
     *launch = 0u;
     for (uint32_t i = 0; i < count; ++i)
-        init_catalog_slot(m, i, rows + i * FX_BOOTPKG_MENU_ROW_BYTES, bits[i], enabled, master, launch);
+        init_catalog_slot(m, i, rows + i * FX_BOOTPKG_MENU_ROW_BYTES, bits[i], next, eligible, launch);
     fs->catalog_pixel = pixel;
     fs->catalog_debug = debug;
     fs->catalog_reclaim = reclaim;
@@ -149,9 +200,9 @@ FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t c
         if ((fs->scene_slots & (UINT64_C(1) << i)) && !(prepare & (UINT64_C(1) << bits[i])))
             s->deferred_slots |= UINT64_C(1) << i;
     *launch &= ~s->deferred_slots;
-    m->boot_mask = master ? enabled : 0u;
-    atomic_store(&fs->gate.next_mask, enabled);
+    atomic_store(&fs->gate.next_mask, next);
     atomic_store(&fs->gate.catalog_mask, mask & ~(Z63_GATE_BIT_SAFE_FORMAT | UINT64_C(2)));
+    atomic_store(&fs->gate.saved_valid, 0u);
     m->indexed = 0u;
     atomic_store(&m->catalog_count, count);
     atomic_store(&fs->pixel_timeout, 0u);
@@ -261,6 +312,7 @@ uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
     if (index != UINT32_MAX || sl->preference_bit) {
         if (!atomic_load(&fs->gate.booted) || fx_port_media_removed()) return 0u;
         uint32_t bit = index != UINT32_MAX ? fs->menu2.boot_bits[index] : sl->preference_bit;
+        if (bit >= Z63_PORTABLE_FIRST && !(fs->gate.catalog_mask & (UINT64_C(1) << bit))) return 0u;
 #ifdef FX_CARD_PORT_INPUTS
         if (bit == Z63_GATE_NRAW_OPENGATE_INDEX && !fx_z63_opengate_can_toggle()) return 0u;
 #endif
@@ -285,6 +337,7 @@ uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
                 atomic_fetch_and(&fs->switch_failed, ~flag);
                 atomic_fetch_or(&fs->switch_pending, flag);
             }
+            FX_Z63_NOTIFY(FX_Z63_EV_SWITCH, 0u, index + 1u, next);
         }
         if (slot == index) return 1u; /* The loader arms ON only for a newly started owner. */
     }

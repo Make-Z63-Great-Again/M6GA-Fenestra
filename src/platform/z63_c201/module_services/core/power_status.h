@@ -18,4 +18,5 @@ FxResult power_status_call(uint64_t user, uint32_t op, const FxServiceRequest *q
 /* 1: do not begin this write. Counts it. */
 enum { POWER_WRITE_FILE, POWER_WRITE_SETTINGS };
 int power_status_refuses(uint32_t kind);
+uint32_t power_status_holds(void); /* Observe current holds without counting a refused write. */
 #endif
