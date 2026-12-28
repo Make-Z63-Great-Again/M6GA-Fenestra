@@ -339,6 +339,38 @@ uint32_t vc_i_va_active_get(void)
     return atomic_load_explicit(&s_va_active, memory_order_acquire);
 }
 
+static int va_selection_enabled(void)
+{
+    const volatile uint8_t *index = fw_view(Z63_VC_VA_INDEX_BYTE, 1u);
+    const volatile uint32_t *variant = (const volatile uint32_t *)fw_view(Z63_VC_VA_VARIANT_WORD, 4u);
+    if (!index || *index > 1u || !variant || *variant > 1u)
+        return 0u;
+    uint32_t native = 0u;
+    if (fx_z63_tone_state(FX_Z63_TONE_KEY_VIEW_ASSIST, &native, 0) != FX_OK || native != 1u)
+        return 0u;
+    return 1;
+}
+
+static void va_switch(uint32_t next)
+{
+    const uint32_t old = atomic_exchange_explicit(&s_va_active, next, memory_order_release);
+    atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
+    if (old == next)
+        return;
+    /* Stock caches the display index, not the record generation. Request one reload
+     * after publishing or withdrawing a record, including after tone rollback. */
+    const uint32_t slot = next <= 1u ? next : old;
+    uint32_t context, file;
+    if (slot > 1u ||
+        fx_z63_tone_state(FX_Z63_TONE_KEY_PHOTO_CONTEXT, &context, 0) != FX_OK || context != 1u ||
+        fx_z63_tone_state(FX_Z63_TONE_KEY_FILE_TYPE, &file, 0) != FX_OK ||
+        file != s_va_records[slot].file_type || !va_selection_enabled())
+        return;
+    const volatile uint8_t *cache = fw_view(Z63_VC_VA_CACHE_BYTE, 1u);
+    if (cache && fw_writable(Z63_VC_VA_CACHE_BYTE, 1u))
+        *(volatile uint8_t *)cache = UINT8_MAX;
+}
+
 void vc_i_va_publish_staged(uint32_t file_type, const uint8_t record[FX_Z63_VIDEO_COLOR_VA_BYTES])
 {
     const uint32_t target = s_va_next;
@@ -349,20 +381,17 @@ void vc_i_va_publish_staged(uint32_t file_type, const uint8_t record[FX_Z63_VIDE
     s_va_records[target].slots[0] = (uintptr_t)dst;
     s_va_records[target].slots[1] = (uintptr_t)(dst + 0x18u);
     s_va_records[target].slots[2] = (uintptr_t)(dst + 0x98u);
-    atomic_store_explicit(&s_va_active, target, memory_order_release);
-    atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
+    va_switch(target);
 }
 
 void vc_i_va_clear_active(void)
 {
-    atomic_store_explicit(&s_va_active, VC_VA_NONE, memory_order_release);
-    atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
+    va_switch(VC_VA_NONE);
 }
 
 void vc_i_va_restore_active(uint32_t old_va_active)
 {
-    atomic_store_explicit(&s_va_active, old_va_active, memory_order_release);
-    atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
+    va_switch(old_va_active);
 }
 
 void vc_i_va_reset(void)
@@ -399,12 +428,7 @@ uint64_t fx_z63_view_assist_table(uint32_t table)
     const uint32_t active = vc_i_va_active_get();
     if (active > 1u || table >= 3u || !vc_i_log_format_active(s_va_records[active].file_type))
         return 0u;
-    const volatile uint8_t *index = fw_view(Z63_VC_VA_INDEX_BYTE, 1u);
-    const volatile uint32_t *variant = (const volatile uint32_t *)fw_view(Z63_VC_VA_VARIANT_WORD, 4u);
-    if (!index || *index > 1u || !variant || *variant > 1u)
-        return 0u;
-    uint32_t native = 0u;
-    if (fx_z63_tone_state(FX_Z63_TONE_KEY_VIEW_ASSIST, &native, 0) != FX_OK || native != 1u)
+    if (!va_selection_enabled())
         return 0u;
     return (uintptr_t)&s_va_records[active].slots[table];
 }

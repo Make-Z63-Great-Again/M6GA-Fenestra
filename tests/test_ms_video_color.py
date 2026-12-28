@@ -67,7 +67,8 @@ extern const FxZ63ModuleService fx_z63_log_curve_query_service, fx_z63_video_pho
 /* --- Test stubs for firmware.h & services.h --- */
 static int g_master_on = 1;
 static int g_ready = 1, g_color_gate = 1;
-static uint8_t g_va_index;
+static uint8_t g_va_index, g_va_cache;
+static int g_va_mapped = 1;
 static uint32_t g_va_variant;
 static uint64_t g_index_slot;
 static uint32_t g_stock_id;
@@ -90,6 +91,10 @@ uint64_t fx_test_ticks(void) { return 24000000u; }
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     (void)bytes;
     static const uint32_t k_ready = 0x14000000u;
+    if (at == Z63_VC_VA_CACHE_BYTE) {
+        assert(bytes == 1u);
+        return g_va_mapped ? &g_va_cache : NULL;
+    }
     if (at == Z63_VC_VA_INDEX_BYTE) return &g_va_index;
     if (at == Z63_VC_HUD_INDEX_SLOT) return (const volatile uint8_t *)&g_index_slot;
     if (at == Z63_VC_VA_VARIANT_WORD) return (const volatile uint8_t *)&g_va_variant;
@@ -458,9 +463,12 @@ static void test_video_color(void) {
     g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_H265_10;
     assert(fx_z63_log_curve_detect(0) == 0 && g_kv_vals[2] == 0u);
 
+    assert(g_va_cache == 0u);
     /* Commit succeeds: arms 3 BL slots in S-Log3 cave, sets tone=2, publishes VA & pipeline */
     assert(fx_z63_video_color_service.call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_OK);
     assert(a.value[0] == 2u && a.value[1] == FX_Z63_LOG_CURVE_SLOG3);
+    assert(g_va_cache == 0xffu);
+    g_va_cache = g_va_index;
     assert(fx_z63_log_curve_detect(0) == (int)FX_Z63_LOG_CURVE_SLOG3);
     assert(g_kv_vals[2] == FX_Z63_VIDEO_COLOR_TONE_LOG);
     assert(fx_z63_video_color_pure_log_type() == FX_Z63_LOG_CURVE_SLOG3);
@@ -553,6 +561,40 @@ static void test_video_color(void) {
     assert(fx_z63_video_color_pure_log_type() == 0u);
     assert(fx_z63_log_pipeline_active_type() == 0u);
     assert(fx_z63_view_assist_table(0u) == 0u);
+
+    assert(g_va_cache == 0xffu);
+    g_va_cache = g_va_index;
+    vc_i_va_clear_active();
+    assert(g_va_cache == g_va_index);
+
+    /* Same native selection, different record. Do not touch a stills or invalid display. */
+    uint8_t sample[FX_Z63_VIDEO_COLOR_VA_BYTES] = {1u, 1u};
+    g_kv_vals[6] = 0u;
+    vc_i_va_publish_staged(FX_Z63_VIDEO_COLOR_FILE_H265_10, sample);
+    vc_i_va_clear_active();
+    g_kv_vals[6] = 1u;
+    g_va_variant = 2u;
+    vc_i_va_publish_staged(FX_Z63_VIDEO_COLOR_FILE_H265_10, sample);
+    g_va_variant = 0u;
+    g_va_mapped = 0;
+    vc_i_va_clear_active();
+    g_va_mapped = 1;
+    g_kv_vals[3] = 0u;
+    vc_i_va_publish_staged(FX_Z63_VIDEO_COLOR_FILE_H265_10, sample);
+    g_kv_vals[3] = 1u;
+    g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_PRORES;
+    vc_i_va_clear_active();
+    g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_H265_10;
+    assert(g_va_cache == g_va_index);
+    vc_i_va_publish_staged(FX_Z63_VIDEO_COLOR_FILE_H265_10, sample);
+    assert(g_va_cache == 0xffu);
+    g_va_cache = g_va_index;
+    sample[2] = 42u;
+    vc_i_va_publish_staged(FX_Z63_VIDEO_COLOR_FILE_H265_10, sample);
+    assert(g_va_cache == 0xffu);
+    g_va_cache = g_va_index;
+    vc_i_va_clear_active();
+    assert(g_va_cache == 0xffu);
 
     /* Route check detects the missing View Assist matrix hook. */
     g_fail_site = Z63_VC_VA_MATRIX_SITE;
