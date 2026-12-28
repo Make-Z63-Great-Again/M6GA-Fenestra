@@ -23,7 +23,7 @@ typedef struct {
 static Reader readers[READERS];
 extern _Atomic uint32_t fx_z63_event_users;
 static _Atomic uint32_t busy, gaps;
-static uint64_t head;
+static uint64_t head __attribute__((unused));
 static uint32_t last_media, last_view, last_output, last_output_valid;
 static uint64_t last_sample;
 _Static_assert((unsigned)Z63_VIEW_PHOTO == FX_Z63_VIEW_PHOTO && (unsigned)Z63_VIEW_VIDEO == FX_Z63_VIEW_VIDEO,
