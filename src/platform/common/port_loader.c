@@ -81,6 +81,12 @@ static void publish_slot(FxPortState *s, uint32_t i) {
 
 static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModule *entry,
                                 const uint8_t *pkg_data, uint32_t pkg_bytes) {
+    const FxPortFeatureHooks *hooks = fx_port_hal()->features;
+    const FxPlatform *view = 0;
+    if (pkg_data && hooks && hooks->worker_platform) {
+        view = hooks->worker_platform(s, i, entry->required | entry->optional);
+        if (!view) { publish_slot(s, i); return FX_CAPABILITY; }
+    }
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     /* Staging buffers share Heap with retained sessions. Bound concurrent copies. */
     if (!pkg_data && i && !(i % 4u)) (void)wait_workers_ready(s, i);
@@ -123,16 +129,7 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     memset(services, 0, sizeof(*services));
     uint32_t caps = (entry->required | entry->optional) & FX_SDK_CAPS;
     s->services[i] = services;
-    FxIndexMemory mem = {0, fx_port_map_allocate, fx_port_map_release};
-    mod_r = fx_runtime_accounts_init(&services->accounting, i + 1u, gen, mem);
-    if (mod_r == FX_OK) services->accounting.state.shared = &fx_port_core_accounts(s)->state;
-    if (mod_r == FX_OK) (void)fx_account_acquire(&services->accounting.allocation,
-        (uint64_t)bytes + session_bytes + sizeof(*services), 3u, 1u);
-    if (mod_r == FX_OK) mod_r = fx_port_services_init(services, i + 1u, gen, caps);
-    if (mod_r == FX_OK) services->platform.accounting = &services->accounting.state;
-    if (mod_r == FX_OK) services->platform.capacity = fx_port_core_capacity(s);
-    if (mod_r == FX_OK) fx_account_owner_bind(&services->platform);
-    if (mod_r == FX_OK) mod_r = fx_ui_dispatch_register(fx_port_core_ui_dispatch(s), &services->platform);
+    mod_r = fx_port_init_worker_services(s, services, i, gen, caps, view, (uint64_t)bytes + session_bytes);
     s->owners[i] = &services->platform;
     if (mod_r != FX_OK) {
         publish_slot(s, i);

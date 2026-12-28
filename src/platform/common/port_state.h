@@ -346,4 +346,23 @@ static inline uint32_t fx_port_setup_extra_rows(void) {
     }; \
     FX_PORT_DEFINE_CORE_METADATA(prefix, startup_magic, ptp_magic)
 
+static inline FxResult fx_port_init_worker_services(FxPortState *s, FxPortServices *services,
+                                                     uint32_t i, uint32_t gen, uint32_t caps,
+                                                     const FxPlatform *view, uint64_t bytes) {
+    FxIndexMemory mem = {0, fx_port_map_allocate, fx_port_map_release};
+    FxResult mod_r = fx_runtime_accounts_init(&services->accounting, i + 1u, gen, mem);
+    if (mod_r == FX_OK) services->accounting.state.shared = &fx_port_core_accounts(s)->state;
+    if (mod_r == FX_OK) (void)fx_account_acquire(&services->accounting.allocation, bytes + sizeof(*services), 3u, 1u);
+    if (mod_r == FX_OK) mod_r = view ? fx_platform_init(&services->platform, view, i + 1u, gen, caps)
+                                    : fx_port_services_init(services, i + 1u, gen, caps);
+    /* A filtered view omits the RTOS allocator bindings. Keep lease growth private to the host. */
+    if (mod_r == FX_OK && view && !services->platform.bindings.memory.allocate)
+        services->platform.bindings.memory = mem;
+    if (mod_r == FX_OK) services->platform.accounting = &services->accounting.state;
+    if (mod_r == FX_OK) services->platform.capacity = fx_port_core_capacity(s);
+    if (mod_r == FX_OK) fx_account_owner_bind(&services->platform);
+    if (mod_r == FX_OK) mod_r = fx_ui_dispatch_register(fx_port_core_ui_dispatch(s), &services->platform);
+    return mod_r;
+}
+
 #endif
