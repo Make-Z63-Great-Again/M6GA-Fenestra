@@ -520,20 +520,14 @@ static FxResult ai_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequ
     return res;
 }
 static void ai_stop(void) {
-    atomic_store_explicit(&s_ai_stop_pending, 1u, memory_order_release);
-    fx_z63_ai_model_tick();
+    atomic_store_explicit(&s_ai_stop_pending, 1u, memory_order_release); fx_z63_ai_model_tick();
 }
 void fx_z63_ai_model_tick(void) {
     if (!atomic_load_explicit(&s_ai_stop_pending, memory_order_acquire)) return;
-    uint32_t exp = 0u;
-    if (!atomic_compare_exchange_strong_explicit(&s_ai_lock, &exp, 1u, memory_order_acquire, memory_order_relaxed)) return;
+    uint32_t exp = 0u; if (!atomic_compare_exchange_strong_explicit(&s_ai_lock, &exp, 1u, memory_order_acquire, memory_order_relaxed)) return;
     const FxZ63AiOps *o = get_ops();
-    if (o && o->read_u32 && o->read_u64 && o->read_bytes && o->write_bytes) {
-        for (uint32_t i = 0u; i < FX_Z63_AI_SLOT_COUNT; ++i)
-            if ((s_ai_applied_valid & (1u << i)) && restore_exec(o, &s_ai_applied_specs[i]) == Z63_IPU_OK) clear_slot(i);
-    }
-    if (!s_ai_applied_valid) atomic_store_explicit(&s_ai_stop_pending, 0u, memory_order_release);
-    atomic_store_explicit(&s_ai_lock, 0u, memory_order_release);
+    if (o && o->read_u32 && o->read_u64 && o->read_bytes && o->write_bytes) for (uint32_t i = 0u; i < FX_Z63_AI_SLOT_COUNT; ++i) if ((s_ai_applied_valid & (1u << i)) && restore_exec(o, &s_ai_applied_specs[i]) == Z63_IPU_OK) clear_slot(i);
+    if (!s_ai_applied_valid) atomic_store_explicit(&s_ai_stop_pending, 0u, memory_order_release); atomic_store_explicit(&s_ai_lock, 0u, memory_order_release);
 }
 uint32_t fx_z63_ai_model_peek(int *active) {
     if (active) *active = fx_z63_service_master_allowed() &&

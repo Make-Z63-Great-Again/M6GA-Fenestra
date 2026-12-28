@@ -23,7 +23,6 @@ extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
 #pragma weak fx_z63_demand_loader_tick
 #pragma weak fx_z63_demand_shutdown
 #pragma weak fx_z63_ai_model_tick
-extern void fx_z63_ai_model_tick(void);
 
 static int binding_name_eq(const char *a, const char *b) {
     if (!a || !b) return 0;
