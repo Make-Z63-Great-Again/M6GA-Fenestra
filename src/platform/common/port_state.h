@@ -373,9 +373,9 @@ static inline FxResult fx_port_init_worker_services(FxPortState *s, FxPortServic
     FxIndexMemory mem = {0, fx_port_map_allocate, fx_port_map_release};
     FxResult mod_r = fx_runtime_accounts_init(&services->accounting, i + 1u, gen, mem);
     if (mod_r == FX_OK) services->accounting.state.shared = &fx_port_core_accounts(s)->state;
-    if (mod_r == FX_OK) (void)fx_account_acquire(&services->accounting.allocation, bytes + sizeof(*services), 3u, 1u);
     if (mod_r == FX_OK) mod_r = view ? fx_platform_init(&services->platform, view, i + 1u, gen, caps)
                                     : fx_port_services_init(services, i + 1u, gen, caps);
+    if (mod_r == FX_OK) (void)fx_account_acquire(&services->accounting.allocation, bytes + sizeof(*services), 3u, 1u);
     /* A filtered view omits the RTOS allocator bindings. Keep lease growth private to the host. */
     if (mod_r == FX_OK && view && !services->platform.bindings.memory.allocate)
         services->platform.bindings.memory = mem;

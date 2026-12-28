@@ -122,7 +122,10 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     memset(services, 0, sizeof(*services));
     uint32_t caps = (entry->required | entry->optional) & FX_SDK_CAPS;
     mod_r = fx_port_init_worker_services(s, services, i, gen, caps, view, (uint64_t)bytes + session_bytes);
-    if (mod_r != FX_OK) { acct_ok = services->accounting.state.shared != 0; goto unclaimed; }
+    if (mod_r != FX_OK && !services->platform.accounting) {
+        acct_ok = services->accounting.state.shared != 0;
+        goto unclaimed;
+    }
     s->services[i] = services;
     s->owners[i] = &services->platform;
     FxLoadTiming *lt = fx_port_core_load_timing(s);

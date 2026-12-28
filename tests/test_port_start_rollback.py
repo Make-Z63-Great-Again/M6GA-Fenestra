@@ -46,31 +46,49 @@ static unsigned n;
 void *fx_port_allocate(uint32_t size){ assert(n<3);if(mode==5+n)return NULL;return allocated[n++]=calloc(1,size); }
 void fx_port_release(void *p){assert(p);++freed;free(p);}
 void *fx_port_allocate_session(FxPortState *s,uint32_t size){s->session_heap_left-=size;return fx_port_allocate(size);}
+const FxPortHal *fx_port_hal(void){static const FxPortHal hal={0};return &hal;}
+FxSharedAccounts *fx_port_core_accounts(FxPortState *s){(void)s;return &accounts;}
+FxCapacityRegistry *fx_port_core_capacity(FxPortState *s){(void)s;return NULL;}
+FxNativeUiDispatch *fx_port_core_ui_dispatch(FxPortState *s){(void)s;return NULL;}
+void *fx_port_map_allocate(void *c,uint32_t b){(void)c;(void)b;return NULL;}
+void fx_port_map_release(void *c,void *p){(void)c;(void)p;}
+FxResult fx_account_init(FxAccountState *a,uint32_t i,uint32_t g,FxIndexMemory m){
+    (void)a;(void)i;(void)g;(void)m;return mode==0?FX_IO:FX_OK;
+}
+FxResult fx_account_register_static(FxAccountState *a,FxAccountRow *r,const char *s,uint32_t f,uint64_t b){
+    (void)a;(void)r;(void)s;(void)f;(void)b;return FX_OK;
+}
+FxResult fx_port_services_init(FxPortServices *s,uint32_t i,uint32_t g,uint32_t c){
+    (void)s;(void)i;(void)g;(void)c;return mode==1?FX_IO:FX_OK;
+}
+FxResult fx_platform_init(FxPlatformOwner *o,const FxPlatform *p,uint32_t i,uint32_t g,uint32_t c){
+    (void)o;(void)p;(void)i;(void)g;(void)c;return FX_CAPABILITY;
+}
+void fx_account_owner_bind(FxPlatformOwner *o){(void)o;}
+FxResult fx_ui_dispatch_register(FxNativeUiDispatch *d,FxPlatformOwner *o){
+    (void)d;(void)o;return mode==2?FX_IO:FX_OK;
+}
+void fx_platform_destroy_ui(FxPlatformOwner *o){(void)o;}
+FxResult fx_account_destroy(FxAccountState *a){(void)a;return FX_OK;}
+FxResult fx_account_acquire(FxAccountRow *a,uint64_t b,uint64_t c,uint32_t d){
+    (void)a;(void)b;(void)d;charged+=(unsigned)c;return FX_OK;
+}
+FxResult fx_account_release(FxAccountRow *a,uint64_t b,uint64_t c,uint32_t d){
+    (void)a;(void)b;(void)d;charged-=(unsigned)c;return FX_OK;
+}
 #define fx_port_task_start(task,fn,s,sp,bytes) (assert((s)->task_stack==allocated[0]),(task)->id=mode?1:-1,FX_IO)
 #define fx_port_core_startup(s) (&service)
-#define fx_port_core_accounts(s) (&accounts)
 #define fx_retained_account(...) (++charged)
 #define fx_port_worker_restart(...) FX_STATE
 #define fx_port_worker_bytes() 128u
 #define fx_port_split_layout(a,b,c,p) ((p)->bytes=64u,(p)->image=16u,FX_OK)
 #define fx_port_session_layout_stacks fx_port_split_layout
-#define fx_runtime_accounts_init(...) (mode==0?FX_IO:FX_OK)
-#define fx_port_services_init(...) (mode==1?FX_IO:FX_OK)
-#define fx_port_core_capacity(s) NULL
-#define fx_account_owner_bind(...) ((void)0)
-#define fx_ui_dispatch_register(...) (mode==2?FX_IO:FX_OK)
-#define fx_platform_destroy_ui(...) ((void)0)
-#define fx_account_destroy(...) FX_OK
-#define fx_account_acquire(a,b,c,d) (charged+=(c))
-#define fx_account_release(a,b,c,d) (charged-=(c))
 #define fx_port_core_load_timing(s) (&timing)
 #define fx_port_worker_start_wait_mem(...) (worker=mode==4?w:NULL,FX_IO)
 #define fx_port_worker_start_wait(...) fx_port_worker_start_wait_mem()
 #define fx_native_module_fault(...) ((void)0)
 #define fx_port_service_call NULL
 #define fx_port_service_stop NULL
-#define fx_port_map_allocate NULL
-#define fx_port_map_release NULL
 '''
 MAIN = r'''
 int main(void){
