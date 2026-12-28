@@ -16,6 +16,7 @@ CASE = r'''
 static FxZ63FeatureState fs;
 static FxPortState state = {.feature_state=&fs};
 static FxStartupService startup;
+static void test_idle_block_reclaim(void);
 static unsigned mode, pos, opens, reads, closes, allocations;
 static unsigned char image[284876] = {'h','i','f',1,[40]=52,[44]=68,[48]=80,[52]=2};
 static unsigned assets;
@@ -124,6 +125,26 @@ int main(void) {
             if (mode==2 || mode==3) assert(reads==1);
         }
     }
+    test_idle_block_reclaim();
+}
+static void test_idle_block_reclaim(void) {
+    fx_z63_font_init(&fs);
+    allocations=0;
+    uint32_t h=0;
+    assert(font_alloc_slot(&fs.font, 1024, &h) && h==1 && allocations==1);
+    fs.font.blocks[0].file_size=1024;
+    fs.font.font_active=1u;
+    assert(font_active_handle(&fs.font)==1u);
+    assert(font_alloc_slot(&fs.font, 1024, &h) && h==2 && allocations==2);
+    fs.font.blocks[1].file_size=1024;
+    /* Slot 2 is not active and not pinned by the (host-stubbed) firmware cache: reaped. */
+    assert(font_alloc_slot(&fs.font, 1024, &h) && h==2 && allocations==2);
+    assert(fs.font.blocks[0].used && fs.font.blocks[0].file_size==1024);
+    /* Once detached, both idle blocks can be reclaimed and slot 1 is available again. */
+    fx_z63_font_detach(&state);
+    assert(font_alloc_slot(&fs.font, 1024, &h) && h==1);
+    fx_port_release(fs.font.blocks[0].raw); memset(&fs.font.blocks[0],0,sizeof(fs.font.blocks[0]));
+    fx_port_release(fs.font.blocks[1].raw); memset(&fs.font.blocks[1],0,sizeof(fs.font.blocks[1]));
 }
 '''
 
