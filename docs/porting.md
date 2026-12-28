@@ -77,6 +77,55 @@ Use capability names such as `rtos.memory.allocate`, `camera.card.read` and `cam
 
 Modules request names; profiles supply addresses and expected identities. Represent sensor formats and filesystem differences with general descriptors or distinct capability versions rather than extensive model-specific branches in modules.
 
+### Adding a portable WLM on Z6III C2.01
+
+With a Port that exports `plugin_catalog` in its build report, up to ten ordinary
+plugins can join the 31 reviewed identities. Repack the WLMs and their manifests,
+then cold boot. New identities start off. The existing hot-update, privileged
+service and deferred-start policies still apply.
+
+Use a unique `card_stem` (1–8 characters), a matching `package_id` and `switch.id`
+(1–22 characters), and `feature_id` equal to `org.m6ga.` followed by the ID. Both
+names start with a lowercase ASCII letter or digit and may also contain `-` and `_`
+after the first character. Supply a default-off toggle in category 1–4, 18 or 20.
+Omit lifecycle, overlays and provider declarations. Leave `always_keep` false.
+
+Use only QUERY, MENU, BINDING and SIMD capabilities as needed. The worker can
+open `z63.gate` (GET/LOOKUP), `z63.menu`, [camera.events](module-services.md#z6iii-c201-camera-events),
+`core.time`, `core.self`, `core.schedule`, `camera.display.scene`, `z63.log_curve` and
+`module.memory` subject to their capability checks. For an observer requiring
+the events binding and both [menu queries](dev/MENU-V3-NATIVE-PRIMITIVES.md),
+include this fragment in the manifest.
+
+```json
+{
+  "requires": [
+    {"service": "camera.events", "version": 1},
+    {"service": "z63.menu", "version": 1, "menu3": {"ops_mask": 12288}}
+  ]
+}
+```
+
+`version` selects an exact binding version (0 accepts any). Menu v3 uses the v1
+binding. The mask combines QUERY_CONDITION and QUERY_TARGET. Check target
+availability at runtime. Handle missing optional services in the WLM.
+
+```powershell
+python -B tools/make-boot-package.py --static-gates --dir $plugins --port $port --port-report $report --out $bootPackage
+```
+
+Use the matching `card-port` build.json as `$report`. The tool checks the Port digest
+and finds the report automatically in the original build layout. Legacy packaging
+without a catalog cannot check the linked policy and rejects explicit service
+versions or menu masks. Preserve existing font and lifecycle flags when repacking.
+
+Back up GATE.CFG before changing Port versions. FXGT7 stores enabled ordinary
+plugins by the pair (stem, ID). Reordering preserves opt-ins. Changing either
+name requires a new opt-in. Replacing code under the same pair inherits consent,
+so install only trusted WLMs. Before reverting to a Port without FXGT7 support,
+disable all ordinary plugins, confirm the saved record has returned to the
+24-byte legacy format and use a compatible package without those plugins.
+
 ## 6. Preserve owner and resource lifetimes
 
 Associate every callback, hook, task, mapping and buffer with its owner. Determine whether stock code retains pointers, invokes callbacks asynchronously and stops access before reclamation. Retain resources until reboot if access cannot be proven to have stopped.

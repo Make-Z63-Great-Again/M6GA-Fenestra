@@ -5,7 +5,8 @@ requires matching <stem>.manifest.json files and an application identity.
 It writes FXBPKG02 with a front FXMC02 directory for selective loading.
 
 Usage: python -B tools/make-boot-package.py --dir <FENESTRA dir> [--first a,b]
-       [--identity <64-hex> | --port <P_*.BIN>] [--static-gates [--font <ZH_CN.HIF>] [--on-demand [--tiered]]]
+       [--identity <64-hex> | --port <P_*.BIN> [--port-report <build.json>]]
+       [--static-gates [--font <ZH_CN.HIF>] [--on-demand [--tiered]]]
 """
 import argparse
 import hashlib
@@ -62,6 +63,7 @@ PLACE_MAP = {
     "native_video_tone": 10,
     "native_monitor_assist": 11,
     "native_sound_row": 13,
+    "native_photo_image": 14, "native_photo_area": 15, "native_photo_tone": 16, "native_af_row": 17,
     "cat_assist": 18, "assist": 18,
     "cat_debug": 19, "debug": 19,
     "cat_other": 20, "other": 20,
@@ -158,7 +160,7 @@ def collect_menu_entries(directory, wlm_names):
     return out
 
 
-def static_menu_entry(stem, doc, data):
+def static_menu_entry(stem, doc, data, catalog, ordinary):
     from module_header import PORTABLE_IDENTITY, validate_package
     from module_manifest import validate_manifest
 
@@ -205,10 +207,16 @@ def static_menu_entry(stem, doc, data):
             if (not isinstance(text, str) or not text.strip() or re.search(r"[\x00-\x1f]", text)
                     or len(text.encode("utf-16-le")) > 2 * units):
                 raise ValueError(f"invalid menu.{key}")
-    return dict(mod_id=stem, feature_id=meta["feature_id"], menu=row, always_keep=doc.get("always_keep", False))
+    entry = dict(mod_id=stem, feature_id=meta["feature_id"], menu=row, always_keep=doc.get("always_keep", False))
+    if catalog is not None:
+        from z63_plugin_catalog import check_entry
+        check_entry(catalog, doc, header, entry, ordinary, PLACE_MAP)
+    elif any("version" in r or "menu3" in r for r in meta["requires"] if "service" in r):
+        raise ValueError("service version or menu3 requirement needs --port and --port-report")
+    return entry
 
 
-def build_static_directory(directory, files, *, on_demand=False, tiered=False):
+def build_static_directory(directory, files, *, on_demand=False, tiered=False, catalog=None):
     if tiered and not on_demand:
         raise ValueError("--tiered requires --static-gates and --on-demand")
     expected = {f"{stem}.manifest.json" for stem, _ in files}
@@ -216,6 +224,7 @@ def build_static_directory(directory, files, *, on_demand=False, tiered=False):
         if path.name.lower().endswith(".manifest.json") and path.name not in expected:
             raise ValueError(f"unmatched or duplicate manifest: {path.name}")
     entries = []
+    ordinary = []
     seen = set()
     for stem, data in files:
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,7}", stem):
@@ -223,7 +232,7 @@ def build_static_directory(directory, files, *, on_demand=False, tiered=False):
         path = directory / f"{stem}.manifest.json"
         try:
             doc = json.loads(path.read_text(encoding="utf-8-sig"))
-            entry = static_menu_entry(stem, doc, data)
+            entry = static_menu_entry(stem, doc, data, catalog, ordinary)
             pid = doc["package_id"]
             trigger, original_code, tiered_code = LIFECYCLE.get(pid, (None, 0, 0))
             code = tiered_code if tiered else original_code
@@ -236,6 +245,9 @@ def build_static_directory(directory, files, *, on_demand=False, tiered=False):
                 raise ValueError(f"missing lifecycle for {pid}")
             if on_demand:
                 entry["trigger"] = code
+                if catalog and ((code in (1, 3) and entry["menu"]["place"] != 1) or
+                                (code in (2, 4) and entry["menu"]["place"] != 19)):
+                    raise ValueError(f"wrong trigger category for {pid}")
         except (OSError, KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"{path.name}: {exc}") from exc
         for field, value in (("package_id", doc["package_id"]), ("feature_id", entry["feature_id"]),
@@ -263,7 +275,7 @@ def port_identity(port_path):
 
 
 def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=None, *,
-          static_dir=None, font=None, on_demand=False, tiered=False):
+          static_dir=None, font=None, on_demand=False, tiered=False, catalog=None):
     """Return (bytes, identity). files: ordered [(name, data)].
 
     identity: 32-byte target firmware identity expected by the runtime platform
@@ -295,7 +307,7 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
             raise ValueError("--static-gates needs an application identity via --port or --identity")
         if menu_blob is not None or mtimes is not None or mtime_kind != MTIME_NONE:
             raise ValueError("static gates cannot use a legacy menu or mtimes")
-        menu_blob = build_static_directory(static_dir, files, on_demand=on_demand, tiered=tiered)
+        menu_blob = build_static_directory(static_dir, files, on_demand=on_demand, tiered=tiered, catalog=catalog)
     if identity is None:
         identities = {identity_of(data) for _, data in files}
         if len(identities) != 1:
@@ -400,6 +412,7 @@ def main():
                         help="comma-separated module names loaded first")
     parser.add_argument("--identity", help="32-byte target firmware identity as 64 hex chars")
     parser.add_argument("--port", type=Path, help="card port binary (PORTS/P_*.BIN) supplying target identity")
+    parser.add_argument("--port-report", type=Path, help="matching C2.01 build.json (auto-detected in a Port build)")
     parser.add_argument("--mtime-kind", choices=("none", "unix"), default="none",
                         help="optional mtime encoding (default none until target dirent encoding is confirmed)")
     parser.add_argument("--out", type=Path, help="output file (default <dir>/BOOTPKG.BIN)")
@@ -415,6 +428,8 @@ def main():
     parser.add_argument("--tiered", action="store_true",
                         help="encode reclaimable pilots and reviewed scenes (requires --static-gates --on-demand)")
     args = parser.parse_args()
+    if args.port_report and not (args.static_gates and args.port):
+        parser.error("--port-report requires --static-gates and --port")
     if args.tiered and not (args.static_gates and args.on_demand):
         parser.error("--tiered requires --static-gates and --on-demand")
     if args.on_demand and not args.static_gates:
@@ -437,6 +452,7 @@ def main():
         if ports_dir.is_dir():
             candidates = sorted(ports_dir.glob("P_*.BIN"))
             if len(candidates) == 1:
+                args.port = candidates[0]
                 identity = port_identity(candidates[0])
     by_name = {p.stem.lower(): p for p in paths}
     if args.static_gates and len(by_name) != len(paths):
@@ -452,7 +468,10 @@ def main():
         mtimes = {n: int(by_name[n].stat().st_mtime) for n in ordered}
     menu_blob = None
     menu_count = 0
+    catalog = None
     if args.static_gates:
+        from z63_plugin_catalog import load_catalog
+        catalog = load_catalog(args.port, args.port_report)
         menu_count = len(files)
     elif not args.no_menu_cache:
         mentries = collect_menu_entries(directory, list(by_name))
@@ -463,7 +482,7 @@ def main():
     image, used_id = build(files, identity=identity, mtimes=mtimes, mtime_kind=kind,
                            menu_blob=menu_blob, static_dir=directory if args.static_gates else None,
                            font=font,
-                           on_demand=args.on_demand, tiered=args.tiered)
+                           on_demand=args.on_demand, tiered=args.tiered, catalog=catalog)
     out = args.out or directory / "BOOTPKG.BIN"
     if args.static_gates:
         install_defaults(directory, out.parent, by_name)
