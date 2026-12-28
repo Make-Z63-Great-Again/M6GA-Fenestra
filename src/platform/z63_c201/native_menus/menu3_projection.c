@@ -427,7 +427,7 @@ static uintptr_t m3_wrap_stock_events(uint32_t g, uint32_t p, uint32_t row_id,
 static void m3_decorate_stock_rows(uint32_t group, uint32_t id, FxNativeRow *dst_rows,
                                    uintptr_t *dst_events, uint32_t total,
                                    const uint32_t *m3_opt_ids, uint32_t m3_opt_n,
-                                   const FxNativeMenuProfile *profile) {
+                                   const FxNativeMenuProfile *profile, int preserve_base) {
     int has_mutex = fx_z63_menu3_has_mutex_on_page ? fx_z63_menu3_has_mutex_on_page(group, id) : 0;
     for (uint32_t i = 0u; i < total; ++i) {
         uint32_t rid = dst_rows[i].word[6];
@@ -444,6 +444,8 @@ static void m3_decorate_stock_rows(uint32_t group, uint32_t id, FxNativeRow *dst
                 if (h && h[0]) dst_rows[i].word[1] = dst_rows[i].word[0] + 1u;
             }
         }
+        /* Native override pages own their event table. Only the projected labels can change. */
+        if (preserve_base) continue;
         int vis = 1, en = 1;
         int has_state = fx_z63_menu3_lookup_row_state &&
                         fx_z63_menu3_lookup_row_state(group, id, rid, &vis, &en);
@@ -502,9 +504,7 @@ uint32_t fx_z63_m3_proj_splice_rows(uint32_t group, uint32_t id,
         dst_rows[pos] = r; dst_events[pos] = evp;
         ++total; ++placed;
     }
-    /* Never wrap base events on native override pages (vn_owns memcmp contract). */
-    if (!preserve_base)
-        m3_decorate_stock_rows(group, id, dst_rows, dst_events, total, m3_opt_ids, m3_opt_n, profile);
+    m3_decorate_stock_rows(group, id, dst_rows, dst_events, total, m3_opt_ids, m3_opt_n, profile, preserve_base);
     *total_io = total;
     return placed;
 }

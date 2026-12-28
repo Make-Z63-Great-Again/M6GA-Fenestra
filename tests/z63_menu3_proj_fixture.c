@@ -362,6 +362,17 @@ int main(void) {
     assert(fx_z63_m3_proj_link(r116[1].word[6]) == 1u); /* SUBPAGE preserved */
     assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)r116[0].word[0], &txt, &tbytes) == 1);
     assert(txt[0] == 'H' && txt[2] == 'X' && txt[4] == '[' && txt[5] == 'O');
+    /* Dedicated video pages allow titles, while vn_owns requires unchanged events. */
+    {
+        FxNativeRow base[4]; uintptr_t events[4], handlers[3] = {0}; uint32_t total = 4;
+        memcpy(base, g_rows_116, sizeof base);
+        memcpy(events, g_evs_116, sizeof events);
+        fx_z63_m3_proj_splice_rows(2u, 0x116u, &base[0], base, events, &total, 4u, NULL, handlers, 1);
+        assert(total == 4 && !memcmp(events, g_evs_116, sizeof events));
+        assert(base[0].word[0] != g_rows_116[0].word[0]);
+        assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)base[0].word[0], &txt, &tbytes) == 1);
+        assert(txt[0] == 'H' && txt[2] == 'X');
+    }
     assert(fire_row_sel(p116, 3u) == 0u); /* 0x3184 disabled by ROW_STATE -> blocked */
 
     /* 4. LIST_EXTEND on 0x02D -> open Z63_PAGE_LIST -> label -> pick */
