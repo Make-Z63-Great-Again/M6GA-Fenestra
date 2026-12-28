@@ -552,8 +552,15 @@ int main(void) {
         "camera.power.status", "camera.exposure.highlight", "camera.af.prefer",
         "camera.video.quality", "camera.photo.log", "camera.audio.capture_filter",
         "camera.display.grid", "camera.video.desqueeze", "camera.system.language",
+        "camera.ui.theme", "camera.video.orientation", "camera.stabilizer.guide",
+        "z63.raw.precapture", "camera.photo.enhance", "camera.video.log_display",
+        "camera.af.subject_overlay",
     };
-    assert(restricted && restricted != merged && restricted->count == 14u &&
+    uint32_t expected_portable = 0u;
+    for (uint32_t j = 0; j < sizeof(portable_names) / sizeof(portable_names[0]); ++j)
+        for (uint32_t i = 0; i < merged->count; ++i)
+            if (!strcmp(merged->bindings[i].name, portable_names[j])) { ++expected_portable; break; }
+    assert(restricted && restricted != merged && restricted->count == expected_portable &&
            restricted->count <= sizeof(portable_names) / sizeof(portable_names[0]));
     assert(sizeof(portable_names) / sizeof(portable_names[0]) == Z63_PORTABLE_BINDINGS);
     for (uint32_t i = 0; i < restricted->count; ++i) {

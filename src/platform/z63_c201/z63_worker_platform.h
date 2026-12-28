@@ -18,7 +18,10 @@ static const struct {
      "camera.display.scene", "z63.log_curve", "module.memory",
      "camera.power.status", "camera.exposure.highlight", "camera.af.prefer",
      "camera.video.quality", "camera.photo.log", "camera.audio.capture_filter",
-     "camera.display.grid", "camera.video.desqueeze", "camera.system.language"}
+     "camera.display.grid", "camera.video.desqueeze", "camera.system.language",
+     "camera.ui.theme", "camera.video.orientation", "camera.stabilizer.guide",
+     "z63.raw.precapture", "camera.photo.enhance", "camera.video.log_display",
+     "camera.af.subject_overlay"}
 };
 
 static const FxPlatform *z63_worker_platform(FxPortState *s, uint32_t i, uint64_t caps) {

@@ -95,7 +95,10 @@ open `z63.gate` (GET/LOOKUP), `z63.menu`, [camera.events](module-services.md#z6i
 `core.time`, `core.self`, `core.schedule`, `camera.display.scene`, `z63.log_curve`,
 `module.memory`, `camera.power.status`, `camera.exposure.highlight`, `camera.af.prefer`,
 `camera.video.quality`, `camera.photo.log`, `camera.audio.capture_filter`,
-`camera.display.grid`, `camera.video.desqueeze` and `camera.system.language` subject
+`camera.display.grid`, `camera.video.desqueeze`, `camera.system.language`,
+`camera.ui.theme`, `camera.video.orientation`, `camera.stabilizer.guide`,
+`z63.raw.precapture`, `camera.photo.enhance`, `camera.video.log_display` and
+`camera.af.subject_overlay` subject
 to their capability and lifecycle checks. For an observer requiring
 the events binding and both [menu queries](dev/MENU-V3-NATIVE-PRIMITIVES.md),
 include this fragment in the manifest.
