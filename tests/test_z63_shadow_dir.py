@@ -83,6 +83,15 @@ int main(void) {
             msg[10] = slot;
             for (unsigned e = 8; e <= 29; ++e)
                 assert(fx_port_loss_event(msg,e) == (slot==boot && (e==24 || e==26 || e==27 || e==28)));
+            /* Safe Format's own unmount-complete (27) is ignored only inside the
+             * format window; eject (24) and errors (26/28) still latch loss. */
+            msg[10]=boot; fx_port_format_state=FX_PORT_FORMAT_ACTIVE;
+            assert(!fx_port_loss_event(msg,27) && fx_port_loss_event(msg,24) && fx_port_loss_event(msg,26) && fx_port_loss_event(msg,28));
+            fx_port_format_state=FX_PORT_FORMAT_SETTLE;
+            assert(!fx_port_loss_event(msg,27) && fx_port_loss_event(msg,24));
+            fx_port_format_state=0;
+            assert(fx_port_loss_event(msg,27));
+            msg[10]=boot;
         }
         for (unsigned i = 0; i < sizeof(errors)/sizeof(errors[0]); ++i) {
             request_result = errors[i];
@@ -115,10 +124,9 @@ int main(void) {
     assert(!fx_port_loader_ready(&s,1) && !fx_port_media_removed());
     mounted=1; assert(fx_port_loader_ready(&s,0) && !fx_port_format_state);
     mounted=0; fx_port_format_state=2;
-    assert(!fx_port_loader_ready(&s,1) && !fx_port_media_removed());
+    assert(!fx_port_loader_ready(&s,1) && !fx_port_media_removed() && fx_port_format_state==1);
     assert(!fx_port_loader_ready(&s,0) && fx_port_media_removed());
-    memset(&s,0,sizeof(s)); fx_port_media_lost=0;
-    mounted=0; assert(!fx_port_loader_ready(&s,1) && fx_startup_service_shutting_down(&s));
+    assert(!fx_port_loader_ready(&s,0) && fx_port_media_removed());
     unsigned epoch=s.shutdown_epoch, before=probes;
     mounted=1; assert(!fx_port_loader_ready(&s,1) && probes==before);
     assert(!fx_port_latch_loss(&s) && fx_startup_service_begin_shutdown(&s)==epoch);
