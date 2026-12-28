@@ -97,7 +97,7 @@ _Static_assert(Z63_ROW_LIST_BASE + FX_Z63_MENU2_LIST_MAX <= Z63_ROW_LIST_PREV,
 #define Z63_CALLBACK_SLOTS 8u
 #define Z63_FILE_SLOTS 4u
 #define Z63_GATE_EVENT_SLOTS 8u
-#define Z63_MAX_MERGED_BINDINGS 256u
+#define Z63_MAX_MERGED_BINDINGS 512u
 
 typedef struct {
     uint32_t in_use, gate_code, owner, generation;
