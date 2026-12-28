@@ -53,9 +53,9 @@ width, height, total bytes, page and row. A read request passes the token
 in the 64-bit address field and byte offset and length in the two arguments.
 The reply is the usual offset, length, total and CRC-32 header followed by
 the data. The frame contains packed Y0/Y1/U/V samples, then the alpha plane.
-The host composites the menu over black. A fully opaque menu can also cover
-an enabled video input. The scope is the menu image before panel processing.
-Visible video inputs, multiple layers, and incompatible geometry are refused.
+The host composites the menu layer over black. Its transparent areas omit
+the live-view video plane. The scope is the menu image before panel processing.
+Multiple menu slots and incompatible geometry are refused.
 
 ## C2.01 stock preimages
 

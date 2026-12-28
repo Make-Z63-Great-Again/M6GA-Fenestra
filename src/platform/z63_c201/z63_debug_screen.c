@@ -26,10 +26,10 @@ static uint64_t plane_address(uint32_t offset, uint32_t bytes) {
 
 static int menu_planes(uint64_t *color, uint64_t *alpha) {
     const volatile uint8_t *evf = fw_view(Z63_DS_EVF_SELECTED, 1u);
-    if (!evf || *evf || !fw_register(Z63_DS_REAR + 0x100u) ||
-        !fw_register(Z63_DS_REAR + 0x1200u) || !fw_register(Z63_DS_REAR + 0x2200u))
+    if (!evf || *evf || !fw_register(Z63_DS_REAR + 0x1200u) ||
+        !fw_register(Z63_DS_REAR + 0x2200u))
         return 0;
-    /* One full-size Y0/Y1/U/V + A8 layer over black. Reject other composition modes. */
+    /* Capture the full-size menu layer. Live-view input belongs to a separate plane. */
     uint32_t mode = lcd_word(0x15ccu) & 1u;
     if ((lcd_word(0x1200u) & 3u) != 3u ||
         lcd_word(mode ? 0x13acu : 0x132cu) != DBG_SCREEN_WIDTH ||
@@ -55,14 +55,12 @@ uint32_t fx_z63_dbg_screen_pixels(uint8_t *dst) {
     const volatile uint8_t *c = fw_view(color, SCREEN_PIXELS * 2u);
     const volatile uint8_t *a = fw_view(alpha, SCREEN_PIXELS);
     if (!c || !a) return FX_Z63_DEBUG_INTEGRITY;
-    uint32_t input = lcd_word(0x100u) & 3u;
     for (uint32_t i = 0u; i < SCREEN_PIXELS * 2u; ++i) dst[i] = c[i];
-    uint8_t coverage = 0u, opacity = 255u;
+    uint8_t coverage = 0u;
     for (uint32_t i = 0u; i < SCREEN_PIXELS; ++i) {
         uint8_t visible = a[i];
         dst[SCREEN_PIXELS * 2u + i] = visible;
         coverage |= visible;
-        opacity &= visible;
     }
     if (!coverage) return FX_Z63_DEBUG_NOT_READY;
     /* A producer can redraw in place before switching its plane address. */
@@ -73,8 +71,5 @@ uint32_t fx_z63_dbg_screen_pixels(uint8_t *dst) {
     if (!menu_planes(&color_after, &alpha_after) || lcd_word(0x2684u) ||
         color_after != color || alpha_after != alpha)
         return FX_Z63_DEBUG_BUSY;
-    /* A fully opaque menu layer hides the direct input even when it is enabled. */
-    if (opacity != 255u && (input || (lcd_word(0x100u) & 3u)))
-        return FX_Z63_DEBUG_NOT_READY;
     return FX_Z63_DEBUG_OK;
 }

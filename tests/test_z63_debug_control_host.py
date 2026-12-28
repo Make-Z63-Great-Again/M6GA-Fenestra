@@ -617,10 +617,10 @@ int main(void) {
     g_lcd[0x2684u / 4u] = 1u;
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_NOT_READY);
     g_lcd[0x2684u / 4u] = 0u;
-    g_lcd[0x100u / 4u] = 3u;
-    g_alpha[0] = 254u;
+    memset(g_alpha, 0, sizeof(g_alpha));
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_NOT_READY);
-    g_alpha[0] = 255u;
+    g_lcd[0x100u / 4u] = 3u;
+    memset(g_alpha, 254, sizeof(g_alpha));
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
     const uint32_t frame_id = fx_ptp_get32(rep.data);
     assert(rep.bytes == 24u && frame_id && fx_ptp_get32(rep.data + 4u) == 1024u);
