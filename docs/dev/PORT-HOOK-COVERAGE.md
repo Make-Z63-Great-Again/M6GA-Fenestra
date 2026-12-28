@@ -114,3 +114,16 @@ A5 已有 `z63.file` 目录枚举、姿态共享读取、陀螺仪片段元数�
   - **ProRes 不做显示缩放**：ProRes 单段硬停止仍按 HQ 码率时长停止，仅缩放显示会误导用户“能录更久、实际提前停”，故 `RWPR_FACT_RATE_USE_VERIFIED` 保持 0。
 
 容量更新：354 条路由映射 191 个代码页（别名窗口硬上限 496 页），撤销表 `Z63_PAGE_UNDO_MAX` 512 足够；剩余瓶颈仍是每个新站点的前像/寄存器语义闭合与实时路径开销审计。
+
+## 2026-12-28 第四批落地记录（port-hooks-20261228）
+
+本批路由从 354 增至 357（`camera.events` 移除 1 条旧 `0x410df470` 单键返回路由，新增 4 条底层 DSID 提交包装路由，净增 3 条），Core/SDK ABI 与 `camera.events` v1 结构/既有命令保持不变。
+
+- **全 DSID 提交收口 + 按 key 过滤**（`camera.events`）：
+  - 原厂底层写库函数 `0x410df484`（`x0=keys`、`x1=values`、`w2=count`、`w3=mode`、`x4=commit_ctx`，`w0 != 0` 成功）全镜像仅有 4 处 `BL`：`0x410df420`（单键 setter 内，`0x94000019`）、`0x410df790`（批量写 A，`0x97ffff3d`）、`0x410df88c`（批量写 B，`0x97fffefe`）、`0x410dfb08`（提交模式批量，`0x97fffe5f`）。4 处挂 `link=True` 包装器，原厂返回成功才调 `fx_z63_obs_dsid_commit`，覆盖菜单、硬件与批量/模式切换写入且单键只发一次。单次提交 `count > 64` 或数组不可读时递增 `gaps` 通知 `FX_STALE` 重读，不伪造 `key=0`。
+  - 每个 Reader 改为独立 64 槽队列与独立序号；新增可选命令 `SETTING_FILTER`（4），`q->data` 传 `u32 count`（0..32）+ `count` 个 DSID key（`4 + 4*count` 字节），只过滤 `SETTING` 事件，非 `SETTING` 事件仍广播给所有读者。`count=0` 清除过滤；设置过滤会丢弃该读者旧积压。从不调用 `SETTING_FILTER` 的旧插件照常收到全部事件。
+- **普通插件白名单 18 → 25 项**：新增 `camera.ui.theme`、`camera.video.orientation`、`camera.stabilizer.guide`、`z63.raw.precapture`、`camera.photo.enhance`、`camera.video.log_display`、`camera.af.subject_overlay`（均满足 stop/detach 回滚，不需卡文件权限）。`camera.ai.model` 未放行（APPLY 需 `fx_port_card_open` 读卡 `.BIN` 模型文件）。`Z63_PORTABLE_BINDINGS` 改变内部结构偏移，须重算 `offsets.s`（已重算）。
+- **`ai_stop` 回滚修复**：`ai_stop` 原先抢不到 `s_ai_lock` 直接返回会残留替换的 AI 模型。现置 `s_ai_stop_pending` 并由 `fx_z63_ai_model_tick()` 重试回滚（挂在不受 `master_on` 门控的 `z63_on_loader_tick()`，weak 引用兼容宿主 reduced build），直到 `s_ai_applied_valid` 全部恢复 `STOCK` 才清标志。
+- **菜单 v3 复审后暂缓的两项**（不要在没有新证据时硬加）：
+  - `FX_Z63_M3_KEY_IMENU`：`0x40d2b658` 已证实是曝光/传感器参数块分发而非按键；`0x40505cc4`/`0x40505d08` 是 strip 光标/拨盘回调；已挂钩 `0x40480568` 内调用的 `0x404c5e28` 是全固件 131 处引用的通用 strip 构建器，且受 `im_enabled()` 门控；i 菜单命令表 `0x43b33080`（`cmd 0xb4..0xb9` → `0x404802f8`）未追到物理 i 键到一次性打开回调的闭环。
+  - `FX_Z63_M3_COND_PLAYBACK_MODE` 与 `CTX_PLAYBACK`：`fx_z63_live_view()` 在回放时返回 `UNKNOWN`（要求 `SHOOTING_SCREEN==1` 且 `PIPE_STATE==2`），但非取景状态还包括菜单，不能反推回放；`0xa0343bdb0`（grid mode）在回放时仍报告照片/视频模式。未找到独立高置信回放 RAM 状态字，继续保持屏蔽并以 `FX_CAPABILITY` 拒绝，防止把菜单或未知态误判成回放。
