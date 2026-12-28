@@ -259,8 +259,15 @@ FxResult fx_module_manager_init(FxModuleManager *m,const FxPlatform *p,const FxM
         io->index_budget?io->index_budget:FX_MODULE_INDEX_BUDGET);
     if(r!=FX_OK)return r;
     r=fx_platform_init(&m->ui,p,65535u,1u,FX_SDK_CAPS);
-    if(r==FX_OK)publish(m);
-    return r;
+    if(r!=FX_OK){fx_module_index_destroy(&m->index);memset(m,0,sizeof(*m));return r;}
+    publish(m);
+    return FX_OK;
+}
+void fx_module_manager_destroy(FxModuleManager *m) {
+    if(!m)return;
+    fx_module_index_destroy(&m->index);
+    fx_platform_destroy(&m->ui);
+    memset(m,0,sizeof(*m));
 }
 void fx_module_manager_set_port_version(FxModuleManager *m,uint32_t packed_version) {
     if(!m)return;

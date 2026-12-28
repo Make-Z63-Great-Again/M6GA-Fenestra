@@ -228,6 +228,7 @@ class NvmGuardTests(unittest.TestCase):
             '#include <assert.h>\n'
             '#include <stdatomic.h>\n'
             '#include <stdint.h>\n'
+            'static inline void port_dmb_ish(void) { __asm__ volatile("" ::: "memory"); }\n'
             '#define FX_TEST_CARD_INPUTS 1\n'
             'typedef struct { _Atomic uint32_t nvm_guard_latched; } State;\n'
             'static State g_state;\n'

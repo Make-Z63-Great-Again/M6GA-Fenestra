@@ -170,8 +170,8 @@
       "max_fn_cc": 75
     },
     "src/native_linux.c": {
-      "max_fn_lines": 203,
-      "max_fn_cc": 103
+      "max_fn_lines": 199,
+      "max_fn_cc": 102
     },
     "src/native_rtos.c": {
       "max_fn_lines": 131,
@@ -228,9 +228,6 @@
       "sloc": 662,
       "max_fn_lines": 136,
       "max_fn_cc": 80
-    },
-    "src/startup_service.c": {
-      "max_fn_cc": 44
     },
     "src/tasks.c": {
       "max_fn_cc": 45

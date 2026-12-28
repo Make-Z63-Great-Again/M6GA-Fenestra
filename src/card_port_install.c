@@ -20,9 +20,11 @@ enum { FX_VENEER_WORDS = 6u, FX_VENEER_BYTES = 24u };
 #define FX_ROUTE_WRITE_PTR(alias_base, off) ((alias_base) + (off))
 #define FX_ACTIVE_ALIAS() fx_card_boot_active_alias()
 #define FX_ROUTE_ALIASES_BASE(alias) ((alias) + UINT32_C(0x10000))
+#include "internal/card_port_xip_bbm.h"
 #define ROUTE_COUNT (sizeof(fx_card_port_routes)/sizeof(fx_card_port_routes[0]))
 #else
 #include "card_port_install_test_defs.h"
+#define FX_MIGRATE_ROUTE_PAGE(va) fx_card_boot_ensure_ddr_copy((va), FX_BOOT_PAGE, 1u)
 #ifndef FX_ACTIVE_ALIAS
 #define FX_ACTIVE_ALIAS() ((uintptr_t)FX_BOOT_ALIAS_ADDRESS)
 #endif
@@ -91,7 +93,7 @@ static void install_begin(uintptr_t alias, const FxCardPayloadBoot *boot) {
 #define FX_CP_INSTALL_TIMING(start, before, after) ((void)0)
 #define FX_CP_ATTACH_TIMING(start) ((void)0)
 #define install_begin(alias,boot) ((void)(alias))
-#define FX_CP_CLAIM_PAGE(p) fx_card_boot_ensure_ddr_copy((p), FX_BOOT_PAGE, 1u)
+#define FX_CP_CLAIM_PAGE(p) FX_MIGRATE_ROUTE_PAGE(p)
 #define FX_CP_CLAIM_PAGES(p,n,res) do { \
     for (size_t _ci = 0u; _ci < (n) && (res) == FX_OK; ++_ci) \
         (res) = FX_CP_CLAIM_PAGE((p)[_ci]); \

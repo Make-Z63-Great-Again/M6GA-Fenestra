@@ -79,7 +79,7 @@ FxPortState *fx_port_state(void) {
     uintptr_t a = p->descriptor;
     if ((a & 7u) || a < FX_PORT_DDR_MIN || a > FX_PORT_DDR_MAX - sizeof(FxPortState))
         return 0;
-    __asm__ volatile("dmb ish" ::: "memory");
+    port_dmb_ish();
     FxPortState *s = (FxPortState *)a;
     return s->magic == magic && atomic_load_explicit(&s->installed, memory_order_acquire) ? s : 0;
 }
@@ -229,8 +229,7 @@ FxObservation *fx_port_menu_observation(int create) {
         fx_port_release(fresh);
         return expected;
     }
-    uint64_t t = 1u;
-    __asm__ volatile("mrs %0,cntpct_el0" : "=r"(t));
+    uint64_t t = port_cntpct();
     atomic_store_explicit(&s->observation_boot, t ? t : 1u, memory_order_release);
     return fresh;
 }
@@ -267,7 +266,7 @@ int fx_port_nvm_guard_latch(void) {
                 atomic_store_explicit(&s->nvm_guard_latched, 0u, memory_order_release);
                 return rc;
             }
-            __asm__ volatile("dmb ish" ::: "memory");
+            port_dmb_ish();
             atomic_store_explicit(&s->nvm_guard_latched, 1u, memory_order_release);
             return FX_OK;
         }
@@ -387,14 +386,23 @@ static FxResult timed_startup_read(void *context, uint32_t id, uint8_t *data,
 }
 #endif
 
+static void release_owned_early_runtime(FxCoreRuntime *rt, int owned_rt, const FxPortState *winner) {
+    if (!rt || !owned_rt) return;
+    if (winner && winner->runtime == rt) return;
+    FxPortState *live = fx_port_state();
+    if (live && live->runtime == rt) return;
+    fx_core_runtime_release(rt);
+}
+
 FxPortState *fx_port_ensure_early_state(void) {
     FxPortState *existing = fx_port_state();
     if (existing) return existing;
-    FxCoreRuntime *rt = fx_core_runtime_ensure(&fx_port_services);
+    int owned_rt = 0;
+    FxCoreRuntime *rt = fx_core_runtime_acquire(&fx_port_services, &owned_rt);
     if (!rt) return 0;
     FxPortState *s = fx_port_allocate((uint32_t)sizeof(*s));
     if (!s) {
-        fx_core_runtime_release(rt);
+        release_owned_early_runtime(rt, owned_rt, 0);
         return 0;
     }
     memset(s, 0, sizeof(*s));
@@ -419,7 +427,7 @@ FxPortState *fx_port_ensure_early_state(void) {
                             img.port_rx_end - img.port_rx_begin) != FX_OK ||
         fx_text_regions_add(tr, fx_port_core_text_region(s, FX_CORE_TEXT_SLOT_CORE), (const void *)img.core_rx_begin,
                             img.core_rx_end - img.core_rx_begin) != FX_OK) {
-        fx_core_runtime_release(s->runtime);
+        release_owned_early_runtime(s->runtime, owned_rt, 0);
         fx_port_release(s);
         return 0;
     }
@@ -428,7 +436,7 @@ FxPortState *fx_port_ensure_early_state(void) {
         fx_text_regions_add(tr, fx_port_core_text_region(s, FX_CORE_TEXT_SLOT_STATE), s, sizeof(*s)) != FX_OK ||
         fx_text_regions_add(tr, fx_port_core_text_region(s, FX_CORE_TEXT_SLOT_IMAGE), __fx_core_code_begin,
                             (uintptr_t)__fx_core_code_end - (uintptr_t)__fx_core_code_begin) != FX_OK) {
-        fx_core_runtime_release(s->runtime);
+        release_owned_early_runtime(s->runtime, owned_rt, 0);
         fx_port_release(s);
         return 0;
     }
@@ -441,7 +449,7 @@ FxPortState *fx_port_ensure_early_state(void) {
     fx_port_core_ui_dispatch(s)->text_regions = tr;
     const FxPortHal *hal = fx_port_hal();
     if (hal->features && hal->features->on_state_init && !hal->features->on_state_init(s)) {
-        fx_core_runtime_release(s->runtime);
+        release_owned_early_runtime(s->runtime, owned_rt, 0);
         fx_port_release(s);
         return 0;
     }
@@ -451,12 +459,29 @@ FxPortState *fx_port_ensure_early_state(void) {
     uintptr_t published = fx_card_port_state_publish((uintptr_t)s);
     if (published != (uintptr_t)s) {
         if (hal->features && hal->features->on_state_free) hal->features->on_state_free(s);
-        fx_core_runtime_release(s->runtime);
+        release_owned_early_runtime(s->runtime, owned_rt, (const FxPortState *)published);
         fx_port_release(s);
         return (FxPortState *)published;
     }
 #endif
     return s;
+}
+
+void fx_port_release_unanchored_state(FxPortState *s, int created_unanchored) {
+#ifndef FX_CARD_PORT_INPUTS
+    if (s && created_unanchored) {
+        FxNativeTextBank *tb = atomic_exchange_explicit(&s->text_bank, 0, memory_order_acq_rel);
+        if (tb) fx_native_text_bank_destroy((FxIndexMemory){0, fx_port_map_allocate, fx_port_map_release}, tb);
+        const FxPortHal *hal = fx_port_hal();
+        if (hal && hal->features && hal->features->on_state_free)
+            hal->features->on_state_free(s);
+        fx_core_runtime_release(s->runtime);
+        fx_port_release(s);
+    }
+#else
+    (void)s;
+    (void)created_unanchored;
+#endif
 }
 
 static void *port_svc_allocate(uint32_t bytes, uint32_t flags) {
@@ -469,7 +494,7 @@ static int32_t port_svc_delay_ms(uint32_t ms) {
 
 static uint64_t port_svc_now_ms(void) {
     uint64_t ticks = 0u, freq = 0u;
-    __asm__ volatile("isb; mrs %0, cntpct_el0; mrs %1, cntfrq_el0" : "=&r"(ticks), "=r"(freq));
+    port_cnt_now(&ticks, &freq);
     if (!freq || freq > UINT64_MAX / 1000u) return 0u;
     return (ticks / freq) * 1000u + ((ticks % freq) * 1000u) / freq;
 }

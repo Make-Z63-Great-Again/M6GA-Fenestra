@@ -136,6 +136,17 @@ void *fx_port_map_allocate(void *context, uint32_t bytes);
 void fx_port_map_release(void *context, void *memory);
 uint32_t fx_port_noop(void *p);
 FxPortState *fx_port_ensure_early_state(void);
+void fx_port_release_unanchored_state(FxPortState *s, int created_unanchored);
+
+#if defined(__aarch64__)
+static inline void port_dmb_ish(void) { __asm__ volatile("dmb ish" ::: "memory"); }
+static inline uint64_t port_cntpct(void) { uint64_t t = 1u; __asm__ volatile("mrs %0,cntpct_el0" : "=r"(t)); return t; }
+static inline void port_cnt_now(uint64_t *t, uint64_t *f) { __asm__ volatile("isb; mrs %0, cntpct_el0; mrs %1, cntfrq_el0" : "=&r"(*t), "=r"(*f)); }
+#else
+static inline void port_dmb_ish(void) { __asm__ volatile("" ::: "memory"); }
+static inline uint64_t port_cntpct(void) { return 1u; }
+static inline void port_cnt_now(uint64_t *t, uint64_t *f) { *t = 0u; *f = 0u; }
+#endif
 
 /* --- Core<->Port v3 immutable services bundle (port_state.c) --- */
 extern const FxPortServicesV3 fx_port_services;
@@ -275,6 +286,11 @@ static inline void fx_port_feature_menu_attached(const FxPortHal *hal, FxPortSta
 static inline uint32_t fx_port_setup_extra_rows(void) {
     return fx_port_hal()->menu.setup_row_id_wonder ? 2u : 1u;
 }
+#ifdef FX_PORT_SETUP_TEMPLATE_ROW_INDEX
+static inline const FxNativeRow *fx_port_setup_template_row(const FxPortState *s) {
+    return &s->rows[FX_PORT_SETUP_TEMPLATE_ROW_INDEX + fx_port_setup_extra_rows()];
+}
+#endif
 
 /* Helper macro defining immutable PTP identity strictly from platform_port_profile.h. */
 #define FX_PORT_DEFINE_PTP_IDENTITY(var_name, caps, app_sha, mod_sha, bld_sha) \

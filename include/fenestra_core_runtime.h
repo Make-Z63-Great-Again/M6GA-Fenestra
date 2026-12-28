@@ -66,6 +66,7 @@ enum {
 
 /* Lifecycle & service binding. */
 FxResult fx_core_runtime_init(const FxPortServicesV3 *services);
+FxCoreRuntime *fx_core_runtime_acquire(const FxPortServicesV3 *services, int *owned_out);
 FxCoreRuntime *fx_core_runtime_ensure(const FxPortServicesV3 *services);
 void fx_core_runtime_release(FxCoreRuntime *runtime);
 void fx_core_runtime_bind(FxCoreRuntime *runtime, const FxPortServicesV3 *services);
@@ -78,6 +79,8 @@ void *fx_core_subsys(FxCoreRuntime *runtime, uint32_t kind);
 FxPlatformOwner *fx_core_owner_create(const FxPlatform *platform, uint32_t owner_id,
                                       uint32_t generation, uint32_t capabilities);
 void fx_core_owner_destroy(FxPlatformOwner *owner);
+void fx_platform_destroy(FxPlatformOwner *owner);
+void fx_platform_destroy_ui(FxPlatformOwner *owner);
 FxNvmVirtualStore *fx_core_nvm_create(void);
 void fx_core_nvm_destroy(FxNvmVirtualStore *store);
 FxNativeMenu *fx_core_menu_create(void);

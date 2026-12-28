@@ -102,6 +102,7 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     uint32_t bytes = fx_port_worker_bytes(), session_bytes = layout.bytes + 4096u;
     if (split) bytes += entry->stacks.native_bytes + 8192u;
     void *w = fx_port_allocate(bytes);
+    int acct_ok = 0;
     FxPortServices *services = w ? fx_port_allocate((uint32_t)sizeof(*services)) : 0;
     uint32_t heap_before = s->session_heap_left;
     /* Refillable blocks use the ordinary heap, never drain the boot-only priority allowance. */
@@ -116,7 +117,7 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     uint32_t caps = (entry->required | entry->optional) & FX_SDK_CAPS;
     FxIndexMemory mem = {0, fx_port_map_allocate, fx_port_map_release};
     mod_r = fx_runtime_accounts_init(&services->accounting, i + 1u, gen, mem);
-    if (mod_r == FX_OK) services->accounting.state.shared = &fx_port_core_accounts(s)->state;
+    if (mod_r == FX_OK) { acct_ok = 1; services->accounting.state.shared = &fx_port_core_accounts(s)->state; }
     if (mod_r == FX_OK) mod_r = fx_port_services_init(services, i + 1u, gen, caps);
     if (mod_r != FX_OK) goto unclaimed;
     services->platform.accounting = &services->accounting.state;
@@ -139,11 +140,8 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     s->workers[i] = worker;
     if (!late) lt->start_ticks += fx_load_ticks_now() - t_st;
     if (mod_r != FX_OK && !worker) {
-        /* Keep the published owner for fault reporting, release only unclaimed storage. */
         (void)fx_account_release(&services->accounting.allocation, (uint64_t)bytes + session_bytes, 2u, 1u);
-        fx_port_release(session);
-        fx_port_release(w);
-        s->session_heap_left = heap_before;
+        fx_port_release(session); fx_port_release(w); s->session_heap_left = heap_before;
     }
     publish_slot(s, i, mod_r, 0);
     if (mod_r != FX_OK) fx_native_module_fault(&services->platform, mod_r);
@@ -151,6 +149,7 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
 
 unclaimed:
     if (session) fx_port_release(session);
+    if (services && acct_ok) { fx_platform_destroy_ui(&services->platform); (void)fx_account_destroy(&services->accounting.state); }
     if (services) fx_port_release(services);
     if (w) fx_port_release(w);
     s->session_heap_left = heap_before;

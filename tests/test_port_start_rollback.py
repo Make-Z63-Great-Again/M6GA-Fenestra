@@ -59,6 +59,8 @@ void *fx_port_allocate_session(FxPortState *s,uint32_t size){s->session_heap_lef
 #define fx_port_core_capacity(s) NULL
 #define fx_account_owner_bind(...) ((void)0)
 #define fx_ui_dispatch_register(...) (mode==2?FX_IO:FX_OK)
+#define fx_platform_destroy_ui(...) ((void)0)
+#define fx_account_destroy(...) FX_OK
 #define fx_account_acquire(a,b,c,d) (charged+=(c))
 #define fx_account_release(a,b,c,d) (charged-=(c))
 #define fx_port_core_load_timing(s) (&timing)

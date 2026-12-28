@@ -582,9 +582,9 @@ def _format_gates(target, fmt):
     ]
 
 
-def make_port_source(out, plan, core, original, boot_site, *, application_identity=None, services=()):
+def make_port_source(out, plan, core, original, boot_site, info=None, *, application_identity=None, services=()):
     from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
-    decode, info = Cs(CS_ARCH_ARM64, CS_MODE_ARM), _inspect_port_tables(plan, original, services)
+    decode, info = Cs(CS_ARCH_ARM64, CS_MODE_ARM), (_inspect_port_tables(plan, original, services) if info is None else info)
     _write_card_port_headers(out, plan, info, application_identity=application_identity)
     app_id = application_identity or plan['application_sha256']
     target, routes = info['target'], info['routes']
@@ -630,8 +630,8 @@ def make_port_source(out, plan, core, original, boot_site, *, application_identi
     for index, row in enumerate(routes):
         site, extension, link, before = row['site'], row['symbol'], row['link'], bytes.fromhex(row['before'])
         if (not SAFE_SYMBOL.fullmatch(extension) or type(link) is not bool or site % 4 or site in observed or
-            not BASE <= site <= BASE + len(original) - 4 or (ADDRESS <= site < RESERVATION_END) or
-            before != original[site - BASE:site - BASE + 4]):
+            not BASE <= site <= BASE + (len(original) - 4 if original is not None else 0x8000000) or (ADDRESS <= site < RESERVATION_END) or
+            (original is not None and before != original[site - BASE:site - BASE + 4])):
             raise ValueError('native route differs from the pinned application')
         observed.add(site)
         label = f'fx_card_port_gate_{index}'
