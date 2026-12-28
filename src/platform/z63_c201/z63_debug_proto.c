@@ -118,7 +118,7 @@ static uint32_t sys_gate_get_set(FxPortState *s, const FxZ63DebugControlCall *c,
     if (fid == FX_Z63_DEBUG_GATE_MASTER) {
         armed = (uint32_t)(fs->gate.enabled_mask & 0xffffffffu);
         visible = master_on;
-        persisted = fs->gate.on_card_valid;
+        persisted = fs->gate.on_card_bytes != 0u;
     } else if (fid >= 1u && fid <= Z63_FEATURE_CATALOG_COUNT) {
         armed = (uint32_t)fx_z63_gate_get_feature(fs, fid);
         visible = 1u;

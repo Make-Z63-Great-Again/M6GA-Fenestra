@@ -3,6 +3,7 @@
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
 #include "module_services/registry.h"
+#include "z63_worker_platform.h"
 #include "module_services/port_abi/port_r3d_ne.h"
 #include "module_services/port_abi/port_nlog_nr.h"
 #include "module_services/port_abi/port_photo_tools.h"
@@ -523,6 +524,7 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
 #endif
     .on_loader_tick = z63_on_loader_tick,
     .platform_view = z63_platform_view,
+    .worker_platform = z63_worker_platform,
     .module_subdir = z63_module_subdir,
     .on_menu_attached = z63_on_menu_attached,
     .prepare_menu_page = fx_z63_prepare_menu_page,
