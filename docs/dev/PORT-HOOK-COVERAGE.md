@@ -111,7 +111,7 @@ A5 已有 `z63.file` 目录枚举、姿态共享读取、陀螺仪片段元数�
   - 只读命令 `SETTING_GET`（2）：通过 4 字节 `q->data` 传 DSID key（因为 `module_services/services.c` 统一拒绝 `arg[3]!=0`），限制 `0 < key < 0x10000000`，核对 getter 调用点前像后调原厂 DSID getter `0x410df0bc(key)`。`DISPLAY_GET`（3）返回 16 B `FxZ63CameraDisplay {view, evf_selected, osd_ready, disp_state}`。
 - **H.265 剩余录制时间显示码率同步**：只在剩余时间显示链唯一调用点 `0x40D07664`（`bl 0x40D08C50`）挂包装器，按当前生效的 H.265 百分比缩放选中格式对应的精确表行码率。反算路径（`0x40D076F8`）、定时估算（`0x40D077FC`）和容量缓冲分配均不改。
   - **硬停止链未改，也刻意不碰**：硬停止走 `0x40D245E0 -> 0x40D25034` 读固定毫秒上限，与该码率表无关。因此降码率时**显示剩余时间会变长，实际原厂硬停止时长不变**。显示剩余时间与硬停止上限的差异已在 `docs/dev/MODULE-SERVICES.md` 明确记录。
-  - **ProRes 不做显示缩放**：ProRes 单段硬停止仍按 HQ 码率时长停止，仅缩放显示会误导用户“能录更久、实际提前停”，故 `RWPR_FACT_RATE_USE_VERIFIED` 保持 0。
+  - **ProRes 剩余时间显示缩放（2026-12-28 内测反馈）**：应测试反馈（LT/Proxy 显示时长与 HQ 相同），在纯显示链 `0x40D20BC4` / `0x40D20C64` 内部的两个 `bl 0x40D22150`（`0x40D20C20`、`0x40D20CD0`）挂 `rwpr_display_rate_gate` 按当前选择/已确认档位 `rate_weight` 缩放字节速率。硬停止时长 `0x40D25034 -> 0x40CA2EC0`、开始检查与 `rwpr_current_rate` 仍走 HQ 容量，`RWPR_FACT_RATE_USE_VERIFIED` 保持 0；因此显示剩余时间可能比单段实际硬停止时长更长，已写入插件说明。
 
 容量更新：354 条路由映射 191 个代码页（别名窗口硬上限 496 页），撤销表 `Z63_PAGE_UNDO_MAX` 512 足够；剩余瓶颈仍是每个新站点的前像/寄存器语义闭合与实时路径开销审计。
 

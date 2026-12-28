@@ -1,4 +1,4 @@
-"""Host checks for camera.video.quality v2 and camera.video.prores v1."""
+﻿"""Host checks for camera.video.quality v2 and camera.video.prores v1."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -28,6 +28,7 @@ HARNESS = r'''
 #include "prores_grades_description.h"
 #include "prores_grades_firmware.h"
 #include "prores_grades_port.h"
+#include "prores_grades_rate.h"
 #include "prores_grades_writer.h"
 
 static int master = 1, ready = 1;
@@ -597,6 +598,9 @@ int main(void) {
     assert(rwpr_format_is(description.data_format, RWPR_422) && description.height[0] == 14u);
     assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_BUSY);
     assert(rwpr_current_rate(220u) == 220u); /* no unverified capacity adjustment */
+    /* Remaining-time display rate follows the confirmed recording grade (422: 38620/57932). */
+    assert(rwpr_display_rate(100000000u) == (uint64_t)rwpr_scale_rate(100000000u, 2u, 3u));
+    assert(rwpr_display_rate(100000000u) > 66000000u && rwpr_display_rate(100000000u) < 67000000u);
     assert(fx_z63_recording_stopping() == take);
     encoder_copy = dispatched_grade = 0u;
     describe_result = 8u; /* stock size warning after a complete description */
@@ -671,6 +675,50 @@ int main(void) {
     for (int i = 0; i < 3; ++i) fx_z63_rewrite_tick();
     assert(!field && rwpr_writer_state().ready && !rwpr_writer_state().active);
     assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
+    /* Display-only idle estimate scales for each non-HQ grade; rwpr_current_rate stays stock. */
+    {
+        uint32_t grades[3] = {RWPR_422, RWPR_LT, RWPR_PROXY};
+        uint32_t weights[3] = {38620u, 26886u, 11941u};
+        ProresGradeSet gs;
+        for (int gi = 0; gi < 3; ++gi) {
+            RwprPolicyRecord gp;
+            memset(&gp, 0, sizeof gp);
+            gp.magic = RWPR_POLICY_MAGIC;
+            gp.version = RWPR_POLICY_VERSION;
+            gp.bytes = sizeof gp;
+            gp.grades = 0xFu;
+            const char *names[4] = {"Apple ProRes 422 HQ", "Apple ProRes 422", "Apple ProRes 422 LT", "Apple ProRes 422 Proxy"};
+            const uint32_t weights_in[4] = {57932u, 38620u, 26886u, 11941u};
+            const char tags[4] = {'h', 'n', 's', 'o'};
+            for (int k = 0; k < 4; ++k) {
+                gp.row[k].encoder_value = (uint32_t)k;
+                gp.row[k].format[0] = 'a'; gp.row[k].format[1] = 'p'; gp.row[k].format[2] = 'c'; gp.row[k].format[3] = tags[k];
+                gp.row[k].rate_weight = weights_in[k];
+                uint8_t len = 0;
+                while (names[k][len]) { gp.row[k].compressor[len + 1u] = (uint8_t)names[k][len]; ++len; }
+                gp.row[k].compressor[0] = len;
+            }
+            gp.check = rwpr_crc32(&gp, offsetof(RwprPolicyRecord, check));
+            gs = (ProresGradeSet){.grade = grades[gi]};
+            memcpy(gs.policy, &gp, sizeof gp);
+            q.bytes = sizeof gs;
+            memcpy(q.data, &gs, sizeof gs);
+            assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
+            uint64_t exp = (uint64_t)rwpr_scale_rate(80000000u, weights[gi], 57932u);
+            assert(rwpr_display_rate(80000000u) == exp);
+            assert(rwpr_display_rate(80000000u) < 80000000u);
+            assert(rwpr_current_rate(80000000u) == 80000000u);
+            assert(rwpr_display_rate(0u) == 0u);
+            /* Switch to HQ returns stock. */
+            gs.grade = RWPR_HQ;
+            memcpy(q.data, &gs, sizeof gs);
+            assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
+            assert(rwpr_display_rate(80000000u) == 80000000u);
+        }
+        gs.grade = RWPR_422;
+        memcpy(q.data, &gs, sizeof gs);
+        assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
+    }
     fx_z63_recording_begin();
     assert(start_grade(0u) == RWPR_422);
     fx_z63_rewrite_shutdown();
@@ -729,3 +777,8 @@ class VideoRatesTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+
+
+

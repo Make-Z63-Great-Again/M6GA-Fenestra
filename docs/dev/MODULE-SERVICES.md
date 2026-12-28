@@ -89,8 +89,15 @@ with SET locked. Detaching cannot carry a setting into another take.
   this display estimate call site is wrapped: reverse time-to-capacity math (`0x40d076f8`),
   timed estimates (`0x40d077fc`), buffer sizing and the hard-stop path (`0x40d245e0` ->
   `0x40d25034`) are unchanged, so displayed remaining time and the actual hard-stop limit
-  can differ while a reduced rate is selected. ProRes display time is intentionally not
-  scaled because its hard-stop duration stays at the HQ rate.
+  can differ while a reduced rate is selected.
+* ProRes remaining-time display is scaled without touching duration limits. The two
+  display-only byte-rate calls at `0x40d20c20` and `0x40d20cd0` (`bl 0x40d22150` inside
+  `0x40d20bc4` / `0x40d20c64`, reached only from the screen recording-info UI) go through
+  `rwpr_display_rate_gate` -> `rwpr_display_rate`. Idle selection uses the pending grade's
+  `rate_weight`; recording/finishing uses the confirmed take's grade unless its encoder
+  verdict was lost. The hard-stop duration (`0x40d25034` -> `0x40ca2ec0`), start checks and
+  `rwpr_current_rate` remain at stock HQ capacity (`RWPR_FACT_RATE_USE_VERIFIED` stays 0),
+  so displayed time may exceed the actual hard-stop time at smaller grades.
 * ProRes 422 checks both the encoder's start copy and the grade used for frame dispatch before changing a MOV
   description. The first verdict belongs to that encoder start. A confirmed grade survives the same take's drain.
   Only a complete stock description can be relabelled. The Port cleans the modified cache lines and restores

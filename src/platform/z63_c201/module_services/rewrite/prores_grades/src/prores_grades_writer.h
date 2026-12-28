@@ -43,6 +43,10 @@ RwprWriterState rwpr_writer_state(void);
  * is being recorded, or what the next recording will use. Any task, never waits. */
 uint64_t rwpr_current_rate(uint64_t stock);
 
+/* Display-only remaining-time estimate: scales stock byte/s by the selected (idle)
+ * or confirmed recording grade's rate_weight. Never touches start checks or stop limits. */
+uint64_t rwpr_display_rate(uint64_t stock);
+
 /* ---- entered from patched stock code ---- */
 void rwpr_on_encoder_start(RwRegs *regs);
 void rwpr_start_stub(void);

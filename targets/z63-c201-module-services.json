@@ -492,6 +492,18 @@
       "symbol": "rwhq_display_rate_gate"
     },
     {
+      "site": "0x40d20c20",
+      "before": "0x9400054c",
+      "link": true,
+      "symbol": "rwpr_display_rate_gate"
+    },
+    {
+      "site": "0x40d20cd0",
+      "before": "0x94000520",
+      "link": true,
+      "symbol": "rwpr_display_rate_gate"
+    },
+    {
       "site": "0x40d22ae4",
       "before": "0xb9000128",
       "link": false,
