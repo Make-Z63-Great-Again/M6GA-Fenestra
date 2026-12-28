@@ -13,7 +13,7 @@ else:
 MS, PIE, STACK = rec.MS, rec.PIE, rec.STACK
 if rec.Uc:
     X0 = rec.X0
-HOOKS = ['rwhq_copy_row', 'rwpr_start_stub', 'rwpr_on_describe']
+HOOKS = ['rwhq_copy_row', 'rwhq_display_rate_gate', 'rwpr_start_stub', 'rwpr_on_describe']
 GRADES = [(b'apch', b'Apple ProRes 422 HQ'), (b'apcn', b'Apple ProRes 422'),
           (b'apcs', b'Apple ProRes 422 LT'), (b'apco', b'Apple ProRes 422 Proxy')]
 
@@ -239,6 +239,7 @@ class RateReplay(rec.RecorderReplay):
             rec.ROOT / 'src/memory.c', MS / 'video_rates.c', MS / 'rewrite_port.c',
             *(MS.parent / 'native_menus' / (name + '.c') for name in ('menu3_registry', 'menu3_ops', 'menu3_query', 'menu3_projection', 'menu3_stock_ui')),
             *rates.H265.glob('*.c'), *rates.PRORES.glob('*.c'), rates.PRORES / 'prores_grades_start_stub.S',
+            rates.H265 / 'h265_quality_gates.S',
         ], defines=cls.facts,
             includes=(out, MS, MS.parent, MS / 'port_abi', rates.H265, rates.PRORES, MS / 'rewrite/common'))
         return objects, HOOKS + ['rwhq_attach', 'select_percent', 'rwpr_writer_enable', 'run_plugin', 'lose_capability', 'video_page', 'check_video_titles']
@@ -248,7 +249,7 @@ class RateReplay(rec.RecorderReplay):
         u = self.cpu
         for page, size in ((0x402fb000, 0x6000), (0x40c32000, 0x7000), (0x40c61000, 0x9000),
                            (0x40c4b000, 0x1000), (0x40ca3000, 0x1000), (0x40cb3000, 0x3000), (0x40ce5000, 0x1000),
-                           (0x40cef000, 0x1000), (0x40d1b000, 0x1000), (0x40d22000, 0x2000),
+                           (0x40cef000, 0x1000), (0x40d07000, 0x2000), (0x40d1b000, 0x1000), (0x40d22000, 0x2000),
                            (0x4163b000, 0x1000), (0x4184b000, 0x7000), (0x41864000, 0x1000),
                            (0x42ac0000, 0x2000), (0x42b65000, 0x1000), (0x42b6c000, 0x1000),
                            (0x42b71000, 0x1000)):
@@ -518,6 +519,34 @@ class RateConsumers(RateReplay):
         pick(0x116, 11822, 0x2b8, 0x713)
         self.tick(0)
         self.assertEqual((settings[file], self.active_grade), (3, 11823))
+
+    def test_h265_display_keeps_frame_rate_and_stack(self):
+        from unicorn import UC_HOOK_CODE
+
+        u = self.cpu
+        site = 0x40d07664
+        selector = 0x402fbe64
+        lookups = []
+        u.hook_add(UC_HOOK_CODE, lambda *_: lookups.append(1), begin=selector, end=selector)
+
+        def display(fps):
+            lookups.clear()
+            for i, arg in enumerate((3, fps, 0, 2)):
+                u.reg_write(X0 + i, arg)
+            self.run_to(site, site + 4, 10000)
+            self.assertEqual(u.reg_read(rec.SP), STACK)
+            return u.reg_read(X0), len(lookups)
+
+        # Two distinct 1080p H.265 10-bit rows, both below the class floors.
+        for fps, index in ((3, 55), (7, 59)):
+            (stock_bps,) = struct.unpack_from('<I', self.image, 0x42ac02fc + 36 * index + 28 - rec.build.BASE)
+            self.assertEqual(display(fps), (stock_bps // 8, 1))
+
+        self.call('rwhq_attach', 1)
+        self.call('select_percent', 60)
+        for fps, index in ((3, 55), (7, 59)):
+            (stock_bps,) = struct.unpack_from('<I', self.image, 0x42ac02fc + 36 * index + 28 - rec.build.BASE)
+            self.assertEqual(display(fps), (stock_bps * 60 // 800, 2))
 
     def test_h265_config(self):
         self.call('rwhq_attach', 1)

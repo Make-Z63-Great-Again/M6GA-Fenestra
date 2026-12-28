@@ -48,7 +48,7 @@ static void free_slot(FxZ63FeatureState *fs, uint32_t idx) {
             if (!m->list_m3_handle) {
                 uint32_t empty = Z63_TEXT_EMPTY;
                 memcpy(fs->list_menu.header + 68u, &empty, sizeof(empty));
-                m->list_page = m->list_origin = fs->list_built = 0u;
+                fs->list_built = 0u; /* Keep list_origin and page handles for Back/redraw. */
             }
         }
     }
@@ -56,6 +56,7 @@ static void free_slot(FxZ63FeatureState *fs, uint32_t idx) {
     if (bound != UINT32_MAX && bound != idx) m->slots[bound].visible = 1u;
     if (fx_z63_menu2_sdr_choice(sl) && fx_z63_photo_tools_sdr_detach) fx_z63_photo_tools_sdr_detach();
     clear_list(fs, sl);
+    if (m->list_slot_idx == idx) fs->list_built = 0u;
     if (sl->gate_code >= Z63_MENU2_GATE_BASE && sl->gate_code < Z63_MENU2_GATE_BASE + Z63_MENU2_SLOTS) {
         uint32_t bit_idx = sl->gate_code - Z63_MENU2_GATE_BASE;
         uint64_t bit = UINT64_C(1) << (bit_idx & 63u);

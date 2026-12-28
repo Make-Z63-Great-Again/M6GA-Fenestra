@@ -19,9 +19,8 @@
 #define Z63_PC_EXT_LO              PC_U64(0x840000000)
 #define Z63_PC_EXT_HI              PC_U64(0x900000000)
 #define Z63_PC_ALIAS               PC_U64(0x400000000)
-#define Z63_PC_SHADOW_ADDR         PC_U64(0xa03d57150)
 
-/* --- Call-site hooks (8 total, all BL replacements) --- */
+/* --- Call-site hooks (4 BL call sites only; stock HSFC/settings stay intact) --- */
 #define Z63_PC_MARK_SITE           PC_U64(0x40f7f3e4)
 #define Z63_PC_MARK_STOCK          PC_U32(0x97ffc3fc)
 
@@ -34,37 +33,11 @@
 #define Z63_PC_FILL_SITE           PC_U64(0x40e91de0)
 #define Z63_PC_FILL_STOCK          PC_U32(0x94000019)
 
-#define Z63_PC_QMENU_ICON_SITE     PC_U64(0x404fe6d0)
-#define Z63_PC_QMENU_ICON_STOCK    PC_U32(0x97fc0580)
-
-#define Z63_PC_VIEW_Q_A_SITE       PC_U64(0x404edfcc)
-#define Z63_PC_VIEW_Q_A_STOCK      PC_U32(0x97fc4741)
-
-#define Z63_PC_VIEW_Q_B_SITE       PC_U64(0x404ee0bc)
-#define Z63_PC_VIEW_Q_B_STOCK      PC_U32(0x97fc4705)
-
-#define Z63_PC_UI_BATCH_GET_SITE   PC_U64(0x406e8978)
-#define Z63_PC_UI_BATCH_GET_STOCK  PC_U32(0x97ffc486)
-
-/* --- Entry-replacement sites (3 total) --- */
-#define Z63_PC_HSFC_SITE           PC_U64(0x403bdd94)
-#define Z63_PC_HSFC_STOCK          PC_U32(0xf81e0ffe)
-#define Z63_PC_HSFC_RESUME         PC_U64(0x403bdd98)
-
-#define Z63_PC_STAR_SITE           PC_U64(0x40ec2ed4)
-#define Z63_PC_STAR_STOCK          PC_U32(0x51000f89) /* sub w9, w28, #3 */
-#define Z63_PC_STAR_RESUME         PC_U64(0x40ec2ed8)
-
-#define Z63_PC_TIER_SITE           PC_U64(0x40ec13ac)
-#define Z63_PC_TIER_STOCK          PC_U32(0x51000faa) /* sub w10, w29, #3 */
-#define Z63_PC_TIER_RESUME         PC_U64(0x40ec13b0)
-
 /* --- Stock NOR function targets --- */
 #define Z63_PC_STOCK_MARK          PC_U64(0x40f703d4)
 #define Z63_PC_STOCK_FREE          PC_U64(0x41045c14)
 #define Z63_PC_STOCK_NOW           PC_U64(0x40c7a5f0)
 #define Z63_PC_STOCK_FILL          PC_U64(0x40e91e44)
 #define Z63_PC_STOCK_SETTING_GET   PC_U64(0x403ffcd0)
-#define Z63_PC_STOCK_BATCH_GET     PC_U64(0x406d9b90)
 
 #endif

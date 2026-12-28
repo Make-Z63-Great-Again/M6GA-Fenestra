@@ -65,19 +65,23 @@ class SafeFormatPreimageTests(unittest.TestCase):
 
 FIXTURE = r"""
 #include "fenestra_safe_format.h"
+#include "fenestra_startup_service.h"
+#define FX_Z63_SHUTDOWN_CLEANUP 1
+#include "../common/port_media.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
-static int g_feature = 1, g_mounted, g_aborted, g_ready = 1;
-static unsigned fail_close, fail_unmount, fail_open;
+static int g_feature = 1, g_aborted, g_ready = 1;
+static unsigned fail_close, fail_unmount, fail_open, probe_close_fail;
 static unsigned files, cursor, stop_after_first;
 static uint32_t g_stock_calls = 0u;
 static int g_fenestra_exists = 1, g_dcim_exists = 1;
 static uint32_t g_unlinks = 0u, g_rmdirs = 0u, g_mkdirs = 0u;
+static int g_loader_checks, g_loader_lost_seen;
 
-/* CardService data of the two slots; the volumes start unmounted. g_slot is the
- * card the test formats: a call for the other one is an error. */
+/* CardService data of the two slots. */
 static uint32_t g_slot = 0u;
+static int g_mounted[2];
 static uint8_t g_volume[2][0x20];
 static uint8_t *g_volume_row[2] = {g_volume[0], g_volume[1]};
 static uint64_t g_media[2][3] = {{11u, 22u, 33u}, {44u, 55u, 66u}};
@@ -91,20 +95,30 @@ static uint32_t g_mount_calls = 0u, g_unmount_calls = 0u, g_mount_status[2];
 static void check_drive(const char *path) {
     assert(path[0] == (g_slot ? 'B' : 'A') && path[1] == ':');
 }
+_Atomic uint32_t fx_port_format_state;
+_Atomic uint32_t fx_port_media_lost;
+static FxStartupService g_startup;
+static void check_loader_during_unmounted(void) {
+    if (!g_loader_checks || fx_port_format_state != FX_PORT_FORMAT_ACTIVE) return;
+    assert(!fx_port_loader_ready(&g_startup, 1));
+    if (fx_port_media_removed()) g_loader_lost_seen = 1;
+}
+
 uint32_t fx_z63_safe_format_mount(const char *drive, void *volume, const uint64_t *media) {
     check_drive(drive);
     assert(!drive[2] && volume == g_volume[g_slot]);
     assert(media != g_media[g_slot] && !memcmp(media, g_media[g_slot], sizeof(g_media[0])));
-    uint32_t status = g_mount_status[g_mount_calls++ & 1u];
-    g_mounted = !status;
+    uint32_t status = g_mount_calls == 0u ? g_mount_status[0] : g_mount_status[1];
+    ++g_mount_calls;
+    g_mounted[g_slot] = !status;
     return status;
 }
 uint32_t fx_z63_safe_format_unmount(const char *drive) {
     check_drive(drive);
     assert(!drive[2]);
-    if (fail_unmount && g_mounted) return FX_SAFE_FORMAT_ERROR;
-    g_unmount_calls += (uint32_t)g_mounted;
-    g_mounted = 0;
+    if (fail_unmount && g_mounted[g_slot]) return FX_SAFE_FORMAT_ERROR;
+    if (g_mounted[g_slot]) { g_unmount_calls++; check_loader_during_unmounted(); }
+    g_mounted[g_slot] = 0;
     return 0u;
 }
 
@@ -113,9 +127,14 @@ int fx_z63_app_ready(void) { return g_ready; }
 int fx_card_port_stopping(void) { return g_aborted; }
 static void *sf_alloc(uint32_t n, uint32_t flags) { assert(!flags); return malloc(n); }
 static uint64_t stock(uint32_t slot, uint64_t a0, uint64_t a7) {
-    assert(!g_mounted); /* the stock format expects an unmounted volume */
+    /* FileService unmounts internally (0x402e6b8c) before formatting. */
+    g_mounted[slot] = 0;
     assert(slot == g_slot && a0 && a7 == 7u);
+    /* Stock format runs inside the ACTIVE protection window on the boot card. */
+    assert(fx_port_format_state == (fx_port_media_drive == (slot ? 'B' : 'A') ? FX_PORT_FORMAT_ACTIVE : 0u));
     ++g_stock_calls;
+    /* CardService mounts the volume again after stock format completes. */
+    g_mounted[slot] = 1;
     return 0u;
 }
 uint64_t fx_z63_safe_format_stock(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -130,13 +149,14 @@ uint64_t fx_z63_safe_format_sd_stock(uint64_t a0, uint64_t a1, uint64_t a2, uint
 }
 static uint32_t g_erases = 0u, g_card_state = 0u;
 uint64_t fx_z63_safe_format_erase_stock(uint32_t slot, uint32_t *state) {
-    assert(slot == g_slot && state == &g_card_state && !g_mounted);
+    assert(slot == g_slot && state == &g_card_state);
+    assert(fx_port_format_state == (fx_port_media_drive == (slot ? 'B' : 'A') ? FX_PORT_FORMAT_ACTIVE : 0u));
     ++g_erases;
     return 0u;
 }
 
 static uint32_t mock_dir_open(const char *path, int32_t *fd) {
-    assert(g_mounted);
+    assert(g_mounted[g_slot]);
     check_drive(path);
     if (strstr(path, "FENESTRA")) {
         if (fail_open) return FX_SAFE_FORMAT_ERROR;
@@ -151,6 +171,7 @@ static uint32_t mock_dir_open(const char *path, int32_t *fd) {
     return 0u;
 }
 static uint32_t mock_dir_next(int32_t fd, void *entry) {
+    check_loader_during_unmounted(); /* simulate loader ticks mid-clean */
     if (fd != 8 || cursor >= files) return FX_SAFE_FORMAT_DIR_END;
     strcpy(entry, cursor++ ? "IMG2.JPG" : "IMG1.JPG");
     return 0;
@@ -168,7 +189,11 @@ uint32_t fx_z63_stock_card_mkdir(const char *p) { check_drive(p); ++g_mkdirs; re
 uint32_t fx_z63_safe_format_setattr(const char *p, uint32_t a) { (void)p; (void)a; return 0u; }
 uint32_t fx_z63_stock_directory_open(const char *p, int32_t *fd) { return mock_dir_open(p, fd); }
 uint32_t fx_z63_stock_directory_next(int32_t fd, void *e) { return mock_dir_next(fd, e); }
-uint32_t fx_z63_stock_directory_close(int32_t fd) { (void)fd; return fail_close ? FX_SAFE_FORMAT_ERROR : 0u; }
+uint32_t fx_z63_stock_directory_close(int32_t fd) {
+    (void)fd;
+    if (fail_close || probe_close_fail) return FX_SAFE_FORMAT_ERROR;
+    return 0u;
+}
 
 
 #define FX_PORT_SF_ALLOC sf_alloc
@@ -187,19 +212,36 @@ uint32_t fx_z63_stock_directory_close(int32_t fd) { (void)fd; return fail_close 
 #define FX_PORT_SF_STOCK_A fx_z63_safe_format_stock
 #define FX_PORT_SF_STOCK_B fx_z63_safe_format_sd_stock
 #define FX_PORT_SF_ERASE fx_z63_safe_format_erase_stock
-#define FX_Z63_SHUTDOWN_CLEANUP 1
 #include "safe_format.c"
-_Atomic uint32_t fx_port_format_state;
+
 char fx_port_media_drive = 'A';
+static FxCardMountState g_boot_mount_state = FX_CARD_MOUNT_PENDING;
+FxCardMountState fx_card_port_boot_status(void) { return g_boot_mount_state; }
 
 static uint64_t format(uint64_t context) {
     return (g_slot ? fx_z63_safe_format_sd_gate : fx_z63_safe_format_gate)(context, 1, 2, 3, 4, 5, 6, 7);
 }
 
+static void reset_case(void) {
+    fx_port_format_state = 0;
+    fx_port_media_lost = 0;
+    memset(&g_startup, 0, sizeof(g_startup));
+    g_mounted[g_slot] = 1;
+    g_stock_calls = g_erases = g_unmount_calls = g_mount_calls = g_mkdirs = 0u;
+    g_mount_status[0] = g_mount_status[1] = 0;
+    g_dcim_exists = g_fenestra_exists = g_feature = 1;
+    g_ready = 1; g_aborted = 0;
+    fail_close = fail_unmount = fail_open = probe_close_fail = 0;
+    stop_after_first = 0;
+    g_loader_lost_seen = 0;
+    g_unlinks = g_rmdirs = 0u; files = 0; cursor = 0;
+}
+
 static void check_slot(uint32_t slot) {
     g_slot = slot;
-    g_stock_calls = g_erases = g_unmount_calls = g_mount_calls = g_mkdirs = 0u;
-    g_dcim_exists = g_fenestra_exists = g_feature = 1;
+    const int is_boot = (slot == 0u); /* fx_port_media_drive is 'A' */
+
+    reset_case();
     g_ready = 0;
     assert(format(CTX) == FX_SAFE_FORMAT_ERROR);
     fx_z63_safe_format_erase_gate(slot, &g_card_state);
@@ -211,43 +253,93 @@ static void check_slot(uint32_t slot) {
     assert(format(slot ? SLOT0_CTX : SLOT1_CTX) == FX_SAFE_FORMAT_ERROR);
     fx_z63_safe_format_erase_gate(2, &g_card_state);
     assert(!g_stock_calls && !g_erases && !g_mount_calls);
-    assert(!format(CTX) && !g_mounted && g_unmount_calls == 1 && !g_stock_calls);
-    assert(fx_port_format_state == (slot ? 0u : FX_PORT_FORMAT_SETTLE));
+
+    /* 1. Intercept with FENESTRA: volume must be REMOUNTED on return, stock format
+     * never called, loader never latches loss during the temporary unmount. */
+    files = 3;
+    g_loader_checks = 1;
+    g_boot_mount_state = FX_CARD_MOUNT_PENDING; /* loader sees unmounted/pending */
+    assert(!format(CTX));
+    g_loader_checks = 0;
+    assert(g_mounted[g_slot] == 1 && !g_stock_calls && g_unlinks == 3);
+    assert(!g_loader_lost_seen && !fx_port_media_removed());
+    assert(fx_port_format_state == (is_boot ? FX_PORT_FORMAT_SETTLE : 0u));
+    /* Erase gate with FENESTRA must not erase and must leave card mounted. */
+    reset_case();
     fx_z63_safe_format_erase_gate(slot, &g_card_state);
-    assert(!g_erases && !g_mounted);
+    assert(!g_erases && g_mounted[g_slot] == 1);
+    /* Probe dir_close failure must fail closed (never erase). */
+    probe_close_fail = 1;
+    fx_z63_safe_format_erase_gate(slot, &g_card_state);
+    assert(!g_erases && g_mounted[g_slot] == 1);
+
+    /* 2. Missing DCIM is recreated. */
+    reset_case();
     g_dcim_exists = 0;
-    assert(!format(CTX) && g_mkdirs == 1 && !g_mounted);
-    g_dcim_exists = 1;
-    g_mount_calls = 0;
-    g_mount_status[0] = 0x80001006u;
-    assert(!format(CTX) && g_mount_calls == 2 && g_volume[slot][0x15] == 0x0b && !g_mounted);
+    assert(!format(CTX) && g_mkdirs == 1 && g_mounted[g_slot] == 1 && !g_stock_calls);
+
+    /* 3. Partition retry (0x80001006 first mount -> 0x0b -> success). */
+    reset_case();
+    g_mount_status[0] = g_mount_status[1] = 0x80001006u; /* both mount tries fail -> unformatted card */
+    assert(!format(CTX) && g_mount_calls == 2 && g_volume[g_slot][0x15] == 0x0b);
+    assert(g_stock_calls == 1 && g_mounted[g_slot] == 1);
+    assert(fx_port_format_state == (is_boot ? FX_PORT_FORMAT_SETTLE : 0u));
+    /* Single transient 0x80001006 on first mount try then success on retry. */
+    reset_case();
+    files = 1;
+    g_mount_status[0] = 0x80001006u; g_mount_status[1] = 0;
+    assert(!format(CTX) && g_mount_calls == 3 && g_stock_calls == 0 && g_unlinks == 1 && g_mounted[g_slot] == 1);
+
+    /* 4. Ambiguous mount errors must fail closed and NEVER call stock format. */
+    reset_case();
     g_mount_status[0] = g_mount_status[1] = 0x80005010u;
-    assert(format(CTX) == FX_SAFE_FORMAT_ERROR && !g_mounted);
-    fx_z63_safe_format_erase_gate(slot, &g_card_state);
-    g_mount_status[0] = g_mount_status[1] = 0;
-    fail_open = 1;
-    assert(format(CTX) == FX_SAFE_FORMAT_ERROR && !g_mounted);
-    fx_z63_safe_format_erase_gate(slot, &g_card_state);
-    fail_open = 0; fail_close = 1;
-    assert(format(CTX) == FX_SAFE_FORMAT_ERROR && !g_mounted);
-    fail_close = 0; fail_unmount = 1; g_fenestra_exists = 0;
     assert(format(CTX) == FX_SAFE_FORMAT_ERROR && !g_stock_calls);
     fx_z63_safe_format_erase_gate(slot, &g_card_state);
-    fail_unmount = 0; g_mounted = 0;
-    assert(!g_stock_calls && !g_erases);
-    assert(!format(CTX) && g_stock_calls == 1 && !g_mounted);
+    assert(!g_erases);
+    g_mount_status[0] = g_mount_status[1] = 0x80008002u; /* damaged exFAT header */
+    assert(format(CTX) == 0x80008002u && !g_stock_calls);
     fx_z63_safe_format_erase_gate(slot, &g_card_state);
-    assert(g_erases == 1 && !g_mounted);
-    g_fenestra_exists = 1; g_feature = 0; g_mount_calls = 0;
-    assert(!format(CTX) && g_stock_calls == 2 && !g_mount_calls);
+    assert(!g_erases);
+
+    /* 5. Non-FAT partition type 0x80006003 authorizes stock format. */
+    reset_case();
+    g_mount_status[0] = g_mount_status[1] = 0x80006003u;
+    assert(!format(CTX) && g_stock_calls == 1 && g_mounted[g_slot] == 1);
+
+    /* 6. Open/close/unmount failures fail closed, never stock. */
+    reset_case(); fail_open = 1;
+    assert(format(CTX) == FX_SAFE_FORMAT_ERROR && !g_stock_calls && g_mounted[g_slot] == 1);
     fx_z63_safe_format_erase_gate(slot, &g_card_state);
-    assert(g_erases == 2 && !g_mount_calls && !g_unlinks && !g_rmdirs);
-    g_feature = 1; files = 2; stop_after_first = 1;
+    assert(!g_erases);
+    reset_case(); fail_close = 1;
+    assert(format(CTX) == FX_SAFE_FORMAT_ERROR && !g_stock_calls);
+    fx_z63_safe_format_erase_gate(slot, &g_card_state);
+    assert(!g_erases);
+    reset_case(); fail_unmount = 1; g_fenestra_exists = 0;
+    assert(format(CTX) == FX_SAFE_FORMAT_ERROR && !g_stock_calls);
+    fx_z63_safe_format_erase_gate(slot, &g_card_state);
+    assert(!g_erases);
+
+    /* 7. Plain card without FENESTRA: stock format/erase allowed, window ACTIVE during stock. */
+    reset_case(); g_fenestra_exists = 0;
+    assert(!format(CTX) && g_stock_calls == 1 && g_mounted[g_slot] == 1);
+    assert(fx_port_format_state == (is_boot ? FX_PORT_FORMAT_SETTLE : 0u));
+    reset_case(); g_fenestra_exists = 0;
+    fx_z63_safe_format_erase_gate(slot, &g_card_state);
+    assert(g_erases == 1);
+
+    /* 8. Feature off: straight to stock. */
+    reset_case(); g_feature = 0;
+    assert(!format(CTX) && g_stock_calls == 1);
+    fx_z63_safe_format_erase_gate(slot, &g_card_state);
+    assert(g_erases == 1 && !g_unlinks && !g_rmdirs);
+
+    /* 9. Stopping mid-clean: already deleted stays deleted, refuse stock format. */
+    reset_case(); files = 2; stop_after_first = 1;
     assert(format(CTX) == FX_SAFE_FORMAT_ERROR);
-    assert(g_unlinks == 1 && files == 1 && g_stock_calls == 2 && g_erases == 2);
-    stop_after_first = g_aborted = 0;
-    assert(!format(CTX) && g_unlinks == 2 && !files && !g_mounted);
-    g_unlinks = 0;
+    assert(g_unlinks == 1 && files == 1 && g_stock_calls == 0 && g_erases == 0);
+    reset_case(); g_fenestra_exists = 0; stop_after_first = 1;
+    assert(g_unlinks == 0 && g_stock_calls == 0);
     fx_port_format_state = 0;
 }
 int main(void) { check_slot(0); check_slot(1); return 0; }

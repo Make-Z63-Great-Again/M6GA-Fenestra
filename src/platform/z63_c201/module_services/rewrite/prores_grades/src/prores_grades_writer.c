@@ -264,3 +264,16 @@ uint64_t rwpr_current_rate(uint64_t stock) {
     }
     return choice.grade == RWPR_HQ ? stock : rwpr_scale_rate(stock, choice.row.rate_weight, choice.hq_weight);
 }
+
+uint64_t rwpr_display_rate(uint64_t stock) {
+    if (!stock || !RWPR_WRITER_FACTS_VERIFIED || rwpr_writer_precheck() != FX_OK) return stock;
+    RwprChoice choice = {0};
+    RwprPhase phase = rwpr_port_recording_phase();
+    if (phase == RWPR_PHASE_RECORDING || phase == RWPR_PHASE_FINISHING) {
+        snapshot(&recording, &choice);
+        if (choice.session != fx_z63_recording_session() || verdict_is(&choice, VERDICT_LOST)) return stock;
+    } else {
+        snapshot(&selection, &choice);
+    }
+    return choice.grade == RWPR_HQ ? stock : rwpr_scale_rate(stock, choice.row.rate_weight, choice.hq_weight);
+}

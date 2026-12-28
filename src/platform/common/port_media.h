@@ -42,7 +42,13 @@ static inline int fx_port_primary_media_event(const void *msg, uint32_t event) {
 
 static inline int fx_port_loss_event(const void *msg, uint32_t event) {
     /* Remove, mount error, unmount complete or unmount error. */
-    return (event == 24u || (event >= 26u && event <= 28u)) && fx_port_primary_media_event(msg, event);
+    if (event == 24u || (event >= 26u && event <= 28u)) {
+        /* Safe Format's own temporary unmount is expected during its window;
+         * physical eject (24) and mount/unmount errors (26/28) always win. */
+        if (event == 27u && fx_port_format_busy()) return 0;
+        return fx_port_primary_media_event(msg, event);
+    }
+    return 0;
 }
 
 static inline int fx_port_latch_loss(FxStartupService *startup) {
@@ -62,7 +68,11 @@ static inline int fx_port_loader_ready(FxStartupService *startup, int seen_ready
     uint32_t wait = atomic_load(&fx_port_format_state);
     if (wait) {
         if (wait == FX_PORT_FORMAT_ACTIVE) return 0;
-        uint32_t next = status == FX_CARD_MOUNT_PENDING ? wait - 1u : 0u;
+        /* Only clear on READY. On PENDING/other status keep waiting until the
+         * budget runs out, and only then let the checks below decide; the old
+         * code zeroed `wait` on non-PENDING and immediately latched loss while
+         * CardService was still finishing its post-format mount. */
+        uint32_t next = status == FX_CARD_MOUNT_READY ? 0u : (wait > 1u ? wait - 1u : 0u);
         if (!atomic_compare_exchange_strong(&fx_port_format_state, &wait, next) || next) return 0;
         seen_ready = 1;
     }

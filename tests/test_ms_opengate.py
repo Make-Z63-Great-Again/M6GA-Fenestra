@@ -133,7 +133,7 @@ void check_page(int installed) {
     assert(projected && projected != &stock);
     FxNativeRow *copy = (FxNativeRow *)((FxNativeDescriptor *)projected->descriptor)->rows;
     assert(copy[70].word[0] == Z63_TEXT_M3_BASE + Z63_M3_RENDER_SLOTS * Z63_TEXT_M3_STRIDE);
-    assert(copy[70].word[5] == 42u && !rows[70].word[0] && !rows[70].word[5]);
+    assert(copy[70].word[5] == 0xffffu && !rows[70].word[0] && !rows[70].word[5]);
 }
 void install_glue(void) {
     port.feature_state = &fs;
@@ -227,9 +227,25 @@ uint64_t fx_z63_og_stock_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
     (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
     return g_plan_ret;
 }
+static uint32_t g_nh_hook_bytes = 0u;
+static int g_nh_hook_fill = 0u;
+static uint32_t g_nh_kind = 4u;
+static void build_nraw_buf(uint8_t *buf, uint32_t kind);
 uint64_t fx_z63_og_stock_nraw_header(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                      uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    (void)a1; (void)a2; (void)a4; (void)a5; (void)a6; (void)a7;
+    if (a0 == 4u && a3 && g_nh_hook_fill) {
+        uintptr_t out = (uintptr_t)a3;
+        uint8_t *buf = *(uint8_t **)(out + 0x18u);
+        build_nraw_buf(buf, g_nh_kind);
+        uint32_t box = (uint32_t)(buf[0] << 24) | (uint32_t)(buf[1] << 16) | (uint32_t)(buf[2] << 8) | buf[3];
+        (void)box;
+        if (g_nh_hook_bytes > 0x400u) {
+            uint32_t real_box = 0x00461000u;
+            for (int i = 0; i < 4; ++i) buf[i] = (uint8_t)(real_box >> (24 - 8 * i));
+        }
+        *(uint32_t *)(out + 0x20u) = g_nh_hook_bytes ? g_nh_hook_bytes : 0x400u;
+    }
     return 1u;
 }
 uint64_t fx_z63_og_stock_prores_container(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -412,6 +428,10 @@ static void put_be32(uint8_t *p, uint32_t v) {
 static void put_le16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
 }
+static void put_le32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
 
 static void build_nraw_buf(uint8_t *buf, uint32_t kind) {
     memset(buf, 0, 0x400u);
@@ -437,7 +457,7 @@ static void build_nraw_buf(uint8_t *buf, uint32_t kind) {
     put_be32(buf + p, 31u); memcpy(buf + p + 4u, "NRMT", 4u);
     put_be32(buf + p + 8u, 0x02000001u);
     buf[p + 12u] = 0u; buf[p + 13u] = 'I'; buf[p + 14u] = 'I';
-    put_le16(buf + p + 15u, 0x45u); put_le16(buf + p + 17u, 3u); put_be32(buf + p + 19u, 4u);
+    put_le16(buf + p + 15u, 0x45u); put_le16(buf + p + 17u, 3u); put_le32(buf + p + 19u, 4u);
     put_le16(buf + p + 23u, a);
     put_le16(buf + p + 25u, 4u);
     put_le16(buf + p + 27u, (kind == 6u) ? 6048u : 4032u);
@@ -637,6 +657,51 @@ int main(void) {
     assert(nh6[0x1cu + 15u] == (4040u >> 8) && nh6[0x1cu + 16u] == (4040u & 0xffu));
     assert((uint16_t)(nh6[0x1cu + 17u + 17u + 29u] | (nh6[0x1cu + 17u + 17u + 30u] << 8)) == 4032u);
 
+    /* Real hardware preamble: box = payload_size + 0x400 (> 0x400). */
+    build_nraw_buf(nh6, 6u);
+    put_be32(nh6, 0x00461000u);
+    assert(fx_z63_opengate_fix_nraw_header((uintptr_t)nh6, 6u) == 1);
+    assert(nh6[0x1cu + 15u] == (4040u >> 8) && nh6[0x1cu + 16u] == (4040u & 0xffu));
+    build_nraw_buf(nh6, 6u);
+    put_be32(nh6, 0x3ffu);
+    assert(fx_z63_opengate_fix_nraw_header((uintptr_t)nh6, 6u) == 0);
+
+    /* Hook path: out+0x20 carries the real buffer length (>= 0x400). */
+    uint8_t nh4_big[0x800];
+    build_nraw_buf(nh4_big, 4u);
+    put_be32(nh4_big, 0x00461000u);
+    uintptr_t out4[8] = {0};
+    out4[3] = (uintptr_t)nh4_big;
+    uint32_t *out4_words = (uint32_t *)out4;
+    /* Keep out+0x18 pointer and out+0x20 length via a packed struct. */
+    struct { uint64_t pad[3]; uintptr_t buffer; uint32_t bytes; uint32_t pad4; } nh_out = {
+        .buffer = (uintptr_t)nh4_big, .bytes = 0x461000u
+    };
+    (void)out4; (void)out4_words;
+    *span32(Z63_OG_SLOT_FILE_TYPE) = FX_Z63_OG_FILE_NRAW;
+    *span32(Z63_OG_SLOT_KEY_0F4E) = 4u;
+    *span32(Z63_OG_SLOT_KEY_0F50) = FX_Z63_OG_RATE_24;
+    /* Re-select 4K 24p and latch it. */
+    assert(og_i_select_for_file(FX_Z63_OG_FILE_NRAW, 4u, FX_Z63_OG_RATE_24));
+    (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
+    assert(fx_z63_opengate_plan_kind() == FX_Z63_OG_KIND_4K);
+    build_nraw_buf(nh4_big, 4u);
+    nh_out.bytes = 0x400u;
+    g_nh_hook_fill = 1; g_nh_hook_bytes = 0x400u; g_nh_kind = 4u;
+    assert(fx_z63_opengate_nraw_header(4u, 0, 0, (uint64_t)(uintptr_t)&nh_out, 0,0,0,0) == 1u);
+    assert(nh4_big[0x1cu + 15u] == (2692u >> 8));
+    /* Hook rejects an undersized buffer length. */
+    build_nraw_buf(nh4_big, 4u);
+    g_nh_hook_bytes = 0x3ffu;
+    fx_z63_opengate_nraw_header(4u, 0, 0, (uint64_t)(uintptr_t)&nh_out, 0,0,0,0);
+    assert(nh4_big[0x1cu + 15u] == (2276u >> 8));
+    g_nh_hook_fill = 0;
+
+    assert(og_i_select_for_file(FX_Z63_OG_FILE_NRAW, FX_Z63_OG_KIND_6K, FX_Z63_OG_RATE_24));
+    *span32(Z63_OG_SLOT_KEY_0F4E) = FX_Z63_OG_KIND_6K;
+    (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
+    assert(fx_z63_opengate_plan_kind() == FX_Z63_OG_KIND_6K);
+
     /* Classifier hook + diag */
     uint32_t cls_in[2] = {5u, 4u};
     g_classify_ret = 11u;
@@ -817,6 +882,26 @@ int main(void) {
     assert(*span16(Z63_OG_REC6 + OG_RECORD_BLOCK_OFF) == 100u);
     assert(!fx_z63_opengate_plan_kind() && *span16(Z63_OG_SYNC_6_ADDR) == 3402u);
     assert(strip.opengate_select(6u, 6u, 8u));
+    /* Selection must not depend on a built clone page (installed=0 after invalidate). */
+    og_i_frame_page_invalidate();
+    assert(fx_z63_frame_select(0,127u,24u,0x3192u,0,0,0,0) == 2u);
+    uint32_t k_sel = 0u, r_sel = 0u;
+    assert(og_i_chosen(6u, &k_sel, &r_sel) && k_sel == 6u && r_sel == 6u);
+    /* Selecting a normal row clears OG selection. */
+    assert(fx_z63_frame_select(0,127u,24u,0x3203u,0,0,0,0) == 2u);
+    assert(!og_i_chosen(6u, &k_sel, &r_sel));
+    /* Re-select OG via row with slots not yet committed: latch must stay off,
+     * then once slots match, fx_z63_opengate_plan refreshes latch without replan. */
+    assert(fx_z63_frame_select(0,127u,24u,0x3192u,0,0,0,0) == 2u);
+    *span32(Z63_OG_SLOT_KEY_0F50) = 6u;
+    assert(fx_z63_opengate_plan(0, 0, (uintptr_t)spec6, 0,0,0,0,0) == Z63_OG_REC6);
+    assert(fx_z63_opengate_plan_kind() == FX_Z63_OG_KIND_6K);
+    /* Quality switch slot mismatch (rate/size changed) must clear latch on plan. */
+    *span32(Z63_OG_SLOT_KEY_0F50) = FX_Z63_OG_RATE_25;
+    (void)fx_z63_opengate_plan(0, 0, (uintptr_t)spec6, 0,0,0,0,0);
+    assert(fx_z63_opengate_plan_kind() == 0u);
+    *span32(Z63_OG_SLOT_KEY_0F50) = 6u;
+    assert(fx_z63_frame_select(0,127u,24u,0x3194u,0,0,0,0) == 2u);
     *span32(Z63_OG_MOVIE_STATE) = 1u;
     assert(!fx_z63_opengate_can_toggle() && !strip.opengate_select(6u, 4u, 8u));
     strip.opengate_clear();

@@ -76,6 +76,20 @@ static void pt_arm_reset_locked(void)
     pt_xmp_clear();
 }
 
+void pt_i_revoke_wide(void)
+{
+    atomic_store_explicit(&fx_z63_pt_state.selected_custom, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_stage, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_x, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_y, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_w, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_h, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_rollback, 1u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.report_valid, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.routeb_valid, 0u, memory_order_release);
+    pt_xmp_clear();
+}
+
 /* The selected area can still be FX when a DX lens overrides it. */
 int pt_i_full_fx(void)
 {

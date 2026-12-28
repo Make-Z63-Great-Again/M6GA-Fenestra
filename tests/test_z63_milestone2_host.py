@@ -691,6 +691,65 @@ static void test_switch_override(void) {
     }
 }
 
+static void test_menu2_gate_set_persistence(void) {
+    static const struct { const char *stem, *key, *id; uint32_t place, bit; } cases[] = {
+        {"fn3", "fn3", "fn3.gate", FX_Z63_MENU_PLACE_CAT_ASSIST, 44},
+        {"vidrate", "vidrate", "vidrate.gate", FX_Z63_MENU_PLACE_CAT_VIDEO, 52},
+        {"desq", "desqueeze", "desq.gate", FX_Z63_MENU_PLACE_CAT_VIDEO, 42},
+    };
+    for (unsigned c = 0; c < 3; ++c) {
+        uint8_t row[384] = {0};
+        strcpy((char *)row, cases[c].stem);
+        snprintf((char *)row + 16, 32, "org.m6ga.%s", cases[c].key);
+        strcpy((char *)row + 48, cases[c].key);
+        memcpy(row + 80, &cases[c].place, 4);
+        strcpy(g_port.boot_rows[0].id, cases[c].stem);
+        g_mock_file_len = 0;
+        uint64_t bit = UINT64_C(1) << cases[c].bit;
+        /* Simulate the WLM's own fx_sdk_z63_gate_set path (no GUI toggle_locked). */
+        for (unsigned iter = 0; iter < 2; ++iter) {
+            int on = iter == 0;
+            fx_z63_menu_svc_init(&g_fs);
+            fx_z63_gate_init(&g_fs);
+            fx_z63_gate_boot_from_card(&g_port);
+            uint64_t launch = 0;
+            assert(fx_z63_install_switches(&g_port, row, 1, &launch) == FX_OK);
+            FxPlatformOwner owner = {.owner = 1, .generation = 1};
+            uint32_t h = register_switch(&owner, cases[c].id, cases[c].place);
+            uint32_t code = fx_z63_gate_lookup_code(&g_fs, cases[c].id);
+            assert(h > 1 && code >= Z63_MENU2_GATE_BASE);
+            while (poll_switch(&owner, h) != -1) {}
+            g_fs.gate.dirty = 0;
+            assert(fx_z63_gate_set_feature(&g_port, code, on) == Z63_GATE_OK);
+            assert(fx_z63_gate_get_feature(&g_fs, code) == on);
+            assert(g_fs.gate.dirty);
+            assert(!!(g_fs.gate.next_mask & bit) == on);
+            assert(g_fs.menu2.slots[h - 1].value == (uint32_t)on);
+            /* No synthetic TOGGLE loop back to the caller. */
+            assert(poll_switch(&owner, h) == -1);
+            /* Shutdown save flushes dirty immediately. */
+            assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_OK);
+            fx_z63_menu_svc_init(&g_fs);
+            fx_z63_gate_init(&g_fs);
+            fx_z63_gate_boot_from_card(&g_port);
+            launch = 0;
+            assert(fx_z63_install_switches(&g_port, row, 1, &launch) == FX_OK);
+            assert(!!(g_fs.gate.enabled_mask & bit) == (on == 1));
+        }
+    }
+    /* Unbound dynamic Menu2 rows still never dirty GATE.CFG. */
+    fx_z63_menu_svc_init(&g_fs);
+    fx_z63_gate_init(&g_fs);
+    fx_z63_gate_boot_from_card(&g_port);
+    FxPlatformOwner other = {.owner = 1, .generation = 1};
+    uint32_t h = register_switch(&other, "custom.sub", FX_Z63_MENU_PLACE_CAT_SYSTEM);
+    uint32_t code = g_fs.menu2.slots[h - 1].gate_code;
+    g_fs.gate.dirty = 0;
+    uint64_t next = g_fs.gate.next_mask;
+    assert(fx_z63_gate_set_feature(&g_port, code, 1) == Z63_GATE_OK);
+    assert(!g_fs.gate.dirty && g_fs.gate.next_mask == next);
+}
+
 static void test_menu2(void) {
     fx_z63_menu_svc_init(&g_fs);
     uint64_t cookie = 0u;
@@ -993,6 +1052,7 @@ int main(void) {
     test_portable_resume();
     test_switch_restart();
     test_switch_override();
+    test_menu2_gate_set_persistence();
     test_menu2();
     test_power();
     test_file_and_callbacks();

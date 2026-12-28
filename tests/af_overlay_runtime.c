@@ -77,7 +77,7 @@ static void init_memory(void) {
         digital[5 + i] = 400;
         for (unsigned j = 0; j < 3; ++j) adc[6*j + 1 + i] = 512;
     }
-    put(ring, 1); put(ring + 4, 2);
+    put(ring, 1); put(ring + 4, 1); /* one entry in slot 0; next write cursor is 1 */
     put(ring + 0xd0 + 0x28, 320); put(ring + 0xd0 + 0x36, 320 | (240u << 16));
     put(ring + 0xd0 + 0x50, 0x1234); /* Pixel access would fail the view check below. */
     put(subjects + AF_COUNT_AT, 1); put(subjects + AF_S_STATE, AF_VALID);

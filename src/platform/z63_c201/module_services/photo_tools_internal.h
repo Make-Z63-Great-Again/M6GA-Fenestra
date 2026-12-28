@@ -65,6 +65,7 @@ void fx_z63_photo_tools_sdr_failed(uint32_t sequence);
 int pt_i_active_crop(FxZ63PhotoToolsRouteB *out);
 int pt_i_stock_area_valid(uint32_t area);
 int pt_i_routeb_area_valid(uint32_t area);
+void pt_i_revoke_wide(void);
 
 FxResult pt_i_call(FxPlatformOwner *owner, uint32_t op,
                    const FxServiceRequest *q, FxServiceReply *a);

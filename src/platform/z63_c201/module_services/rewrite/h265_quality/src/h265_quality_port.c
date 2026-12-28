@@ -164,17 +164,17 @@ uint32_t rwhq_scale_display_bps(const RwhqRow *row, uint32_t stock_byte_rate, ui
     return (uint32_t)(target_bps >> 3);
 }
 
-typedef void *(*RowSelectorFn)(void *, const void *);
+typedef void *(*RowSelectorFn)(const uint32_t *, RwhqRow *);
 static __attribute__((noinline)) uint32_t display_rate_inner(uint32_t stock_byte_rate, uint32_t w0, uint32_t w1, uint32_t w3) {
     /* 0x40D08C50 builds {kind_flag, bit_flag, size, fps} on the stack for 0x402FFDCC. */
     if (w3 > 2u || w0 > 4u || w1 > 11u) return stock_byte_rate;
-    uint32_t req[4] = { w3 ? 1u : 0u, w3 == 2u ? 1u : 0u, w0, w1 };
-    RwhqRow row;
-    __builtin_memset(&row, 0, sizeof(row));
-    ((RowSelectorFn)(uintptr_t)RWHQ_FW_CAPACITY_SELECTOR)(&row, req);
     const uint32_t session = fx_z63_recording_preset_session();
-    const uint32_t setting = rwhq_state_look(atomic_load_explicit(&state, memory_order_acquire), session);
-    if (!setting || (setting & RWHQ_STATE_CLOSED)) return stock_byte_rate;
+    const uint32_t word = atomic_load_explicit(&state, memory_order_acquire);
+    const uint32_t setting = rwhq_state_look(word, session);
+    if (!setting || (word & RWHQ_STATE_CLOSED)) return stock_byte_rate;
+    const uint32_t req[4] = { w3 ? 1u : 0u, w3 == 2u ? 1u : 0u, w0, w1 };
+    RwhqRow row;
+    ((RowSelectorFn)(uintptr_t)RWHQ_FW_CAPACITY_SELECTOR)(req, &row);
     return rwhq_scale_display_bps(&row, stock_byte_rate, rwhq_setting_percent(setting),
                                   rwhq_setting_formats(setting));
 }

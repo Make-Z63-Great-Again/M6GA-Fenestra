@@ -37,6 +37,13 @@ static int g_check_content;
 
 static void *test_current_page(void) { return g_current; }
 
+static uint32_t g_checked_row, g_checked_on, g_checked_calls;
+static void test_reset_check(FxNativePage *page, uint32_t id, uint32_t on) {
+    assert(page == &g_fs.list_menu.page);
+    ++g_checked_calls;
+    if (on) { g_checked_row = id; g_checked_on = on; }
+}
+
 static int g_gui_locked;
 static uint8_t g_widget_enabled[Z63_MENU2_SLOTS];
 static int g_config_visible;
@@ -706,6 +713,41 @@ static void test_rebind_subpage_and_list(void) {
     assert(lrows[0].word[0] == Z63_TEXT_LIST_BASE);
     assert(lrows[9].word[0] == Z63_TEXT_LIST_BASE + 9u);
     assert(lrows[10].word[0] == Z63_TEXT_LIST_NEXT);
+
+    /* The active list selection is marked via native reset_check, and paging keeps its page. */
+    {
+        FxNativeLayoutProfile layout = {0};
+        uint64_t native_rows[2] = {0};
+        layout.reset_check = (uintptr_t)test_reset_check;
+        g_hal.ui.layout = &layout;
+        g_fs.menu2.slots[g_fs.menu2.list_slot_idx].list_selected = 11u;
+        g_fs.menu2.list_page = 0u;
+        g_fs.list_built = 0u;
+        g_checked_calls = g_checked_on = 0u;
+        list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &handled);
+        assert(g_checked_calls == 0u); /* lookup precedes native page initialization */
+        g_current = list;
+        assert(fx_z63_prepare_menu_page(&g_port, list) == 0);
+        assert(g_checked_calls == 0u); /* no native check objects yet */
+        list->unknown[2] = (uintptr_t)native_rows;
+        g_current = photo;
+        assert(fx_z63_prepare_menu_page(&g_port, list) == 0);
+        assert(g_checked_calls == 0u); /* a different page is current */
+        g_current = list;
+        assert(fx_z63_prepare_menu_page(&g_port, list) == 0);
+        assert(g_checked_calls == 10u && g_checked_on == 0u);
+        g_fs.menu2.list_page = 1u;
+        g_fs.list_built = 0u;
+        list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &handled);
+        g_checked_calls = g_checked_on = 0u;
+        list->unknown[2] = (uintptr_t)native_rows;
+        assert(fx_z63_prepare_menu_page(&g_port, list) == 0);
+        assert(g_checked_row == Z63_ROW_LIST_BASE + 11u && g_checked_on == 1u);
+        g_hal.ui.layout = 0;
+        g_fs.menu2.list_page = 0u;
+        g_fs.list_built = 0u;
+        list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &handled);
+    }
 
     /* List next/prev pages rebuild and return to the original item. */
     g_current = list;
@@ -1748,6 +1790,13 @@ static void test_pixel_reentry(void) {
         if (round % 2u) {
             assert(menu_call_as(&owner, token, FX_Z63_MENU2_UNREGISTER, &req, sizeof(req), &reply) == FX_OK);
             assert(!m->slots[2].in_use && !g_fs.list_built);
+            assert(m->list_origin == p->identity); /* Back target survives owner unload */
+            uint32_t hdr; memcpy(&hdr, g_fs.list_menu.header + 68u, sizeof(hdr)); assert(hdr == Z63_TEXT_EMPTY);
+            FxNativePage *rel = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &h);
+            assert(rel == list && list->surface == 7u && list->content == 9u && list->descriptor);
+            memcpy(&hdr, g_fs.list_menu.header + 68u, sizeof(hdr)); assert(hdr >= Z63_TEXT_M2_BASE);
+            check_back(rel, p); /* STAY + back_to_group returns to Retouch, not 0 */
+            g_destination = 0u; g_current = &g_core.page;
         }
         assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &owner, token, &cookie, 0, 0) == FX_OK);
         assert(!cookie && m->slots[0].visible && !m->slots[1].in_use && !m->slots[2].in_use);
@@ -1756,11 +1805,8 @@ static void test_pixel_reentry(void) {
         assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_PHOTO, photo, 2u) == 1u);
         assert(photo[0] == &m->slots[0] && !photo[0]->list_labels);
         assert(g_fs.projection.dynamic[0]->pixel_labels == labels);
-        uint32_t title;
-        memcpy(&title, g_fs.list_menu.header + 68u, sizeof(title));
-        assert(title == Z63_TEXT_EMPTY);
-        assert(!m->slots[2].list_labels && !m->list_slot_idx && !m->list_parent && !m->list_origin && !g_fs.list_built);
-        assert(invoke_select(list, 2u) && !m->slots[0].event_count && !m->slots[2].event_count);
+        assert(!m->slots[2].list_labels && !m->list_slot_idx && !m->list_parent && m->list_origin == p->identity);
+        assert(invoke_select(list, 0u) && !m->slots[0].event_count && !m->slots[2].event_count);
         g_current = &g_core.page;
         /* Simulate the loader rearming only after successful STOP. */
         g_port.deferred_slots = 1u;
