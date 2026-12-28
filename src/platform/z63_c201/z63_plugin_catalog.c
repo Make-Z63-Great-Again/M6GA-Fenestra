@@ -10,6 +10,8 @@
 #if defined(FX_CARD_PORT_INPUTS) && defined(FX_Z63_SHUTDOWN_CLEANUP)
 #include "z63_reclaim.h"
 #endif
+#pragma weak fx_z63_photo_tools_sdr_revoke
+extern void fx_z63_photo_tools_sdr_revoke(void);
 
 /* The card names a switch, never its persistent bit. Keep the existing FXGT positions.
  * Bit 41 selects the debug WLM only. Developer mode and write access remain volatile. */
@@ -325,6 +327,13 @@ uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
             _Atomic uint64_t *target = index != UINT32_MAX ? &fs->gate.next_mask : &fs->gate.enabled_mask;
             if (next) atomic_fetch_or(target, mask);
             else atomic_fetch_and(target, ~mask);
+            if (bit == 24u) { /* photo_tools feature id 21 / M3 FEATURE_GATE_ON read enabled_mask */
+                if (next) atomic_fetch_or(&fs->gate.enabled_mask, mask);
+                else {
+                    atomic_fetch_and(&fs->gate.enabled_mask, ~mask);
+                    if (fx_z63_photo_tools_sdr_revoke) fx_z63_photo_tools_sdr_revoke();
+                }
+            }
             atomic_store(&fs->gate.dirty, 1u);
         }
         if (index != UINT32_MAX) {

@@ -320,7 +320,6 @@ int fx_z63_photo_tools_record_busy(void)
 
 int fx_z63_photo_tools_admitted(void)
 {
-    fx_z63_photo_tools_sync_gate();
     return !fx_z63_pt_state.stop_pending && photo_feature_on(Z63_FEATURE_PHOTO_TOOLS) &&
            atomic_load_explicit(&fx_z63_pt_state.feature_on, memory_order_acquire) != 0u;
 }

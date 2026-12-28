@@ -489,9 +489,9 @@ static void test_photo_queues(void) {
     g_quality=ctx[0x294/4]=3u;
     assert(JPEG()==1u && rb_desc_ptr!=d);
     uint8_t session[0x398]={0}; uint16_t lv[12]={0};
-    session[0x380]=session[0x388]=1; lv[8]=1600u; lv[9]=1066u;
+    session[0x380]=session[0x388]=1; lv[8]=1600u; lv[9]=1066u; lv[10]=0u; lv[11]=0u;
     assert(fx_z63_photo_tools_routeb_lv_route((uintptr_t)session,(uintptr_t)lv)==1u);
-    assert(lv[8]==1600u && lv[9]==590u);
+    assert(lv[8]==1600u && lv[9]==590u && lv[10]==0u && lv[11]==238u);
     int32_t box[4]={256,900*256,6048*256,3200*256};
     assert(fx_z63_photo_tools_routeb_af_route(0,0,(uintptr_t)box,0,0)==7u);
     assert(box[0]==256 && box[1]==0 && box[2]==6048*256 && box[3]==2232*256);
