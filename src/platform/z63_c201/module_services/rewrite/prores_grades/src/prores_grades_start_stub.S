@@ -12,13 +12,17 @@
 .global rwpr_display_rate_gate
 .type rwpr_display_rate_gate, %function
 rwpr_display_rate_gate:
+    // The shared selector takes a descriptor in x0. Only kind 0 is 422.
+    ldr x16, 9f
+    ldr w17, [x0]
+    cbnz w17, 8f
     stp x29, x30, [sp, #-0x20]!
     mov x29, sp
-    ldr x16, 9f
     blr x16
     bl rwpr_display_rate
     ldp x29, x30, [sp], #0x20
     ret
+8:  br x16                  // ProRes RAW and N-RAW keep their own rates.
 .balign 8
 9:  .quad 0x40d22150
 .size rwpr_display_rate_gate, .-rwpr_display_rate_gate
