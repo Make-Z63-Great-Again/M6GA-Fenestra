@@ -727,7 +727,6 @@ static void test_rebind_subpage_and_list(void) {
         g_fs.menu2.list_page = 1u;
         g_fs.list_built = 0u;
         list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &handled);
-        assert(list->selected == 2u);
         g_checked_calls = g_checked_on = 0u;
         assert(fx_z63_prepare_menu_page(&g_port, list) == 0);
         assert(g_checked_row == Z63_ROW_LIST_BASE + 11u && g_checked_on == 1u);

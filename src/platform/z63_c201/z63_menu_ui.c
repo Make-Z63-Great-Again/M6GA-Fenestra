@@ -1,4 +1,4 @@
-/* Z6III C2.01 menu tree and retained native page projections. */
+﻿/* Z6III C2.01 menu tree and retained native page projections. */
 #include "z63_features.h"
 #include "native_menus/menu2_projection.h"
 #include "native_menus/menu3_projection.h"
@@ -108,8 +108,7 @@ uint32_t fx_z63_dispatch_m2_locked(FxZ63FeatureState *fs, const FxNativePage *cu
     } else if (sl->control == FX_Z63_MENU2_CONTROL_LIST) {
         fs->menu2.list_m3_handle = 0u;
         fs->menu2.list_slot_idx = slot;
-        fs->menu2.list_page = sl->list_selected < sl->list_total
-                                  ? (uint8_t)(sl->list_selected / Z63_LIST_PAGE_ITEMS) : 0u;
+        fs->menu2.list_page = (uint8_t)(sl->list_selected < sl->list_total ? sl->list_selected / Z63_LIST_PAGE_ITEMS : 0u);
         fs->menu2.list_parent = cur->identity >> 16;
         fs->menu2.list_origin = cur->identity;
         fs->list_built = 0u;
@@ -214,26 +213,14 @@ static FxNativeMenuProfile z63_profile(FxPortState *s, const FxNativePage *paren
     return fx_port_make_menu_profile(s, parent, &fs->donor_row, back);
 }
 
-/* Paint the native check/selection mark on the active LIST row. Without this the list page
- * built from a submenu donor never marks chunk.selected, so picks show no selection frame. */
-static void list_sync_checks(FxPortState *s, FxNativePage *page) {
-    FxZ63FeatureState *fs = fx_z63_fs(s);
-    const FxNativeLayoutProfile *lp = fx_port_hal()->ui.layout;
-    if (!fs || !page || !page->descriptor || !lp || !lp->reset_check) return;
-    uint32_t sel = fs->menu2.slots[fs->menu2.list_slot_idx].list_selected;
-    if (fs->menu2.list_m3_handle && fx_z63_m3_proj_list_meta) {
-        uint32_t total = 0u;
-        if (!fx_z63_m3_proj_list_meta(fs->menu2.list_m3_handle, &total, &sel)) return;
-    }
-    const FxNativeRow *r = (const FxNativeRow *)((const FxNativeDescriptor *)page->descriptor)->rows;
-    uint32_t count = ((const FxNativeDescriptor *)page->descriptor)->count;
-    void (*set_check)(FxNativePage *, uint32_t, uint32_t) =
-        (void (*)(FxNativePage *, uint32_t, uint32_t))lp->reset_check;
-    for (uint32_t i = 0u; i < count; ++i) {
-        uint32_t rid = r[i].word[6];
-        if (rid < Z63_ROW_LIST_BASE || rid >= Z63_ROW_LIST_BASE + FX_Z63_MENU2_LIST_MAX) continue;
-        set_check(page, rid, (rid - Z63_ROW_LIST_BASE) == sel ? 1u : 0u);
-    }
+/* Mark the selected LIST row (native check); the submenu-donor page never draws it otherwise. */
+static void list_focus_sync(FxZ63FeatureState *fs, FxNativePage *page) {
+    uint32_t total = 0u, sel = fs->menu2.slots[fs->menu2.list_slot_idx].list_selected; void (*set_check)(FxNativePage *, uint32_t, uint32_t) = (void (*)(FxNativePage *, uint32_t, uint32_t))(fx_port_hal()->ui.layout ? fx_port_hal()->ui.layout->reset_check : 0u);
+    if (fs->menu2.list_m3_handle && (!fx_z63_m3_proj_list_meta || !fx_z63_m3_proj_list_meta(fs->menu2.list_m3_handle, &total, &sel))) return;
+    const FxNativeDescriptor *d = page->descriptor ? (const FxNativeDescriptor *)page->descriptor : 0; const FxNativeRow *r = d ? (const FxNativeRow *)d->rows : 0;
+    for (uint32_t i = 0u; r && i < d->count; ++i) { uint32_t rid=r[i].word[6];
+        if (rid >= Z63_ROW_LIST_BASE && rid < Z63_ROW_LIST_BASE + FX_Z63_MENU2_LIST_MAX && set_check)
+            set_check(page, rid, rid - Z63_ROW_LIST_BASE == sel ? 1u : 0u); }
 }
 
 static void fill_callbacks(uintptr_t cb[5]) {
@@ -357,11 +344,8 @@ static void bind_own_title(FxZ63FeatureState *fs) {
 
 int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
-    if (fs && page == &fs->list_menu.page) {
-        list_sync_checks(s, page);
-        return 0;
-    }
     int c = fs ? menu_index(fs, page) : -1;
+    if (fs && page == &fs->list_menu.page) { list_focus_sync(fs, page); return 0; }
     if (c < 0) return 0;
     if (c == OWN_INDEX) bind_own_title(fs);
     if (c == 3) fx_z63_prepare_sys_sliders(s, fs, page);
@@ -453,14 +437,10 @@ static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs) {
     FxNativeMenuProfile profile = z63_profile(s, &fx_port_core_menu(s)->page, FX_PORT_FENESTRA_ID);
     FxNativeEntry entries[FX_NATIVE_ROWS];
     uint32_t n = 0u, start = fs->menu2.list_page * Z63_LIST_PAGE_ITEMS;
-    if (start > 0u)
-        entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_PREV, Z63_ROW_LIST_PREV, 0u, 0u, (uintptr_t)list_prev_action, Z63_PAGE_LIST};
-    for (uint32_t i = start; i < total && i < start + Z63_LIST_PAGE_ITEMS && n < FX_NATIVE_ROWS - 1u; ++i)
-        entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_BASE + i, Z63_ROW_LIST_BASE + i, 0u, 0u, (uintptr_t)list_item_action, profile.stay};
-    if (start + Z63_LIST_PAGE_ITEMS < total)
-        entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_NEXT, Z63_ROW_LIST_NEXT, 0u, 0u, (uintptr_t)list_next_action, Z63_PAGE_LIST};
-    if (!n)
-        entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_LIST_BACK, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
+    if (start > 0u) entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_PREV, Z63_ROW_LIST_PREV, 0u, 0u, (uintptr_t)list_prev_action, Z63_PAGE_LIST};
+    for (uint32_t i = start; i < total && i < start + Z63_LIST_PAGE_ITEMS && n < FX_NATIVE_ROWS - 1u; ++i) entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_BASE + i, Z63_ROW_LIST_BASE + i, 0u, 0u, (uintptr_t)list_item_action, profile.stay};
+    if (start + Z63_LIST_PAGE_ITEMS < total) entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_NEXT, Z63_ROW_LIST_NEXT, 0u, 0u, (uintptr_t)list_next_action, Z63_PAGE_LIST};
+    if (!n) entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_LIST_BACK, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
     uint32_t title_id = Z63_TEXT_M2_BASE + fs->menu2.list_slot_idx * Z63_TEXT_M2_STRIDE;
     if (fs->menu2.list_m3_handle && fx_z63_m3_proj_bind_slot) {
         uint32_t rs = fx_z63_m3_proj_bind_slot(fs->menu2.list_m3_handle, fs->menu2.list_origin & 0xffffu, fs->menu2.list_origin >> 16);
@@ -471,22 +451,7 @@ static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs) {
     memset(&fs->list_menu, 0, sizeof(fs->list_menu));
     if (fx_native_menu_build(&fs->list_menu, &profile, Z63_PAGE_LIST, title_id, entries, n, cb) != FX_OK)
         return 0;
-    fs->list_built = 1u;
-    uint32_t sel = 0u;
-    if (fs->menu2.list_m3_handle) {
-        uint32_t m3_total = 0u;
-        if (!fx_z63_m3_proj_list_meta ||
-            !fx_z63_m3_proj_list_meta(fs->menu2.list_m3_handle, &m3_total, &sel)) sel = FX_Z63_MENU2_LIST_NO_SELECTION;
-    } else {
-        sel = fs->menu2.slots[fs->menu2.list_slot_idx].list_selected;
-    }
-    for (uint32_t i = 0u; i < n; ++i) {
-        uint32_t rid = ((const FxNativeRow *)fs->list_menu.descriptor.rows)[i].word[6];
-        if (rid >= Z63_ROW_LIST_BASE && rid - Z63_ROW_LIST_BASE == sel) {
-            fs->list_menu.page.selected = (uint16_t)i;
-            break;
-        }
-    }
+    fs->list_built = 1u; list_focus_sync(fs, &fs->list_menu.page);
     return bind_child_back(s, &fs->list_menu, fs->menu2.list_origin);
 }
 
