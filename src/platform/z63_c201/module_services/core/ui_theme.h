@@ -15,6 +15,7 @@
 
 FxResult fx_theme_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a);
 void fx_theme_stop(void);
+void fx_theme_tick(void);
 
 /* ---- for the Port's places in the drawing code, all on the drawing tasks ---- */
 void fx_theme_before_icon(void);             /* an icon is about to be drawn: empties the cache of decoded icons after a change */
@@ -46,6 +47,7 @@ uint64_t fx_theme_now(uint32_t table);       /* the one its variable names now *
 void fx_theme_use(uint32_t table, uint64_t at);
 int fx_theme_colours_usual(void);            /* the camera draws with the kind of colours these tables have */
 uint32_t fx_theme_parts(void);               /* PORT_THEME_PART_... whose places are there; 0 without the one for icons */
+uint64_t fx_theme_ms(void);
 /* the memory when all of it is ordinary and readable, else 0 */
 const volatile uint8_t *fx_theme_memory(uint64_t at, uint64_t bytes);
 

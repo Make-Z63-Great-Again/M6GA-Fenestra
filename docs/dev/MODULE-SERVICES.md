@@ -42,6 +42,15 @@ picture a filled box `0x403310ec`, erasing `0x40336590`, tab tiles `0x4032c7a0`,
 Another camera needs its own platform file with the functions declared in `src/services/ui_theme.h` and its own
 theme files: a theme names icons, palette entries and screens of one firmware, and the service refuses the others.
 
+The optional `PORT_THEME_PART_MOTION` bit enables `PORT_THEME_MOTION` (13). Send one 144-byte
+`PortThemeMotion` after COLOURS and before COMMIT. Each of up to eight entries names a distinct
+ordinary palette slot already set in this transaction. The Port interpolates from the specified
+RGBA value to that slot's target over 16–3000 ms. Bit 0 selects smoothstep, bit 1 repeats a round
+trip. Existing service ticks update the active RAM palette. Visibility depends on native redraws.
+Revert, stop and replacement disarm the previous timeline. No new drawing route is installed.
+Menu text remains under `z63.menu` v3. Dedicated projected pages retain native event pointers
+while accepting title and help overrides on copied rows.
+
 `camera.exposure.highlight` v1 (`include/port_highlight_metering.h`; common part `src/services/highlight_metering.c`,
 Z6III part `module_services/highlight_metering.c`) uses three places, where the camera rescales the fine-tuning value of
 highlight-weighted metering: `0x40d82ddc` for the live metering, `0x40d88578` for the same table when a shot is released,

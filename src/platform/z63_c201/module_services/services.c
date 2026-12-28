@@ -1,4 +1,5 @@
 #include "services.h"
+#include "core/ui_theme.h"
 #include "port_abi/port_fn3.h"
 #include "display_scene.h"
 #include "rewrite_port.h"
@@ -10,8 +11,9 @@
 #include "../native_menus/ai_native_pages.h"
 #include <stdatomic.h>
 
-/* Reduced host builds omit the AF service. */
+/* Reduced host builds omit the AF or theme service. */
 #ifndef FX_FREESTANDING
+#pragma weak fx_theme_tick
 #pragma weak fx_z63_af_overlay_display
 #pragma weak fx_z63_af_overlay_tick
 #endif
@@ -161,6 +163,10 @@ void fx_z63_module_services_tick(void) {
     fx_z63_grid_tick();
     fx_z63_shutter_tick();
     fx_z63_gyro_tick();
+#ifndef FX_FREESTANDING
+    if (fx_theme_tick)
+#endif
+        fx_theme_tick();
 #if defined(FX_CARD_PORT_INPUTS) && __has_include("fn3_sites.h")
     fx_z63_fn3_tick();
 #endif
