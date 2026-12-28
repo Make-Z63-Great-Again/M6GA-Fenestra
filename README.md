@@ -79,7 +79,7 @@ python -B fenestra.py card-port --target z63-c201 --firmware <stock-image.bin> -
 - `host/`、`tools/`：离线主机工具、构建入口、读卡/受控写卡 devtools 与静态检查。
 - `skills/fenestra-devtools/SKILL.md`、`docs/fenestra-dev/CARD-IO-DEVTOOLS.md`：卡 IO devtools 操作说明与边界。
 - `tests/`：宿主回归、编译夹具与前像检查。
-- `docs/`：架构、模块开发、接口、调试桥与验证边界。
+- `docs/`：架构、模块开发、接口、调试桥、验证边界与 [Port ↔ 插件跨仓协同指南](docs/PLUGIN-PORT-COLLABORATION.md)。
 
 所有开发、构建和验证均在本地离线完成；不连接相机、不写实体卡、不启动 QEMU。
 
