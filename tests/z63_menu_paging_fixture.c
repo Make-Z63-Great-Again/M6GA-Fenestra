@@ -1,4 +1,4 @@
-﻿#include <assert.h>
+#include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1777,6 +1777,13 @@ static void test_pixel_reentry(void) {
         if (round % 2u) {
             assert(menu_call_as(&owner, token, FX_Z63_MENU2_UNREGISTER, &req, sizeof(req), &reply) == FX_OK);
             assert(!m->slots[2].in_use && !g_fs.list_built);
+            assert(m->list_origin == p->identity); /* Back target survives owner unload */
+            uint32_t hdr; memcpy(&hdr, g_fs.list_menu.header + 68u, sizeof(hdr)); assert(hdr == Z63_TEXT_EMPTY);
+            FxNativePage *rel = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &h);
+            assert(rel == list && list->surface == 7u && list->content == 9u && list->descriptor);
+            memcpy(&hdr, g_fs.list_menu.header + 68u, sizeof(hdr)); assert(hdr >= Z63_TEXT_M2_BASE);
+            check_back(rel, p); /* STAY + back_to_group returns to Retouch, not 0 */
+            g_destination = 0u; g_current = &g_core.page;
         }
         assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &owner, token, &cookie, 0, 0) == FX_OK);
         assert(!cookie && m->slots[0].visible && !m->slots[1].in_use && !m->slots[2].in_use);
@@ -1785,11 +1792,8 @@ static void test_pixel_reentry(void) {
         assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_PHOTO, photo, 2u) == 1u);
         assert(photo[0] == &m->slots[0] && !photo[0]->list_labels);
         assert(g_fs.projection.dynamic[0]->pixel_labels == labels);
-        uint32_t title;
-        memcpy(&title, g_fs.list_menu.header + 68u, sizeof(title));
-        assert(title == Z63_TEXT_EMPTY);
-        assert(!m->slots[2].list_labels && !m->list_slot_idx && !m->list_parent && !m->list_origin && !g_fs.list_built);
-        assert(invoke_select(list, 2u) && !m->slots[0].event_count && !m->slots[2].event_count);
+        assert(!m->slots[2].list_labels && !m->list_slot_idx && !m->list_parent && m->list_origin == p->identity);
+        assert(invoke_select(list, 0u) && !m->slots[0].event_count && !m->slots[2].event_count);
         g_current = &g_core.page;
         /* Simulate the loader rearming only after successful STOP. */
         g_port.deferred_slots = 1u;

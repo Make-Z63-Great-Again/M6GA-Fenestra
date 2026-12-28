@@ -448,9 +448,9 @@ static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs) {
     }
     uintptr_t cb[5];
     fill_callbacks(cb);
-    memset(&fs->list_menu, 0, sizeof(fs->list_menu));
-    if (fx_native_menu_build(&fs->list_menu, &profile, Z63_PAGE_LIST, title_id, entries, n, cb) != FX_OK)
-        return 0;
+    uintptr_t surf = fs->list_menu.page.surface, cont = fs->list_menu.page.content; fs->list_menu.page.identity = 0u;
+    if (fx_native_menu_build(&fs->list_menu, &profile, Z63_PAGE_LIST, title_id, entries, n, cb) != FX_OK) return 0;
+    fs->list_menu.page.surface = surf; fs->list_menu.page.content = cont;
     fs->list_built = 1u; list_focus_sync(fs, &fs->list_menu.page);
     return bind_child_back(s, &fs->list_menu, fs->menu2.list_origin);
 }
