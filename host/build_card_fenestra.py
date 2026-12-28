@@ -714,6 +714,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         parse_port_version(port_version)
         port_defines.append(f'FX_PORT_VERSION_STR={json.dumps(port_version)}')
     core, payload = read_core(core_dir.resolve(strict=True))
+    if target == 'z63-c201' and 'fx_core_boot_timing' in core['exports']:
+        port_defines.append('FX_CORE_BOOT_TIMING=1')
     out = new_output(destination, overwrite=overwrite)
     # Use the loader's exact original dispatch preimage and verified native ABI.
     site, _ = native_inputs(target, profile, original, out)

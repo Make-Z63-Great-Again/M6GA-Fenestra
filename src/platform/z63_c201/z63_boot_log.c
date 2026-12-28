@@ -1,6 +1,10 @@
 /* Published by the loader task after activation, never by Sysc or a menu callback. */
 #include "z63_features.h"
 #include "fenestra_memory.h"
+#include "fenestra_boot_control.h"
+#include "fenestra_core_port.h"
+#include "fenestra_exec.h"
+#include "../../native_translation_impl.h"
 
 extern int fx_z63_app_ready(void);
 extern int fx_card_port_boot_aborted(void);
@@ -23,6 +27,70 @@ static void reason(Text *t, const char *key, uint32_t code) {
 }
 static uint32_t ms(uint64_t ticks, uint64_t hz) {
     return hz ? (uint32_t)(ticks / hz * 1000u + ticks % hz * 1000u / hz) : 0u;
+}
+/* Several different Loader binaries advertise the same version. Only read
+ * the two code pages after settlement, excluding the mutable control page. */
+static void loader_identity(Text *t) {
+    char drive[] = {fx_port_active_drive(), 0};
+    put(t, "\r\nboot_drive="); put(t, drive);
+    put(t, " loader=");
+#ifdef FX_CORE_PORT_DYNAMIC_DRIVE
+    extern uint32_t fx_core_loader_version(void);
+    uint32_t version = fx_core_loader_version();
+    if (version) {
+        char label[32];
+        fx_port_version_format(version, label, sizeof(label));
+        put(t, label);
+    } else
+#endif
+    put(t, "unknown");
+    put(t, " loader_crc32=");
+    enum { base = FX_CARD_PAYLOAD_ADDRESS + FX_CARD_PAYLOAD_CAPACITY };
+    _Static_assert(FX_BOOT_CONTROL_ADDRESS - base == 2 * FX_BOOT_PAGE, "C2.01 Loader window");
+    for (uintptr_t va = base; va < FX_BOOT_CONTROL_ADDRESS; va += FX_BOOT_PAGE) {
+        uint64_t par = fx_translation_probe(va, FX_TRANSLATE_EL1_READ);
+        uint64_t pa = par & FX_EXEC_PA_MASK;
+        if ((par & 1u) || (par >> 56) != 255u ||
+            (pa != va && !(pa >= FX_PORT_DDR_MIN && pa < FX_PORT_DDR_MAX))) {
+            put(t, "unavailable");
+            return;
+        }
+    }
+    field(t, "", ~fx_card_payload_crc32_step(UINT32_MAX, (const void *)base, FX_BOOT_CONTROL_ADDRESS - base));
+}
+static void core_timings(Text *t, const FxPortState *s, uint64_t hz) {
+    if (s->warm_count) { put(t, "\r\ncore_port_timing=warm"); return; }
+    loader_identity(t);
+#ifdef FX_CORE_BOOT_TIMING
+    FxCoreBootTiming c;
+    if (hz && fx_core_boot_timing(&c) && c.entry && c.entry <= s->loader_start &&
+        c.to_install <= s->loader_start - c.entry && c.file <= c.to_install) {
+        field(t, "\r\ncore_entry_uptime_ms=", ms(c.entry, hz));
+        field(t, " core_to_install_ms=", ms(c.to_install, hz));
+        field(t, " core_image_bytes=", c.image_bytes);
+        reason(t, " core_port_rc=", c.result);
+        field(t, "\r\ncore_port_file_ms=", ms(c.file, hz));
+        field(t, " core_port_before_open_ms=", ms(c.before_open, hz));
+        field(t, " core_port_open_ms=", ms(c.open, hz));
+        field(t, " core_port_read_ms=", ms(c.read, hz));
+        field(t, " core_port_read_max_ms=", ms(c.read_max, hz));
+        field(t, " core_port_close_ms=", ms(c.close, hz));
+        uint64_t known = c.before_open + c.open + c.read + c.close;
+        field(t, " core_port_file_other_ms=", ms(c.file > known ? c.file - known : 0u, hz));
+        field(t, "\r\ncore_port_read_calls=", c.read_calls);
+        field(t, " core_port_bytes=", c.file_bytes);
+        field(t, " port_crc32=", c.port_crc32);
+        field(t, "\r\ncore_port_validate_ms=", ms(c.validate, hz));
+        field(t, " core_port_memory_ms=", ms(c.memory, hz));
+        field(t, " core_port_relocate_ms=", ms(c.relocate, hz));
+        field(t, " core_port_imports_ms=", ms(c.imports, hz));
+        field(t, " core_port_protect_ms=", ms(c.protect, hz));
+        field(t, " core_port_runtime_ms=", ms(c.runtime, hz));
+        return;
+    }
+#endif
+    (void)hz;
+    put(t, "\r\ncore_port_timing=unavailable");
 }
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
 static void pre_load_timings(Text *t, const FxPortState *s, const FxZ63BootLog *log, uint64_t hz) {
@@ -116,6 +184,7 @@ static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz)
     field(t, " publish_ms=", ms(log->font_publish, hz));
     field(t, " font_verify_ms=", ms(log->font_verify, hz));
     field(t, " font_ready_after_loader_ms=", ms(log->font_ready, hz));
+    core_timings(t, s, hz);
 }
 static void diagnostics(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
     FxStartupService *st = fx_port_core_startup(s);

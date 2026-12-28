@@ -13,9 +13,22 @@ DRIVER = r'''
 #include <string.h>
 #include "z63_features.h"
 #include "card_port_timing.h"
+#include "fenestra_core_port.h"
 _Atomic uint32_t fx_port_media_lost;
 static FxZ63InstallTiming early = {2000, 2020, 2100, 2160, 2200};
 static unsigned reads, unavailable;
+#ifdef FX_CORE_PORT_DYNAMIC_DRIVE
+char fx_core_boot_drive(void) { return 'B'; }
+uint32_t fx_core_loader_version(void) { return FX_LOADER_VERSION_PACK(0,1,7,0); }
+#endif
+#ifdef FX_CORE_BOOT_TIMING
+int fx_core_boot_timing(FxCoreBootTiming *out) {
+    *out = (FxCoreBootTiming){.entry=1200, .to_install=800, .file=660, .before_open=10,
+        .open=600, .read=34, .read_max=18, .close=4, .read_calls=3, .file_bytes=120000,
+        .port_crc32=42, .validate=80, .memory=36, .protect=20, .image_bytes=300000};
+    return !unavailable;
+}
+#endif
 const FxZ63InstallTiming *fx_z63_install_timing(uint64_t start) {
     assert(start == 2400); ++reads; return unavailable ? 0 : &early;
 }
@@ -78,6 +91,19 @@ int main(void) {
     tick(); tick(); assert(closes==4 && fs.boot_log.written==7);
     assert(strstr(logs[0],"source=BOOTPKG.BIN") && strstr(logs[0],"bootpkg_bytes=146748"));
     assert(strstr(logs[0],"loader_start_uptime_ms=") && strstr(logs[0]," worker_start_ms="));
+#ifdef FX_CORE_PORT_DYNAMIC_DRIVE
+    assert(strstr(logs[0],"boot_drive=B loader=v0.1.7 loader_crc32=unavailable"));
+#endif
+#ifdef FX_CORE_BOOT_TIMING
+    assert(strstr(logs[0],"core_entry_uptime_ms=600 core_to_install_ms=400"));
+    assert(strstr(logs[0],"core_port_open_ms=300 core_port_read_ms=17 core_port_read_max_ms=9"));
+    assert(strstr(logs[0],"core_port_read_calls=3 core_port_bytes=120000 port_crc32=42"));
+    assert(strstr(logs[0],"core_port_file_other_ms=6"));
+    assert(strstr(logs[0],"core_port_validate_ms=40 core_port_memory_ms=18"));
+#else
+    assert(strstr(logs[0],"core_port_timing=unavailable"));
+#endif
+    assert(!strstr(logs[1],"core_entry_") && !strstr(logs[2],"core_entry_"));
     assert(strstr(logs[0],"\r\npre_task_ms=10 pre_card_ready_ms=15 pre_gate_ms=25 "
                          "pre_slot0_ms=10 pre_slot0_attempts=1 pre_slot1_ms=20 "
                          "pre_slot1_attempts=2 pre_other_ms=20\r\n"));
@@ -99,11 +125,13 @@ int main(void) {
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.warm_count=1; state.static_gates=0; state.bootpkg_result=FX_EMPTY;
     tick(); assert(closes==7 && strstr(logs[2],"warm cycle=1") && strstr(logs[2],"source=directory"));
     assert(reads==1 && strstr(logs[0],"\r\nearly=warm\r\n") && !strstr(logs[0],"claim_ms="));
+    assert(strstr(logs[0],"core_port_timing=warm") && !strstr(logs[0],"core_entry_"));
     state.guard_ticks=0; state.boot_timing.slot_ticks[0]=300;
     state.warm_count=0; unavailable=1;
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.bootpkg_result=FX_CLOSE;
     tick(); assert(strstr(logs[0],"source=aborted package_rc=11/close"));
     assert(strstr(logs[0],"\r\nearly=unavailable\r\n") && !strstr(logs[0],"attach_to_loader_ms="));
+    assert(strstr(logs[0],"core_port_timing=unavailable") && !strstr(logs[0],"core_port_open_ms="));
     assert(strstr(logs[0]," pre_other_ms=0\r\n") && strstr(logs[0]," nvm_other_ms=0\r\n"));
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.static_gates=1; state.bootpkg_result=FX_INTEGRITY;
     tick(); assert(strstr(logs[0],"source=aborted package_rc=10/integrity"));
@@ -126,7 +154,11 @@ class BootLogTests(unittest.TestCase):
             (d / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf8')
             (d / 'case.c').write_text(DRIVER, encoding='ascii')
             exe = d / 'case.exe'
-            subprocess.run([cc, '-std=c11', f'-I{d}', '-I.', '-Iinclude', '-Isrc', '-Isrc/platform/common',
-                            '-Isrc/platform/z63_c201', '-DFX_Z63_SHUTDOWN_CLEANUP=1', str(d / 'case.c'),
-                            'src/memory.c', '-o', str(exe)], cwd=ROOT, check=True, timeout=60)
-            subprocess.run([exe], check=True, timeout=10)
+            dynamic = ['-DFX_CORE_PORT_DYNAMIC_DRIVE=1']
+            for flags in ([], dynamic, [*dynamic, '-DFX_CORE_BOOT_TIMING=1']):
+                with self.subTest(flags=flags):
+                    subprocess.run([cc, '-std=c11', *flags, f'-I{d}', '-I.', '-Iinclude', '-Isrc',
+                                    '-Isrc/platform/common', '-Isrc/platform/z63_c201', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
+                                    str(d / 'case.c'), 'src/memory.c', 'src/card_payload.c', '-o', str(exe)],
+                                   cwd=ROOT, check=True, timeout=60)
+                    subprocess.run([exe], check=True, timeout=10)

@@ -58,7 +58,18 @@ C2.01 的 `LOADTIME.TXT` 中，`install_uptime_ms` 是进入 Port 安装时的�
 
 `root_reads` 统计该查找向原厂扇区读取函数提交的请求数，`root_sectors` 是请求扇区总数（含预读），`root_hits` 是由预读缓冲区满足的后续请求数。其中 `root_views` 记录原厂父目录循环直接读取预读缓冲区的次数，每次省去 512 字节复制。含有效文件主条目或目录结束标记的扇区仍交给原厂缓存处理。这些计数均不包括 Core 加载 Port、叶子文件或插件数据读取。
 
-`load_finish_after_loader_ms` 记录装载结束时刻，`font_ready_after_loader_ms` 记录字体就绪时刻，均从 Loader 启动起算。`report_after_load_ms` 包含装载结束至报告取时之间的其他工作和延迟。不能将 `report_after_loader_ms` 当成插件就绪耗时。
+## 冷启动分段计时
+
+`LOADTIME.TXT` 中的 `loader_start_uptime_ms` 取自创建插件任务之前。将它分别加上 `load_finish_after_loader_ms`、`font_ready_after_loader_ms`，可估算装载结束和字体就绪的系统时刻。`report_after_load_ms` 含装载结束至报告取时之间的其他工作和延迟。不能将 `report_after_loader_ms` 当成插件就绪耗时。
+
+诊断版冷启时先看 `boot_drive`、`loader`、`loader_crc32` 和 `port_crc32`。同一版本号可对应多个构建。Loader 标识为两页代码窗口的十进制 CRC32，离线对照时将构建产物 `bootstrap.bin` 尾部补零至 8192 字节。窗口无法安全读取时标记 `unavailable`。Port 标识取自已验证的文件头。两者仅供分组，不能用于认证。
+
+`core_entry_uptime_ms` 包含原厂启动和 EG Loader 交接前的全部时间，无法单独给出 EG 耗时。加上 `core_to_install_ms` 应接近 `install_uptime_ms`，毫秒取整可能产生偏差。下列字段均在 `core_to_install_ms` 内，不能重复累加。
+
+- `core_port_file_ms` 从 Core 入口计至 Port 文件关闭并交给校验。它包含首次打开前的准备、打开、读取、关闭和其余时间。`core_port_read_max_ms` 是单次读取的最大值，`core_port_read_calls` 统计 Core 请求（含 EOF），底层可能拆分。
+- `core_port_validate_ms`、`memory`、`relocate`、`imports`、`protect`、`runtime` 各项分别记录校验、内存分配与复制、重定位、导入解析、内存保护及运行时初始化。
+
+诊断版 `BOOT.BIN` 和 Port 必须成对更新、成对回退。直接将诊断 Port 配给缺少计时导出的旧 Core 会在导入解析时失败。使用旧 Core 重新构建的 Port 会记录 `core_port_timing=unavailable`。热恢复记录 `core_port_timing=warm`，不沿用冷启数据。报告仍在原有延迟写入时机生成，启动未到达报告阶段时无法取得这组数据。
 
 ## 增量编译
 
