@@ -97,3 +97,20 @@ A5 已有 `z63.file` 目录枚举、姿态共享读取、陀螺仪片段元数�
 - 物理 Fn1/Fn2/DISP 按键：现有 `0x40d2b658` 已被私有解析证实是曝光/传感器参数块分发，不是按键报告；物理键位表引用未闭合。Fn 上下文菜单触发继续走 `camera.controls.fn3` 和 menu v3 键上下文，远程键注入已有调试桥入口。
 - 标为“曝光开始/结束”的站点：CSEQ 到传感器曝光的逐段语义未在解析文档闭合，本批只发布可证明的 `SHUTTER_KEY`（合并键级别）、`PHOTO_REQ`（拍摄请求受理返回码）与 `PRECAP`（预拍提交返回码）。
 - 全系统最后文件关闭：`close_core` 包装点 `0x402e6268` 只覆盖本地卡服务封装层，直接调底层核心关闭的路径不经过它，已在 `camera.events` 文档明确标注，不夸大为全系统语义。
+
+## 2026-12-28 第三批落地记录（port-hooks-20261228）
+
+第三批目标是让后续插件在不改 Port 的前提下获得更多已闭合的只读观察与策略能力，仍不改 Core/SDK ABI、不新增 Core 绑定名。本批共新增 5 条路由（`camera.events` 净增 4 条，H.265 显示码率 1 条），总路由从 349 增至 354。
+
+- **普通可移植服务白名单 9 → 18 项**：新增 `camera.power.status`、`camera.exposure.highlight`、`camera.af.prefer`、`camera.video.quality`、`camera.photo.log`、`camera.audio.capture_filter`、`camera.display.grid`、`camera.video.desqueeze`、`camera.system.language`。新增项均满足单租约或 detach/stop 恢复语义（`capture_filter` 校验极点单位圆并在 detach/panic 清零系数；`display.grid` 与 `desqueeze` 在 stop 时清窗恢复；`language` 恢复原 RAM locale）。`Z63_PORTABLE_BINDINGS` 变化会改变 `FxZ63FeatureState` 内偏移，构建后必须重算 `offsets.s`。
+  - 审计后**未放行**的普通白名单候选：`camera.audio.record`（统计跨租约残留）、`camera.af.subjects`（原始固件记录指针未完整审计）、`camera.photo.finish`（复制等待边界未闭合）、`camera.motion.gyro`（需要普通插件不具备的 `FX_SDK_FILES` 能力）、`camera.photo.pixel_shift`（涉及卡目录扫描与文件创建）、ProRes 档位（见下）、`camera.debug.control` / `camera.card.open` / `debug_bridge`（特权或调试面）。
+- **`camera.events` v1 新增事件与只读查询**（站点挂在现有服务下，不增加合并绑定名）：
+  - `OSD`（kind 22）：挂在 `0x4074bac0` / `0x4074c3b4` 两个 `BL` 调用点（原厂 OSD 开启 `0x40e44aac`、关闭 `0x40e44b74`）返回后，读取 OSD ready 字节 `0xA03AB9788` 发布。语义是 OSD 模块 ready 标志，不是某个图层像素已上屏的证明。
+  - `GESTURE`（kind 23）：挂在触摸事件转发入口 `0x40d2c71c`（原指令 `cbnz w0, #0x40d2c7b4`，`w0!=0` 时原厂直接返回 0）。`key = x | (y << 16)`，`value` 打包 `active`（b0..7）、`gesture`（b8..15，≤11）与 `dir`（b16..23）。不解码完整 64 字节手势负载。
+  - `LENS_OP`（kind 24）：挂在镜头命令分发入口 `0x40f8d514`（补做被替换的 `str x30, [sp, #-0x20]!`）。`key = op`（≤0x16），`value` 为 payload 首个 u32（不可读或 NULL 为 0）。各 op 的 payload 布局未统一解码。
+  - 只读命令 `SETTING_GET`（2）：通过 4 字节 `q->data` 传 DSID key（因为 `module_services/services.c` 统一拒绝 `arg[3]!=0`），限制 `0 < key < 0x10000000`，核对 getter 调用点前像后调原厂 DSID getter `0x410df0bc(key)`。`DISPLAY_GET`（3）返回 16 B `FxZ63CameraDisplay {view, evf_selected, osd_ready, disp_state}`。
+- **H.265 剩余录制时间显示码率同步**：只在剩余时间显示链唯一调用点 `0x40D07664`（`bl 0x40D08C50`）挂包装器，按当前生效的 H.265 百分比缩放选中格式对应的精确表行码率。反算路径（`0x40D076F8`）、定时估算（`0x40D077FC`）和容量缓冲分配均不改。
+  - **硬停止链未改，也刻意不碰**：硬停止走 `0x40D245E0 -> 0x40D25034` 读固定毫秒上限，与该码率表无关。因此降码率时**显示剩余时间会变长，实际原厂硬停止时长不变**。显示剩余时间与硬停止上限的差异已在 `docs/dev/MODULE-SERVICES.md` 明确记录。
+  - **ProRes 不做显示缩放**：ProRes 单段硬停止仍按 HQ 码率时长停止，仅缩放显示会误导用户“能录更久、实际提前停”，故 `RWPR_FACT_RATE_USE_VERIFIED` 保持 0。
+
+容量更新：354 条路由映射 191 个代码页（别名窗口硬上限 496 页），撤销表 `Z63_PAGE_UNDO_MAX` 512 足够；剩余瓶颈仍是每个新站点的前像/寄存器语义闭合与实时路径开销审计。
