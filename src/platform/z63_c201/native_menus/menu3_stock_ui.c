@@ -24,7 +24,14 @@ extern int fx_z63_app_ready(void);
 #endif
 
 #define M3_RADIO_EV_SLOTS 8u
+#define M3_BADGE_SAVE_SLOTS 8u
 #define M3_STOCK_DYNAMIC_SLOT_MAX 0x12bu
+
+typedef struct {
+    uint32_t in_use, group, page_id, row_id, orig_src, orig_id, orig_align;
+} M3SavedBadge;
+
+static M3SavedBadge s_badge_saved[M3_BADGE_SAVE_SLOTS];
 
 typedef struct {
     uint32_t in_use, group, page_id;
@@ -260,6 +267,56 @@ void fx_z63_m3_proj_apply_mutex_marks(FxNativePage *page, uint32_t group,
     }
 }
 
+static M3SavedBadge *find_saved_badge(uint32_t g, uint32_t p, uint32_t rid) {
+    for (uint32_t i = 0u; i < M3_BADGE_SAVE_SLOTS; ++i)
+        if (s_badge_saved[i].in_use && s_badge_saved[i].group == g &&
+            s_badge_saved[i].page_id == p && s_badge_saved[i].row_id == rid)
+            return &s_badge_saved[i];
+    return 0;
+}
+
+static void save_badge_orig(uint32_t g, uint32_t p, uint32_t rid,
+                            uint32_t orig_src, uint32_t orig_id, uint32_t orig_align) {
+    M3SavedBadge *sv = find_saved_badge(g, p, rid);
+    if (sv) return;
+    for (uint32_t i = 0u; i < M3_BADGE_SAVE_SLOTS; ++i) {
+        if (s_badge_saved[i].in_use) continue;
+        s_badge_saved[i] = (M3SavedBadge){1u, g, p, rid, orig_src, orig_id, orig_align};
+        return;
+    }
+}
+
+static void restore_badge_widget(const FxPortHal *hal, FxNativePage *page,
+                                 uint32_t group, uint32_t page_id, uint32_t row_id) {
+    M3SavedBadge *sv = find_saved_badge(group, page_id, row_id);
+    if (!sv) return;
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    const FxNativeTextProfile *tp = hal ? hal->ui.text : 0;
+    void *page_rows = page ? fx_native_page_rows(page) : 0;
+    if (tp && tp->row_lookup && tp->value_lookup && fx_native_ram_contains(page_rows, 0xd8u, 8u)) {
+        void *row = ((void *(*)(uint32_t, void *))tp->row_lookup)(row_id, page_rows);
+        if (fx_native_ram_contains(row, tp->row_bytes, 8u)) {
+            void *val = ((void *(*)(void *, uint32_t))tp->value_lookup)(row, tp->value_child);
+            if (fx_native_ram_contains(val, tp->value_bytes, 8u)) {
+                const uint32_t *vw = (const uint32_t *)val;
+                if (vw[3] != sv->orig_src) {
+                    ((void (*)(void *))(uintptr_t)Z63_VN_STOCK_WIDGET_RESET)(val);
+                    ((void (*)(void *, uint32_t, uint32_t))(uintptr_t)Z63_VN_STOCK_WIDGET_SET)(
+                        val, sv->orig_src, sv->orig_id);
+                    if (tp->set_alignment)
+                        ((void (*)(void *, uint32_t))tp->set_alignment)(val, sv->orig_align);
+                    if ((uintptr_t)FX_PORT_GUI_MARK_DIRTY)
+                        FX_PORT_FN(FX_PORT_GUI_MARK_DIRTY, void (*)(void *, uint32_t))(row, 1u);
+                }
+            }
+        }
+    }
+#else
+    (void)hal; (void)page;
+#endif
+    sv->in_use = 0u;
+}
+
 static void apply_stock_value_badge(const FxPortHal *hal, FxNativePage *page,
                                     uint32_t group, uint32_t page_id, uint32_t row_id,
                                     const uint16_t badge[FX_Z63_MENU3_LIST_LABEL_UTF16]) {
@@ -286,7 +343,7 @@ static void apply_stock_value_badge(const FxPortHal *hal, FxNativePage *page,
         ascii[n] = '\0';
         if (!n) return;
         ((void (*)(const char *, uint32_t, uint32_t))(uintptr_t)Z63_VN_STOCK_TEXT_STORE)(
-            ascii, slot, n);
+            ascii, slot, Z63_VN_BADGE_TEXT_SLOT);
         ((void (*)(void *, uint32_t, uint32_t))tp->set_text)(val, slot, 3u);
         if ((uintptr_t)FX_PORT_GUI_MARK_DIRTY)
             FX_PORT_FN(FX_PORT_GUI_MARK_DIRTY, void (*)(void *, uint32_t))(row, 1u);
@@ -299,10 +356,32 @@ static void apply_stock_value_badge(const FxPortHal *hal, FxNativePage *page,
             if ((uintptr_t)FX_PORT_GUI_MARK_DIRTY)
                 FX_PORT_FN(FX_PORT_GUI_MARK_DIRTY, void (*)(void *, uint32_t))(row, 1u);
         }
+    } else if (src == 1u && tp->release_text) {
+        uint32_t rs = fx_z63_m3_proj_bind_badge_slot(group, page_id, row_id);
+        if (rs < Z63_M3_RENDER_SLOTS) {
+            uint32_t tid = Z63_TEXT_M3_BASE + rs * Z63_TEXT_M3_STRIDE;
+            save_badge_orig(group, page_id, row_id, src, slot, vw[6]);
+            ((void (*)(void *))(uintptr_t)Z63_VN_STOCK_WIDGET_RESET)(val);
+            ((void (*)(void *))(uintptr_t)Z63_VN_STOCK_WIDGET_DIRTY)(val);
+            ((void (*)(void *, uint32_t, uint32_t))tp->set_text)(val, tid, 2u);
+            if (tp->set_alignment)
+                ((void (*)(void *, uint32_t))tp->set_alignment)(val, 2u);
+            (void)((uint32_t (*)(void *))tp->release_text)(val);
+            if ((uintptr_t)FX_PORT_GUI_MARK_DIRTY)
+                FX_PORT_FN(FX_PORT_GUI_MARK_DIRTY, void (*)(void *, uint32_t))(row, 1u);
+        }
     }
 #else
     (void)hal; (void)page; (void)group; (void)page_id; (void)row_id; (void)badge;
 #endif
+}
+
+void fx_z63_m3_proj_restore_stock_badges(FxNativePage *page, uint32_t group, uint32_t page_id) {
+    const FxPortHal *hal = fx_port_hal();
+    for (uint32_t i = 0u; i < M3_BADGE_SAVE_SLOTS; ++i)
+        if (s_badge_saved[i].in_use && s_badge_saved[i].group == group &&
+            s_badge_saved[i].page_id == page_id)
+            restore_badge_widget(hal, page, group, page_id, s_badge_saved[i].row_id);
 }
 
 int fx_z63_m3_proj_has_stock_decor(FxNativePage *page, uint32_t group, uint32_t page_id) {
@@ -346,5 +425,7 @@ void fx_z63_m3_proj_apply_stock_state(FxNativePage *page, uint32_t group, uint32
         if (fx_z63_menu3_lookup_badge &&
             fx_z63_menu3_lookup_badge(group, page_id, row_id, badge) && badge[0])
             apply_stock_value_badge(hal, page, group, page_id, row_id, badge);
+        else
+            restore_badge_widget(hal, page, group, page_id, row_id);
     }
 }

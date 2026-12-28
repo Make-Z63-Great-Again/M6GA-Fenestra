@@ -33,6 +33,7 @@ FXI_VN_HIDDEN int fxi_vn_stock_pair(const FxZ63VideoNativeCallbacks *cbs,
                                     uint32_t k0, uint32_t v0, uint32_t k1, uint32_t v1);
 FXI_VN_HIDDEN uint32_t fxi_vn_stock_parent(void);
 FXI_VN_HIDDEN void fxi_vn_stock_row_state(uintptr_t page, uint32_t row, uint32_t disabled);
+FXI_VN_HIDDEN void fxi_vn_sync_tone_extra(FxNativePage *p);
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_mark(FxNativePage *p, uint32_t id, uint32_t on);
 FXI_VN_HIDDEN void fxi_vn_stock_help(FxNativePage *p, uint32_t text_id, int tone);
 FXI_VN_HIDDEN void fxi_vn_stock_move_sound(void);

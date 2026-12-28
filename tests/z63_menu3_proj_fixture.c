@@ -229,11 +229,13 @@ int main(void) {
     g_rows_116[2].word[6] = 0x3184u; /* N-RAW A */
     g_rows_116[3].word[6] = 0x31e1u; /* pre-built R3D NE */
     init_page(&g_stock_116, &g_desc_116, g_rows_116, g_evs_116, 0x116u, 4u);
+    g_desc_116.flags = 0x80001008u;
 
     g_rows_117[0].word[6] = 0x30fcu;
     g_rows_117[1].word[6] = 0x30ffu;
     g_rows_117[2].word[6] = 11826u;
     init_page(&g_stock_117, &g_desc_117, g_rows_117, g_evs_117, 0x117u, 3u);
+    g_desc_117.flags = 0x80001008u;
 
     g_rows_2d[0].word[6] = 0x1001u;
     g_rows_2d[1].word[6] = 0x1002u;
@@ -439,7 +441,19 @@ int main(void) {
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_LIST_PICK && ev.value == 8u);
 
-    /* 5. parent_row visibility & click gating on retained 0x117 */
+    /* 5. parent_row visibility & click gating on retained 0x117 + modal flag check */
+    {
+        FxNativeDescriptor fd = {0};
+        FxNativePage fp = {.descriptor = (uintptr_t)&fd, .surface = 0x1111u, .content = 0x2222u};
+        fd.flags = 0x80000008u;
+        assert(fx_native_page_modal(&fp) == 1 && fx_native_page_rows(&fp) == (void *)0x1111u);
+        fd.flags = 0x80001108u;
+        assert(fx_native_page_modal(&fp) == 1 && fx_native_page_rows(&fp) == (void *)0x1111u);
+        fd.flags = 0x80001008u;
+        assert(fx_native_page_modal(&fp) == 0 && fx_native_page_rows(&fp) == (void *)0x2222u);
+        fd.flags = 0x80001003u;
+        assert(fx_native_page_modal(&fp) == 0 && fx_native_page_rows(&fp) == (void *)0x2222u);
+    }
     FxZ63Menu3Insert pcond = {
         .size = sizeof(pcond), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x117u,
         .anchor_row_id = 0x30ffu, .position = FX_Z63_M3_POS_AFTER, .control = 2u,
@@ -447,23 +461,56 @@ int main(void) {
         .cond = {{FX_Z63_M3_COND_PARENT_ROW_EQ, 0u, 0u, 0x31bau}},
     };
     assert(call_m3(TOK, FX_Z63_MENU3_INSERT_ROW, &pcond, sizeof(pcond), &rep) == FX_OK);
+    FxZ63Menu3Insert psub = {
+        .size = sizeof(psub), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x117u,
+        .anchor_row_id = 0x30ffu, .position = FX_Z63_M3_POS_AFTER, .control = 5u, .order = 30,
+        .id = "p.sub", .cond = {{FX_Z63_M3_COND_PARENT_ROW_EQ, 0u, 0u, 0x31bau}},
+    };
+    assert(call_m3(TOK, FX_Z63_MENU3_INSERT_ROW, &psub, sizeof(psub), &rep) == FX_OK);
     g_current = p116; p116->selected = 0u; /* 0x31b9 */
     FxNativePage *p117a = fx_z63_project_menu_page(&g_port, 2u, 0x117u);
-    assert(p117a && ((const FxNativeDescriptor *)p117a->descriptor)->count == 4u);
-    uint32_t pc_rid = ((const FxNativeRow *)((const FxNativeDescriptor *)p117a->descriptor)->rows)[2].word[6];
-    int pc_en = 1;
+    assert(p117a && ((const FxNativeDescriptor *)p117a->descriptor)->count == 5u);
+    p117a->surface = 0x3333u; p117a->content = 0x4444u;
+    assert(fx_native_page_modal(p117a) == 0 && fx_native_page_rows(p117a) == (void *)0x4444u);
+    p117a->surface = 0u; p117a->content = 0u;
+    uint32_t ps_rid = ((const FxNativeRow *)((const FxNativeDescriptor *)p117a->descriptor)->rows)[2].word[6];
+    uint32_t pc_rid = ((const FxNativeRow *)((const FxNativeDescriptor *)p117a->descriptor)->rows)[3].word[6];
+    int pc_en = 1, ps_en = 1;
     assert(fx_z63_m3_proj_enabled(pc_rid, &pc_en) == 0 && pc_en == 0);
+    assert(fx_z63_m3_proj_enabled(ps_rid, &ps_en) == 0 && ps_en == 0);
     g_current = p117a;
     assert(fx_z63_m3_proj_action(pc_rid) == 0);
+    assert(fx_z63_m3_proj_action(ps_rid) == 0);
     g_current = p116; p116->selected = 2u; /* 0x31ba */
     FxNativePage *p117b = fx_z63_project_menu_page(&g_port, 2u, 0x117u);
-    assert(p117b == p117a && ((const FxNativeDescriptor *)p117b->descriptor)->count == 4u);
+    assert(p117b == p117a && ((const FxNativeDescriptor *)p117b->descriptor)->count == 5u);
     assert(fx_z63_m3_proj_enabled(pc_rid, &pc_en) == 1 && pc_en == 1);
+    assert(fx_z63_m3_proj_enabled(ps_rid, &ps_en) == 1 && ps_en == 1);
+    assert(fx_z63_m3_proj_link(ps_rid) == 1u);
     g_current = p117b;
     assert(fx_z63_m3_proj_action(pc_rid) == 1);
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_CHOICE);
+    assert(fx_z63_m3_proj_action(ps_rid) == 1);
+    assert(g_fs.menu2.own_page_owner == (uint32_t)(TOK & 0xffffffffu) &&
+           g_fs.menu2.own_origin == 0x01170002u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+
+    /* 5a. 0x10a with badge-only binding on 0x31b8 stays flicker-free and wraps callbacks[4] */
+    FxZ63Menu3Badge bg31b8 = {
+        .size = sizeof(bg31b8), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x10au,
+        .row_id = 0x31b8u, .handle = h_r3d,
+    };
+    assert(call_m3(TOK, FX_Z63_MENU3_BADGE_BIND, &bg31b8, sizeof(bg31b8), &rep) == FX_OK);
+    assert(fx_z63_m3_proj_has_stock_decor(p10a, 2u, 0x10au) == 0);
+    g_current = p119;
+    ((uint64_t (*)(FxNativePage *))((const uintptr_t *)p10a->callbacks)[0])(p10a);
+    assert(atomic_load(&g_fs.projection.pending_open) == 0u);
+    g_10a_refreshes = 0u;
+    fx_z63_m3_proj_restore_stock_badges(p10a, 2u, 0x10au);
+    ((uint64_t (*)(FxNativePage *))((const uintptr_t *)p10a->callbacks)[4])(p10a);
+    assert(g_10a_refreshes == 1u);
 
     /* 5b. Grade labels stay pure (no active suffix) and help buffer persists after return */
     FxZ63Menu3Mutex gr = {

@@ -162,8 +162,7 @@ static void vn_sync_tone_texts(void *owner, FxNativePage *page) {
 static void vn_help(FxNativePage *p) {
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)p->descriptor;
     uint32_t row = fx_native_page_row_index(p);
-    if (!d || !d->rows || row >= d->count)
-        return;
+    if (!d || !d->rows || row >= d->count) return;
     uint32_t id = ((const FxNativeRow *)d->rows)[row].word[6];
     uint32_t help_tid = 0u;
     int tone = (p->identity == Z63_VN_IDENT_TONE);
@@ -181,13 +180,11 @@ static void vn_help(FxNativePage *p) {
         (id >= Z63_VN_FILE_EXTRA_BASE && id < Z63_VN_FILE_EXTRA_BASE + 3u))) ||
         (tone && row >= Z63_VN_TONE_STOCK_COUNT && row < Z63_VN_TONE_PROJ_COUNT)))
         help_tid = ((const FxNativeRow *)d->rows)[row].word[1];
-    if (help_tid)
-        fxi_vn_stock_help(p, help_tid, tone);
+    if (help_tid) fxi_vn_stock_help(p, help_tid, tone);
 }
 
 static void vn_move(FxNativePage **nav) {
-    if (!nav || !*nav)
-        return;
+    if (!nav || !*nav) return;
     int tone = ((*nav)->identity == Z63_VN_IDENT_TONE);
     int touch = (((const uint32_t *)(const void *)nav)[2] == Z63_VN_NAV_TOUCH_TAG);
     fxi_vn_stock_move_call(nav, tone, touch);
@@ -299,6 +296,7 @@ static uint64_t vn_tone_entry(FxNativePage *p) {
         for (unsigned i = 1u; i < Z63_VN_TONE_PROJ_COUNT; ++i)
             fxi_vn_stock_row_state((uintptr_t)p, i, 1u);
         fxi_vn_stock_row_state((uintptr_t)p, 0u, 0u);
+        fxi_vn_sync_tone_extra(p);
         (void)fxi_vn_stock_mark(p, s_vn.tones.rows[0].word[6], 1u);
         vn_help(p);
         return r;
@@ -307,11 +305,13 @@ static uint64_t vn_tone_entry(FxNativePage *p) {
         uint64_t r = fxi_vn_stock_tone_entry_base(p);
         for (unsigned i = Z63_VN_TONE_STOCK_COUNT; i < Z63_VN_TONE_PROJ_COUNT; ++i)
             fxi_vn_stock_row_state((uintptr_t)p, i, 1u);
+        fxi_vn_sync_tone_extra(p);
         return r;
     }
     int logs = parent == Z63_VN_STOCK_HV10 ? vn_logs_mask(owner) : 0;
     for (unsigned i = 0u; i < Z63_VN_TONE_PROJ_COUNT; ++i)
         fxi_vn_stock_row_state((uintptr_t)p, i, fxi_vn_visible(parent, i, logs) ? 0u : 1u);
+    fxi_vn_sync_tone_extra(p);
     uint32_t key = (parent == Z63_VN_STOCK_HV10)
         ? Z63_VN_KEY_TONE_H265 : Z63_VN_KEY_TONE_PRORES;
     uint32_t tone = fxi_vn_stock_get(&s_vn_cbs, key);
@@ -421,8 +421,7 @@ static void vn_tone_pick(FxNativePage **nav) {
 
 static uint64_t vn_file_refresh(FxNativePage *p) {
     uint64_t r = fxi_vn_stock_file_refresh(p);
-    if (!vn_owns(p, &s_vn.files))
-        return r;
+    if (!vn_owns(p, &s_vn.files)) return r;
     void *owner = s_vn.active_owner;
     vn_sync_file_texts(owner, p);
     int grades = vn_grades_avail(owner);
@@ -452,10 +451,8 @@ static uint64_t vn_file_refresh(FxNativePage *p) {
 }
 
 static int vn_ensure_built(void) {
-    if (s_vn.ready)
-        return 1;
-    if (!fx_z63_page_original)
-        return 0;
+    if (s_vn.ready) return 1;
+    if (!fx_z63_page_original) return 0;
     const FxNativePage *ft = fx_z63_page_original(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE);
     const FxNativePage *tn = fx_z63_page_original(Z63_VN_MENU_GROUP, Z63_VN_PAGE_TONE);
     if (!fx_z63_video_native_descriptor_ok(ft, 0) ||

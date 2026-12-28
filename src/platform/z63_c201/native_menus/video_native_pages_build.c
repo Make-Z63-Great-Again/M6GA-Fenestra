@@ -2,7 +2,11 @@
  * list builders for native video menu overrides (0x116 / 0x117) on Z6III C2.01.
  * All raw firmware hex addresses live solely in video_native_pages_addrs.h (R-ARCH-11). */
 #include "video_native_pages_internal.h"
+#include "menu3_projection.h"
 #include "fenestra_memory.h"
+
+#pragma weak fx_z63_m3_proj_is_row
+#pragma weak fx_z63_m3_proj_enabled
 
 static uint32_t vn_hash(const void *data, size_t n) {
     const uint8_t *bytes = (const uint8_t *)data;
@@ -45,6 +49,20 @@ FXI_VN_HIDDEN uint32_t fxi_vn_stock_parent(void) {
 FXI_VN_HIDDEN void fxi_vn_stock_row_state(uintptr_t page, uint32_t row, uint32_t disabled) {
     (void)VN_FN(Z63_VN_STOCK_ROW_STATE,
                 uint64_t (*)(uintptr_t, uint32_t, uint32_t))(page, row, disabled);
+}
+
+FXI_VN_HIDDEN void fxi_vn_sync_tone_extra(FxNativePage *p) {
+    const FxNativeDescriptor *d = p ? (const FxNativeDescriptor *)p->descriptor : 0;
+    const FxNativeRow *rows = d ? (const FxNativeRow *)d->rows : 0;
+    if (!rows || d->count <= Z63_VN_TONE_PROJ_COUNT) return;
+    for (uint32_t i = Z63_VN_TONE_PROJ_COUNT; i < d->count; ++i) {
+        uint32_t rid = rows[i].word[6];
+        int en = 0;
+        if (fx_z63_m3_proj_is_row && fx_z63_m3_proj_is_row(rid)) {
+            int vis = fx_z63_m3_proj_enabled && fx_z63_m3_proj_enabled(rid, &en);
+            fxi_vn_stock_row_state((uintptr_t)p, i, vis ? 0u : 1u);
+        }
+    }
 }
 
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_mark(FxNativePage *p, uint32_t id, uint32_t on) {
@@ -161,6 +179,20 @@ FXI_VN_HIDDEN uint32_t fxi_vn_stock_parent(void) { return 0u; }
 FXI_VN_HIDDEN void fxi_vn_stock_row_state(uintptr_t page, uint32_t row, uint32_t disabled) {
     (void)page; (void)row; (void)disabled;
 }
+FXI_VN_HIDDEN void fxi_vn_sync_tone_extra(FxNativePage *p) {
+    const FxNativeDescriptor *d = p ? (const FxNativeDescriptor *)p->descriptor : 0;
+    const FxNativeRow *rows = d ? (const FxNativeRow *)d->rows : 0;
+    if (!rows || d->count <= Z63_VN_TONE_PROJ_COUNT) return;
+    for (uint32_t i = Z63_VN_TONE_PROJ_COUNT; i < d->count; ++i) {
+        uint32_t rid = rows[i].word[6];
+        int en = 0;
+        if (fx_z63_m3_proj_is_row && fx_z63_m3_proj_is_row(rid)) {
+            int vis = fx_z63_m3_proj_enabled && fx_z63_m3_proj_enabled(rid, &en);
+            fxi_vn_stock_row_state((uintptr_t)p, i, vis ? 0u : 1u);
+        }
+    }
+}
+
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_mark(FxNativePage *p, uint32_t id, uint32_t on) {
     (void)p; (void)id; (void)on; return 0u;
 }

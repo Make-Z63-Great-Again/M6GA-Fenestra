@@ -58,6 +58,7 @@ static int native_map_index(uint32_t id) {
 #pragma weak fx_z63_m3_proj_notify_page
 #pragma weak fx_z63_m3_proj_has_content
 #pragma weak fx_z63_m3_proj_apply_stock_state
+#pragma weak fx_z63_m3_proj_restore_stock_badges
 #include "menu2_proj_helpers.h"
 
 static int slot_belongs_to_page(FxZ63FeatureState *fs, int np, const FxZ63Menu2Slot *sl) {
@@ -191,7 +192,8 @@ static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np
         fx_z63_m3_proj_apply_mutex_marks(page, page->identity & 0xffffu, page->identity >> 16, move_cursor);
     if (fx_z63_m3_proj_apply_stock_state)
         fx_z63_m3_proj_apply_stock_state(page, page->identity & 0xffffu, page->identity >> 16);
-    if (page->identity == ((FX_PORT_SETUP_ID << 16) | 2u)) reflow_setup_rows(hal, page, p);
+    if (page->identity == ((FX_PORT_SETUP_ID << 16) | 2u) || page->identity == Z63_VN_IDENT_TONE)
+        reflow_setup_rows(hal, page, p);
 }
 
 static void rebind_projected_rows_locked(FxZ63FeatureState *fs, Z63ProjectedPage *p, int np);
@@ -262,6 +264,8 @@ void fx_z63_refresh_projection(FxPortState *s, FxNativePage *page) {
         !fx_startup_service_shutting_down(fx_port_core_startup(s))) {
         if (np >= 0) {
             Z63ProjectedPage *p = projected(fs, np);
+            if (fx_z63_m3_proj_restore_stock_badges)
+                fx_z63_m3_proj_restore_stock_badges(page, page->identity & 0xffffu, page->identity >> 16);
             if (p && p->descriptor.count == p->base_count && p->original_refresh) (void)((uint64_t (*)(FxNativePage *))p->original_refresh)(page);
             prepare_extra_rows(fs, page, np, 0);
         }
@@ -319,6 +323,8 @@ static uint64_t native_refresh(FxNativePage *page) {
     int np = native_page_index(fs, page);
     if (np < 0) return 0u;
     Z63ProjectedPage *p = projected(fs, np);
+    if (fx_z63_m3_proj_restore_stock_badges)
+        fx_z63_m3_proj_restore_stock_badges(page, page->identity & 0xffffu, page->identity >> 16);
     uint64_t result = p->original_refresh ? ((uint64_t (*)(FxNativePage *))p->original_refresh)(page) : 0u;
     if (fx_z63_m3_proj_apply_stock_state) fx_z63_m3_proj_apply_stock_state(page, page->identity & 0xffffu, page->identity >> 16);
     if (p->descriptor.count == p->base_count) {

@@ -33,6 +33,7 @@ void fx_z63_m3_proj_apply_mutex_marks(FxNativePage *page, uint32_t group,
                                       uint32_t page_id, int move_cursor);
 int fx_z63_m3_proj_has_stock_decor(FxNativePage *page, uint32_t group, uint32_t page_id);
 void fx_z63_m3_proj_apply_stock_state(FxNativePage *page, uint32_t group, uint32_t page_id);
+void fx_z63_m3_proj_restore_stock_badges(FxNativePage *page, uint32_t group, uint32_t page_id);
 uint32_t fx_z63_m3_proj_stock_right(void *p);
 void fx_z63_m3_proj_tick_shortcuts(uint8_t *prev);
 uint32_t fx_z63_m3_proj_take_dirty(void);

@@ -1,4 +1,4 @@
-﻿/* Z6III C2.01 menu tree and retained native page projections. */
+/* Z6III C2.01 menu tree and retained native page projections. */
 #include "z63_features.h"
 #include "native_menus/menu2_projection.h"
 #include "native_menus/menu3_projection.h"
