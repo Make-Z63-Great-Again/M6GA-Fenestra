@@ -1,4 +1,4 @@
-#include <assert.h>
+﻿#include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +36,13 @@ static uintptr_t g_expected_content;
 static int g_check_content;
 
 static void *test_current_page(void) { return g_current; }
+
+static uint32_t g_checked_row, g_checked_on, g_checked_calls;
+static void test_reset_check(FxNativePage *page, uint32_t id, uint32_t on) {
+    assert(page == &g_fs.list_menu.page);
+    ++g_checked_calls;
+    if (on) { g_checked_row = id; g_checked_on = on; }
+}
 
 static int g_gui_locked;
 static uint8_t g_widget_enabled[Z63_MENU2_SLOTS];
@@ -706,6 +713,29 @@ static void test_rebind_subpage_and_list(void) {
     assert(lrows[0].word[0] == Z63_TEXT_LIST_BASE);
     assert(lrows[9].word[0] == Z63_TEXT_LIST_BASE + 9u);
     assert(lrows[10].word[0] == Z63_TEXT_LIST_NEXT);
+
+    /* The active list selection is marked via native reset_check, and paging keeps its page. */
+    {
+        FxNativeLayoutProfile layout = {0};
+        layout.reset_check = (uintptr_t)test_reset_check;
+        g_hal.ui.layout = &layout;
+        g_fs.menu2.slots[g_fs.menu2.list_slot_idx].list_selected = 11u;
+        g_fs.menu2.list_page = 0u;
+        assert(fx_z63_prepare_menu_page(&g_port, list) == 0);
+        assert(g_checked_calls == 10u && g_checked_on == 0u);
+        g_fs.list_built = 0u; /* simulate reopening on the selected item's page */
+        g_fs.menu2.list_page = 1u;
+        g_fs.list_built = 0u;
+        list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &handled);
+        assert(list->selected == 2u);
+        g_checked_calls = g_checked_on = 0u;
+        assert(fx_z63_prepare_menu_page(&g_port, list) == 0);
+        assert(g_checked_row == Z63_ROW_LIST_BASE + 11u && g_checked_on == 1u);
+        g_hal.ui.layout = 0;
+        g_fs.menu2.list_page = 0u;
+        g_fs.list_built = 0u;
+        list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &handled);
+    }
 
     /* List next/prev pages rebuild and return to the original item. */
     g_current = list;
