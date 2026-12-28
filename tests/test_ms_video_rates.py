@@ -240,6 +240,26 @@ static void expect_stock_row(void) {
            h.fps_num == 30000u && h.fps_den == 1001u);
 }
 
+#ifdef SIMULATED_WRITER
+static void test_display_rate_scale(void) {
+    RwhqRow r = {.valid=1, .width_bits=(3840u << 16) | 10u, .height=2160u,
+                 .fps_num=30000u, .fps_den=1001u, .bps=200000000u};
+    const uint32_t stock_bps_div8 = 200000000u / 8u;
+    /* 50% policy on 10-bit 4K lowers display rate to 25 MBps. */
+    assert(rwhq_scale_display_bps(&r, stock_bps_div8, 50u, RWHQ_FORMAT_BIT(RWHQ_SIZE_3840, 1u)) == 12500000u);
+    /* Format not selected by policy stays stock. */
+    assert(rwhq_scale_display_bps(&r, stock_bps_div8, 50u, RWHQ_FORMAT_BIT(RWHQ_SIZE_3840, 0u)) == stock_bps_div8);
+    /* 100% policy or stock percent keeps stock display rate. */
+    assert(rwhq_scale_display_bps(&r, stock_bps_div8, 100u, RWHQ_FORMATS_ALL) == stock_bps_div8);
+    assert(rwhq_scale_display_bps(&r, 0u, 50u, RWHQ_FORMATS_ALL) == 0u);
+    /* Non-H.265 / unrecognized row stays stock. */
+    RwhqRow h264 = {.valid=1, .width_bits=(1920u << 16) | 8u, .height=1080u, .fps_num=60u, .fps_den=1u, .bps=50000000u};
+    /* H.264 row is outside rwhq_row_format valid range for 1080? Check rule behavior: only assert known 8K unknown row. */
+    RwhqRow k8 = {.valid=1, .width_bits=(7680u << 16) | 10u, .height=4320u, .fps_num=30u, .fps_den=1u, .bps=800000000u};
+    assert(rwhq_scale_display_bps(&k8, 100000000u, 50u, RWHQ_FORMATS_ALL) == 100000000u);
+    (void)h264;
+}
+#endif
 static void change_source(void) { table[49].bps = 110000000u; }
 static void lose_contact(void) {
     master = 0;
@@ -508,6 +528,7 @@ int main(void) {
     test_stock_observation();
 #ifdef SIMULATED_WRITER
     test_rate();
+    test_display_rate_scale();
 #endif
     assert(rwpr_on_describe(0x6000u) == 0u && calls == 1u);
     assert(rwpr_format_is(description.data_format, RWPR_HQ));

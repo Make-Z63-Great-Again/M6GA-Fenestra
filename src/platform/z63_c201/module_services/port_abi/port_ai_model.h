@@ -155,6 +155,8 @@ typedef struct {
     void *ctx;
 } FxZ63AiOps;
 
+void fx_z63_ai_model_tick(void);
+
 #if !defined(__aarch64__) || !defined(FX_FREESTANDING)
 void fx_z63_ai_test_set_ops(const FxZ63AiOps *ops);
 void fx_z63_ai_test_reset(void);

@@ -30,6 +30,14 @@
  * PC [high]: x0 = caller's buffer, x1 = row in RWHQ_FW_TABLE, length 36, stack
  * untouched, no other way out; 0x4163B5C0(to, from, bytes) returns `to`. */
 
+/* Remaining-time display path (0x4075E8C8 -> 0x4075E990 -> 0x40D07610) is the only caller
+ * of 0x40D07664. Wrapping only this call keeps time-to-capacity reverse math
+ * (0x40D076F8), frame/timed estimates (0x40D077FC) and buffer sizing stock. */
+#define RWHQ_FW_DISPLAY_CALL 0x40D07664ull
+#define RWHQ_FW_DISPLAY_RATE_FN 0x40D08C50
+#define RWHQ_FW_DISPLAY_CALL_WORD 0x9400057Bu
+#define RWHQ_FW_CAPACITY_SELECTOR 0x402FBE64ull
+
 /* The one caller of the selector that sizes buffers: 0x402FCD78 bl 0x402FBE64.
  * PC: it takes the row for that purpose; when it does so was not found. The word is
  * computed from the two addresses; it is compared on the camera before use. The

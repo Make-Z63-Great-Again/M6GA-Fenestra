@@ -15,7 +15,13 @@ static const struct {
     = {
     Z63_PORTABLE_CAPS, Z63_PORTABLE_COUNT, Z63_MENU2_SUPPORTED_PLACES, Z63_PORTABLE_BINDINGS,
     {FX_Z63_GATE_BINDING, FX_Z63_MENU_BINDING, FX_Z63_EVENTS_BINDING, "core.time", "core.self", "core.schedule",
-     "camera.display.scene", "z63.log_curve", "module.memory"}
+     "camera.display.scene", "z63.log_curve", "module.memory",
+     "camera.power.status", "camera.exposure.highlight", "camera.af.prefer",
+     "camera.video.quality", "camera.photo.log", "camera.audio.capture_filter",
+     "camera.display.grid", "camera.video.desqueeze", "camera.system.language",
+     "camera.ui.theme", "camera.video.orientation", "camera.stabilizer.guide",
+     "z63.raw.precapture", "camera.photo.enhance", "camera.video.log_display",
+     "camera.af.subject_overlay"}
 };
 
 static const FxPlatform *z63_worker_platform(FxPortState *s, uint32_t i, uint64_t caps) {

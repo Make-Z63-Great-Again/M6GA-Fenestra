@@ -18,10 +18,12 @@
 #include "native_menus/menu2_projection.h"
 #include "fenestra_memory.h"
 
-extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
+extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window)); extern void fx_z63_ai_model_tick(void);
 #pragma weak fx_z63_m3_proj_tick_shortcuts
 #pragma weak fx_z63_demand_loader_tick
 #pragma weak fx_z63_demand_shutdown
+#pragma weak fx_z63_ai_model_tick
+
 
 static int binding_name_eq(const char *a, const char *b) {
     if (!a || !b) return 0;
@@ -417,16 +419,15 @@ static void z63_on_loader_tick(FxPortState *s) {
     if (atomic_load_explicit(&s->menu_attached, memory_order_acquire)) {
         fx_z63_refresh_pending_menu(s);
         if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
-            atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
+            atomic_load_explicit(&fs->gate.master_on, memory_order_acquire))
             deferred_menu_tick(s, fs, startup);
-        }
     }
     if (fx_startup_service_shutting_down(startup)) return;
     /* Detaching during a recording can defer restores past master-off. */
     fx_z63_r3d_ne_tick();
     fx_z63_nlog_nr_tick();
     fx_z63_photo_tools_tick();
-    fx_z63_opengate_tick();
+    fx_z63_opengate_tick(); if (fx_z63_ai_model_tick) fx_z63_ai_model_tick();
     if (atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
         if (fs->gate.retry_ticks) --fs->gate.retry_ticks;
         else {
