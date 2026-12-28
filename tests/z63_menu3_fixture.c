@@ -6,8 +6,14 @@
 static FxZ63Menu3Facts g_facts;
 static uint32_t g_gate_mask;
 
-static int fake_facts(FxZ63Menu3Facts *out) { *out = g_facts; return 1; }
-static int fake_gate(uint32_t code) { return code < 32u && ((g_gate_mask >> code) & 1u); }
+static uint32_t reads;
+static int available = 1;
+static int fake_facts(FxZ63Menu3Facts *out, uint32_t requested) {
+    reads |= requested;
+    *out = g_facts;
+    return available;
+}
+static int fake_gate(uint32_t code) { return code < 32u ? (int)((g_gate_mask >> code) & 1u) : -1; }
 
 static FxResult call_m3(uint64_t tok, uint32_t op, const void *data, uint32_t bytes,
                         FxServiceReply *rep) {
@@ -20,12 +26,63 @@ static FxResult call_m3(uint64_t tok, uint32_t op, const void *data, uint32_t by
     return fx_z63_menu3_call(&own, tok, op, &req, rep);
 }
 
+static void check_condition(uint64_t token, FxZ63Menu3Cond c, uint32_t valid, uint32_t matched) {
+    FxServiceReply rep;
+    FxZ63Menu3ConditionInfo info;
+    assert(call_m3(token, FX_Z63_MENU3_QUERY_CONDITION, &c, sizeof(c), &rep) == FX_OK);
+    assert(rep.bytes == sizeof(info));
+    memcpy(&info, rep.data, sizeof(info));
+    assert(info.size == sizeof(info) && info.version == 3u);
+    assert(info.valid == valid && info.matched == matched);
+}
+
+static void check_fixed_targets(uint64_t token) {
+    FxServiceReply rep;
+    FxZ63Menu3TargetInfo info;
+    FxZ63Menu3TargetQuery q = {sizeof(q), FX_Z63_MENU3_VERSION, FX_Z63_M3_NATIVE_PAGE, 2u, 0x116u, 0u};
+    assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &q, sizeof(q), &rep) == FX_OK);
+    assert(rep.bytes == sizeof(info));
+    memcpy(&info, rep.data, sizeof(info));
+    assert(info.size == sizeof(info) && info.version == 3u && info.evidence == FX_Z63_M3_EVIDENCE_FIXED);
+    assert(info.ops_mask == (FX_Z63_M3_CAP_PAGE_HOOK | FX_Z63_M3_CAP_MUTEX_OPTION));
+    q.row_or_slot = 11821u;
+    assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &q, sizeof(q), &rep) == FX_ARGUMENT && !rep.bytes);
+    q.scope = FX_Z63_M3_NATIVE_ROW;
+    assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &q, sizeof(q), &rep) == FX_OK);
+    memcpy(&info, rep.data, sizeof(info));
+    assert(info.ops_mask == (FX_Z63_M3_CAP_MUTEX_OPTION | FX_Z63_M3_CAP_ROW_STATE));
+    q.page_id = 0x117u;
+    assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &q, sizeof(q), &rep) == FX_OK);
+    memcpy(&info, rep.data, sizeof(info));
+    assert(!info.ops_mask && !info.evidence);
+    q.page_id = 0x7011u;
+    assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &q, sizeof(q), &rep) == FX_ARGUMENT);
+    q = (FxZ63Menu3TargetQuery){sizeof(q), 3u, FX_Z63_M3_IMENU_PAGE, 0u, FX_Z63_M3_IMENU_VIDEO, 0u};
+    assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &q, sizeof(q), &rep) == FX_OK);
+    memcpy(&info, rep.data, sizeof(info));
+    assert(info.ops_mask == FX_Z63_M3_CAP_IMENU_BIND);
+    q.scope = FX_Z63_M3_IMENU_SLOT;
+    for (q.page_id = 1u; q.page_id <= 3u; ++q.page_id) {
+        for (q.row_or_slot = 0u; q.row_or_slot <= 25u; ++q.row_or_slot) {
+            assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &q, sizeof(q), &rep) == FX_OK);
+            memcpy(&info, rep.data, sizeof(info));
+            int wired = q.page_id == FX_Z63_M3_IMENU_VIDEO && q.row_or_slot >= 17u && q.row_or_slot <= 24u;
+            assert(info.ops_mask == (wired ? FX_Z63_M3_CAP_IMENU_BIND : 0u));
+            assert(info.evidence == (wired ? FX_Z63_M3_EVIDENCE_FIXED : 0u));
+        }
+    }
+    q.version = 4u;
+    assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &q, sizeof(q), &rep) == FX_ARGUMENT && !rep.bytes);
+    assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &q, sizeof(q) - 1u, &rep) == FX_ARGUMENT && !rep.bytes);
+}
+
 int main(void) {
     FxServiceReply rep;
     const uint64_t A = 0x101u, B = 0x202u;
     fx_z63_menu3_reset();
     fx_z63_menu3_set_providers(fake_facts, fake_gate);
-    g_facts = (FxZ63Menu3Facts){.master_on = 1u, .video_file_type = 3u, .video_tone = 2u, .locale = 0u};
+    g_facts = (FxZ63Menu3Facts){.master_on = 1u, .video_file_type = 3u, .video_tone = 2u, .locale = 0u,
+        .valid_mask = M3_CONDS_SUPPORTED};
     g_gate_mask = (1u << 14);
 
     /* 1. Caps query */
@@ -34,6 +91,56 @@ int main(void) {
     assert(rep.bytes == sizeof(caps));
     memcpy(&caps, rep.data, sizeof(caps));
     assert(caps.version == FX_Z63_MENU3_VERSION && caps.ops_mask == FX_Z63_M3_CAP_ALL);
+    assert(caps.context_mask == 7u && caps.key_mask == ((1u << FX_Z63_M3_KEY_FN3) | (1u << FX_Z63_M3_KEY_RIGHT)));
+    assert(caps.imenu_page_mask == (1u << FX_Z63_M3_IMENU_VIDEO));
+    assert(caps.reserved[0] == caps.context_mask && caps.reserved[1] == caps.key_mask && caps.reserved[2] == caps.imenu_page_mask);
+    assert(!(caps.cond_mask & M3_COND_BIT(FX_Z63_M3_COND_PLAYBACK_MODE)));
+    assert(caps.list_targets_mask == (1u << FX_Z63_M3_LIST_GENERIC));
+    assert(FX_Z63_MENU3_SET_VALUE == 17u && FX_Z63_MENU3_QUERY_CONDITION == 18u && FX_Z63_MENU3_QUERY_TARGET == 19u);
+    check_fixed_targets(A);
+    assert(!fx_z63_menu3_take_dirty());
+    FxZ63Menu3Cond probe[FX_Z63_MENU3_COND_MAX] = {0};
+    assert(fx_z63_menu3_eval_conds(probe) && !reads);
+    for (uint16_t k = FX_Z63_M3_COND_PHOTO_AREA_EQ; k <= FX_Z63_M3_COND_AF_MODE_EQ; ++k) {
+        assert(caps.cond_mask & M3_COND_BIT(k));
+        reads = 0;
+        probe[0] = (FxZ63Menu3Cond){k, 0, 0, k == FX_Z63_M3_COND_PHOTO_AREA_MASK ? 1u : 0u};
+        assert(fx_z63_menu3_eval_conds(probe) && reads == M3_COND_BIT(k));
+        check_condition(A, probe[0], 1u, 1u);
+        g_facts.valid_mask &= ~M3_COND_BIT(k);
+        assert(!fx_z63_menu3_eval_conds(probe));
+        probe[0].flags = FX_Z63_M3_COND_NOT;
+        assert(!fx_z63_menu3_eval_conds(probe));
+        check_condition(A, probe[0], 0u, 0u);
+        g_facts.valid_mask |= M3_COND_BIT(k);
+        check_condition(A, probe[0], 1u, 0u);
+    }
+    available = 0;
+    for (uint16_t k = 1; k < FX_Z63_M3_COND_KIND_COUNT; ++k) {
+        probe[0] = (FxZ63Menu3Cond){k, FX_Z63_M3_COND_NOT, UINT32_MAX, 8u};
+        assert(!fx_z63_menu3_eval_conds(probe));
+        check_condition(A, probe[0], 0u, 0u);
+        probe[0].flags = 0;
+        assert(!fx_z63_menu3_eval_conds(probe));
+    }
+    available = 1;
+    g_facts.playback_mode = 1;
+    g_facts.valid_mask |= M3_COND_BIT(FX_Z63_M3_COND_PLAYBACK_MODE);
+    probe[0] = (FxZ63Menu3Cond){FX_Z63_M3_COND_PLAYBACK_MODE, FX_Z63_M3_COND_NOT, 0, 0};
+    assert(!fx_z63_menu3_eval_conds(probe));
+    probe[0].flags = 0;
+    assert(!fx_z63_menu3_eval_conds(probe));
+    probe[0] = (FxZ63Menu3Cond){FX_Z63_M3_COND_PHOTO_AREA_MASK, FX_Z63_M3_COND_NOT, 0, 1u};
+    g_facts.photo_area = 32u;
+    assert(!fx_z63_menu3_eval_conds(probe));
+    g_facts.photo_area = 4u;
+    assert(fx_z63_menu3_eval_conds(probe));
+    probe[0].kind = UINT16_MAX;
+    assert(!fx_z63_menu3_eval_conds(probe));
+    assert(call_m3(A, FX_Z63_MENU3_QUERY_CONDITION, probe, sizeof(probe[0]), &rep) == FX_ARGUMENT);
+    probe[0] = (FxZ63Menu3Cond){FX_Z63_M3_COND_ALWAYS, FX_Z63_M3_COND_OR, 0, 0};
+    assert(call_m3(A, FX_Z63_MENU3_QUERY_CONDITION, probe, sizeof(probe[0]), &rep) == FX_ARGUMENT);
+    assert(call_m3(A, FX_Z63_MENU3_QUERY_CONDITION, probe, sizeof(probe), &rep) == FX_ARGUMENT);
 
     /* 2. AGENTS.md §0: Extensions category pages rejected */
     FxZ63Menu3Subpage ext_bad = {
@@ -72,6 +179,9 @@ int main(void) {
     assert(call_m3(A, FX_Z63_MENU3_MUTEX_OPTION, &mx, sizeof(mx), &rep) == FX_OK);
     assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x117u, 1u, 11u, 0) == 1);
     assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x117u, 1u, 99u, 0) == 0);
+    available = 0;
+    assert(fx_z63_menu3_active_mutex(2u, 0x117u, 1u) == 0u);
+    available = 1;
     assert(fx_z63_menu3_active_mutex(2u, 0x117u, 1u) == 11u);
     assert(call_m3(A, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     FxZ63Menu3Event ev; memcpy(&ev, rep.data, sizeof(ev));
@@ -183,6 +293,8 @@ int main(void) {
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_SLIDER_CHANGE && ev.value == 100u);
     FxZ63Menu3Cond rv[FX_Z63_MENU3_COND_MAX] = {{FX_Z63_M3_COND_ROW_VALUE_EQ, 0u, sl_h, 100u}};
+    check_condition(A, rv[0], 1u, 1u);
+    check_condition(B, rv[0], 0u, 0u);
     assert(fx_z63_menu3_eval_conds(rv) == 1);
     rv[0].flags = FX_Z63_M3_COND_NOT;
     assert(fx_z63_menu3_eval_conds(rv) == 0);
@@ -196,6 +308,10 @@ int main(void) {
     assert(call_m3(A, FX_Z63_MENU3_KEY_SHORTCUT, &sc, sizeof(sc), &rep) == FX_OK);
     assert(call_m3(B, FX_Z63_MENU3_KEY_SHORTCUT, &sc, sizeof(sc), &rep) == FX_BUSY);
     assert(fx_z63_menu3_dispatch_shortcut(FX_Z63_M3_CTX_VIDEO, FX_Z63_M3_KEY_FN3) == 1);
+    sc.key_role = FX_Z63_M3_KEY_FN1;
+    assert(call_m3(A, FX_Z63_MENU3_KEY_SHORTCUT, &sc, sizeof(sc), &rep) == FX_CAPABILITY);
+    sc.key_role = UINT32_MAX;
+    assert(call_m3(A, FX_Z63_MENU3_KEY_SHORTCUT, &sc, sizeof(sc), &rep) == FX_ARGUMENT);
     assert(call_m3(A, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
 
     FxZ63Menu3PageHook ph = {
@@ -215,6 +331,8 @@ int main(void) {
     };
     assert(call_m3(A, FX_Z63_MENU3_IMENU_BIND, &im, sizeof(im), &rep) == FX_OK);
     assert(call_m3(B, FX_Z63_MENU3_IMENU_BIND, &im, sizeof(im), &rep) == FX_BUSY);
+    im.imenu_page = FX_Z63_M3_IMENU_PHOTO;
+    assert(call_m3(B, FX_Z63_MENU3_IMENU_BIND, &im, sizeof(im), &rep) == FX_CAPABILITY);
 
     /* 9. ATOMIC_BATCH rollback + cross-owner guard */
     assert(call_m3(B, FX_Z63_MENU3_BATCH_BEGIN, 0, 0u, &rep) == FX_OK);

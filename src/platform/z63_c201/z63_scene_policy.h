@@ -2,8 +2,7 @@
 #define FX_Z63_SCENE_POLICY_H
 
 #include "z63_features.h"
-#include "module_services/firmware.h"
-#include "module_services/ms_addrs.h"
+#include "module_services/live_view.h"
 #include "module_services/recording_state.h"
 
 int fx_z63_app_ready(void);
@@ -66,14 +65,8 @@ static inline uint64_t fx_z63_scene_mask(FxPortState *s)
 
     /* Use the shooting-screen and pipeline checks from ds_cam_live without polling display MMIO.
      * Outside confirmed live view either native settings menu may need its controls. */
-    const volatile uint8_t *mode = fw_view(Z63_GRID_MODE_ADDR, 1u);
-    const volatile uint8_t *screen = fw_view(Z63_DS_SHOOTING_SCREEN, 1u);
-    const volatile uint8_t *pipe = fw_view(Z63_DS_PIPE_STATE, sizeof(uint32_t));
-    uint64_t wanted = all;
-    if (mode && screen && pipe && *screen == 1u && *(const volatile uint32_t *)(const volatile void *)pipe == 2u) {
-        const uint8_t movie = *mode;
-        if (movie <= 1u) wanted = shared | (movie ? video : photo);
-    }
+    const uint32_t view = fx_z63_live_view();
+    uint64_t wanted = view == Z63_VIEW_UNKNOWN ? all : shared | (view == Z63_VIEW_VIDEO ? video : photo);
     return fx_z63_recording_phase() == FX_Z63_RECORDING_IDLE ? held | wanted : held;
 }
 

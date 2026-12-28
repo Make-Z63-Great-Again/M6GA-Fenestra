@@ -247,6 +247,9 @@ void fx_z63_log_display_reset(void)
 
 #include "../native_menus/video_native_pages.h"
 #include "../native_menus/menu3_registry.h"
+#include "../z63_c201_addrs.h"
+#include "af_overlay_addrs.h"
+#include "photo_tools_addrs.h"
 
 /* Native 0x117 Tone Mode callbacks (S-Log3 / Log3G10 beside N-Log). */
 static uint32_t s_vn_text_slog3;
@@ -363,27 +366,80 @@ __attribute__((weak)) extern void fx_z63_menu3_set_providers(
     FxZ63Menu3FactsFn facts_fn, FxZ63Menu3GateFn gate_fn);
 __attribute__((weak)) extern uint32_t fx_z63_ai_model_peek(int *active);
 
-static int m3_read_facts(FxZ63Menu3Facts *out)
+/* The C2.01 single-value getter also returns zero on failure. Its underlying
+ * status-returning DSID reader distinguishes that from a real zero. */
+static int m3_setting(uint32_t key, uint32_t *value)
 {
-    if (!out) return 0;
-    memset(out, 0, sizeof(*out));
-    out->master_on = (uint32_t)(fx_z63_port_master_on() != 0);
-    out->recording_active = (uint32_t)(fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE);
-    /* The registry already owns its lock and supplies the active parent. */
-    out->video_file_type = vn_tone_get_setting(FX_Z63_TONE_KEY_FILE_TYPE);
-    out->video_tone = vn_tone_get_setting(
-        out->video_file_type == FX_Z63_VIDEO_COLOR_FILE_H265_10
-            ? FX_Z63_TONE_KEY_TONE_H265 : FX_Z63_TONE_KEY_TONE_PRORES);
-    if (fx_z63_ai_model_peek)
-        out->af_subject = fx_z63_ai_model_peek(0);
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
-    out->locale = *(const volatile uint32_t *)(uintptr_t)Z63_C201_LOCALE_ADDR;
+    const uint32_t rc = ((uint32_t (*)(uint32_t, uint32_t *))(uintptr_t)Z63_VC_VIDEO_GET)(key, value);
+#else
+    extern uint32_t fx_z63_vc_native_get(uint32_t, uint32_t *);
+    const uint32_t rc = fx_z63_vc_native_get(key, value);
 #endif
+    return rc == 1u && *value != UINT32_MAX;
+}
+
+static int m3_read_facts(FxZ63Menu3Facts *out, uint32_t requested)
+{
+    if (!out || !fx_z63_app_ready()) return 0;
+    const uint32_t record = M3_COND_BIT(FX_Z63_M3_COND_RECORDING_IDLE) | M3_COND_BIT(FX_Z63_M3_COND_RECORDING_ACTIVE);
+    const uint32_t file = M3_COND_BIT(FX_Z63_M3_COND_VIDEO_FILE_TYPE_EQ) | M3_COND_BIT(FX_Z63_M3_COND_VIDEO_FILE_TYPE_MASK);
+    const uint32_t tone = M3_COND_BIT(FX_Z63_M3_COND_VIDEO_TONE_EQ) | M3_COND_BIT(FX_Z63_M3_COND_VIDEO_TONE_MASK);
+    const uint32_t area = M3_COND_BIT(FX_Z63_M3_COND_PHOTO_AREA_EQ) | M3_COND_BIT(FX_Z63_M3_COND_PHOTO_AREA_MASK);
+    if (requested & M3_COND_BIT(FX_Z63_M3_COND_MASTER_ON)) {
+        out->master_on = fx_z63_port_master_on() != 0;
+        out->valid_mask |= M3_COND_BIT(FX_Z63_M3_COND_MASTER_ON);
+    }
+    if (requested & record) {
+        const uint32_t phase = fx_z63_recording_phase();
+        out->recording_active = phase != FX_Z63_RECORDING_IDLE;
+        if (phase <= FX_Z63_RECORDING_FINISHING) out->valid_mask |= record;
+    }
+    if ((requested & (file | tone)) && fx_z63_tone_state(FX_Z63_TONE_KEY_FILE_TYPE, &out->video_file_type, 0) == FX_OK &&
+        out->video_file_type < 32u) {
+        out->valid_mask |= file;
+        const uint32_t key = out->video_file_type == FX_Z63_VIDEO_COLOR_FILE_H265_10
+            ? FX_Z63_TONE_KEY_TONE_H265 : FX_Z63_TONE_KEY_TONE_PRORES;
+        if ((requested & tone) && fx_z63_tone_state(key, &out->video_tone, 0) == FX_OK && out->video_tone < 32u)
+            out->valid_mask |= tone;
+    }
+    if ((requested & area) && m3_setting(Z63_PT_KEY_IMAGE_AREA, &out->photo_area) && out->photo_area < 32u)
+        out->valid_mask |= area;
+    if ((requested & M3_COND_BIT(FX_Z63_M3_COND_PHOTO_QUALITY_EQ)) && m3_setting(Z63_PT_KEY_QUALITY, &out->photo_quality))
+        out->valid_mask |= M3_COND_BIT(FX_Z63_M3_COND_PHOTO_QUALITY_EQ);
+    if ((requested & M3_COND_BIT(FX_Z63_M3_COND_AF_MODE_EQ)) && m3_setting(Z63_AF_OVL_FOCUS_KEY, &out->af_mode))
+        out->valid_mask |= M3_COND_BIT(FX_Z63_M3_COND_AF_MODE_EQ);
+    if ((requested & M3_COND_BIT(FX_Z63_M3_COND_AF_SUBJECT_EQ)) && fx_z63_ai_model_peek) {
+        int active = 0;
+        out->af_subject = fx_z63_ai_model_peek(&active);
+        if (active && out->af_subject != UINT32_MAX) out->valid_mask |= M3_COND_BIT(FX_Z63_M3_COND_AF_SUBJECT_EQ);
+    }
+    if (requested & M3_COND_BIT(FX_Z63_M3_COND_LOCALE_EQ)) {
+        const volatile uint8_t *p = fw_view(Z63_C201_LOCALE_ADDR, sizeof(uint32_t));
+        if (p) {
+            out->locale = *(const volatile uint32_t *)(const volatile void *)p;
+            if (out->locale != UINT32_MAX) out->valid_mask |= M3_COND_BIT(FX_Z63_M3_COND_LOCALE_EQ);
+        }
+    }
     return 1;
 }
 
+#ifdef FX_CARD_PORT_INPUTS
+extern int fx_z63_gate_code_bit(uint32_t, uint32_t *) __attribute__((weak));
+extern int fx_z63_menu2_gate(struct FxZ63FeatureState *, uint32_t, const int *) __attribute__((weak));
+#endif
+
 static int m3_read_gate(uint32_t code)
 {
+    if (!fx_z63_app_ready() || !code) return -1;
+#ifdef FX_CARD_PORT_INPUTS
+    FxPortState *s = fx_port_state();
+    if (!s || !s->feature_state || !fx_z63_gate_code_bit || !fx_z63_menu2_gate) return -1;
+    if (!fx_z63_gate_code_bit(code, 0) && code != Z63_FEATURE_DEBUG_BRIDGE && code != Z63_FEATURE_CARD_WRITE) {
+        int on = fx_z63_menu2_gate(s->feature_state, code, 0);
+        return on < 0 ? -1 : (on && fx_z63_service_master_allowed());
+    }
+#endif
     return video_feature_on(code);
 }
 

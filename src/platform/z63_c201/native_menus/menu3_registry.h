@@ -8,13 +8,21 @@
 #include "fenestra_services.h"
 #include "../z63_menu3_abi.h"
 
+#define M3_COND_BIT(kind) (1u << (kind))
+#define M3_CONDS_SUPPORTED (((1u << FX_Z63_M3_COND_KIND_COUNT) - 1u) & ~M3_COND_BIT(FX_Z63_M3_COND_PLAYBACK_MODE))
+#define M3_CONTEXTS ((1u << FX_Z63_M3_CTX_ANY) | (1u << FX_Z63_M3_CTX_PHOTO) | (1u << FX_Z63_M3_CTX_VIDEO))
+#define M3_KEYS ((1u << FX_Z63_M3_KEY_RIGHT) | (1u << FX_Z63_M3_KEY_FN3))
+#define M3_IMENU_PAGES (1u << FX_Z63_M3_IMENU_VIDEO)
+
 typedef struct {
     uint32_t master_on, recording_active, playback_mode, locale;
-    uint32_t parent_row_id, video_file_type, video_tone;
+    uint32_t video_file_type, video_tone;
     uint32_t photo_area, photo_quality, af_mode, af_subject;
+    uint32_t valid_mask; /* Per predicate. A successful reading of zero is valid. */
 } FxZ63Menu3Facts;
 
-typedef int (*FxZ63Menu3FactsFn)(FxZ63Menu3Facts *out);
+typedef int (*FxZ63Menu3FactsFn)(FxZ63Menu3Facts *out, uint32_t requested);
+/* Gate providers return -1 for an unknown code or an unavailable reading. */
 typedef int (*FxZ63Menu3GateFn)(uint32_t code);
 
 void fx_z63_menu3_reset(void);

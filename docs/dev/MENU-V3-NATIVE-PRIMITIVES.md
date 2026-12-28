@@ -19,7 +19,7 @@ C2.01 镜像 Unicorn 回放（`tests/test_ms_video_tone_replay.py`、`tests/test
 | --- | --- | --- |
 | v1 | `0..3` | 历史兼容桩（按数字 `id_code` 登记） |
 | v2 | `FX_Z63_MENU2_VERSION * 256 + sub`（`512..518`） | 「扩展功能」分类总开关（`CAT_*`）、只读状态与存量行 |
-| v3 | `FX_Z63_MENU3_VERSION * 256 + op`（`768..785`） | 将业务选择、互斥项、子页、徽章、滑块、列表融入原厂菜单与 `i` 菜单 |
+| v3 | `FX_Z63_MENU3_VERSION * 256 + op`（`768..787`） | 原厂菜单和 `i` 菜单的声明式操作、条件和目标能力查询 |
 
 核心安全不变量：
 
@@ -55,16 +55,21 @@ C2.01 镜像 Unicorn 回放（`tests/test_ms_video_tone_replay.py`、`tests/test
 typedef struct {
     uint32_t version;           /* FX_Z63_MENU3_VERSION = 3 */
     uint32_t size;              /* sizeof(FxZ63Menu3Caps) = 48 */
-    uint32_t ops_mask;          /* FX_Z63_M3_CAP_* 位图（bit 0..11，全开 0xfff） */
+    uint32_t ops_mask;          /* FX_Z63_M3_CAP_* 位图（bit 0..13） */
     uint32_t cond_mask;         /* 已支持的条件谓词位图 */
-    uint32_t list_targets_mask; /* 已支持的 LIST_EXTEND 目标位图 */
+    uint32_t list_targets_mask; /* 已有消费端的 LIST_EXTEND 目标，当前仅 GENERIC */
     uint32_t max_bindings;      /* 48 */
     uint32_t max_list_items;    /* 16 */
     uint32_t max_events;        /* 64 */
     uint32_t max_batch;         /* 16 */
-    uint32_t reserved[3];
+    union {
+        uint32_t reserved[3];
+        struct { uint32_t context_mask, key_mask, imenu_page_mask; };
+    };
 } FxZ63Menu3Caps;
 ```
+
+最后三个字保留原布局，旧版 Port 返回三个零。新插件按 `1u << 枚举值` 检查各位，零表示该入口未报告支持。C2.01 报告 `context_mask` 的 ANY、PHOTO、VIDEO，`key_mask` 的 RIGHT、FN3 和 `imenu_page_mask` 的 VIDEO。按键各自的触发范围见 4.8。`cond_mask` 表示已接入的谓词，未置回放位。单次读数是否有效由 Port 独立检查。
 
 能力位定义：
 
@@ -82,9 +87,13 @@ typedef struct {
 | `FX_Z63_M3_CAP_PAGE_HOOK` | `1u << 9` |
 | `FX_Z63_M3_CAP_IMENU_BIND` | `1u << 10` |
 | `FX_Z63_M3_CAP_ATOMIC_BATCH` | `1u << 11` |
-| `FX_Z63_M3_CAP_ALL` | `(1u << 12) - 1u` (`0xfff`) |
+| `FX_Z63_M3_CAP_QUERY_CONDITION` | `1u << 12` |
+| `FX_Z63_M3_CAP_QUERY_TARGET` | `1u << 13` |
+| `FX_Z63_M3_CAP_ALL` | `(1u << 14) - 1u` (`0x3fff`) |
 
-旧版 Port 不认识 v3 命令字时会返回 `FX_CAPABILITY` 或 `FX_ARGUMENT`。插件应将 `QUERY_CAPS` 或首次注册收到这两个错误码视为不支持 v3 并优雅降级（保留 v2 扩展开关，停止重试注册）。
+`QUERY_CAPS` 的回复直接复制自 Port 中的只读符号 `fx_z63_menu3_caps`，共 12 个小端 `uint32_t`，顺序同上。它只说明 Port 实现了哪些接口。判断某个目标时要同时检查 `QUERY_TARGET` 的结果。
+
+旧版 Port 对 `QUERY_CAPS` 返回 `FX_CAPABILITY` 或 `FX_ARGUMENT` 时沿用 v2。已有 v3 但未报告 bit 12 或 13 时，跳过缺失的查询，保留原有操作。插件按所需位检测，避免将 `ops_mask` 与常量做全等比较。
 
 ---
 
@@ -111,7 +120,7 @@ typedef struct {
 | 5 | 773 | `FX_Z63_MENU3_BADGE_BIND` | `FxZ63Menu3Badge`（120 B） | `value[0]` = handle | 已接入 `menu3_stock_ui.c` / `menu3_projection.c` |
 | 6 | 774 | `FX_Z63_MENU3_OVERRIDE_TEXT` | `FxZ63Menu3TextOverride`（304 B） | `value[0]` = handle | 已接入 `menu3_projection.c` |
 | 7 | 775 | `FX_Z63_MENU3_ROW_STATE` | `FxZ63Menu3RowState`（80 B） | `value[0]` = handle | 已接入 `menu3_stock_ui.c`、`menu3_projection.c` 与 `video_native_pages.c` |
-| 8 | 776 | `FX_Z63_MENU3_KEY_SHORTCUT` | `FxZ63Menu3Shortcut`（80 B） | `value[0]` = handle | 当前仅接线 `KEY_FN3`（`CTX_ANY`）；其余按键常量已预留待接线 |
+| 8 | 776 | `FX_Z63_MENU3_KEY_SHORTCUT` | `FxZ63Menu3Shortcut`（80 B） | `value[0]` = handle | Fn3 组合键与已挂子页的右键，范围见 4.8 |
 | 9 | 777 | `FX_Z63_MENU3_VALUE_SLIDER` | `FxZ63Menu3Slider`（240 B） | `value[0]` = handle | 已接入 `menu3_projection.c` |
 | 10 | 778 | `FX_Z63_MENU3_PAGE_HOOK` | `FxZ63Menu3PageHook`（32 B） | `value[0]` = handle | 已接入 `menu2_projection.c` 与 `video_native_pages.c` |
 | 11 | 779 | `FX_Z63_MENU3_IMENU_BIND` | `FxZ63Menu3ImenuBind`（80 B） | `value[0]` = handle | 当前已接线视频 `i` 菜单（`FX_Z63_M3_IMENU_VIDEO`）；照片与回放按需接线 |
@@ -121,13 +130,16 @@ typedef struct {
 | 15 | 783 | `FX_Z63_MENU3_UNREGISTER` | `uint32_t handle`（**4 B**） | 无 | 已全链路接线 |
 | 16 | 784 | `FX_Z63_MENU3_POLL_EVENT` | 空（0 B） | `FxZ63Menu3Event`（32 B） | 已全链路接线（无事件返 `FX_EMPTY`） |
 | 17 | 785 | `FX_Z63_MENU3_SET_VALUE` | `FxZ63Menu3SetValue`（8 B） | 无 | 已全链路接线 |
+| 18 | 786 | `FX_Z63_MENU3_QUERY_CONDITION` | `FxZ63Menu3Cond`（12 B） | `FxZ63Menu3ConditionInfo`（16 B） | 单项读数有效性及匹配结果 |
+| 19 | 787 | `FX_Z63_MENU3_QUERY_TARGET` | `FxZ63Menu3TargetQuery`（24 B） | `FxZ63Menu3TargetInfo`（16 B） | 按页面、行或槽位查询已确认的操作 |
 
 全部 ABI 结构体 `_Static_assert` 尺寸：
 `FxZ63Menu3Cond = 12 B`、`FxZ63Menu3Caps = 48 B`、`FxZ63Menu3Subpage = 80 B`、
 `FxZ63Menu3Mutex = 360 B`、`FxZ63Menu3Insert = 480 B`、`FxZ63Menu3ListExtend = 448 B`、
 `FxZ63Menu3Badge = 120 B`、`FxZ63Menu3TextOverride = 304 B`、`FxZ63Menu3RowState = 80 B`、
 `FxZ63Menu3Shortcut = 80 B`、`FxZ63Menu3Slider = 240 B`、`FxZ63Menu3PageHook = 32 B`、
-`FxZ63Menu3ImenuBind = 80 B`、`FxZ63Menu3Event = 32 B`、`FxZ63Menu3SetValue = 8 B`。
+`FxZ63Menu3ImenuBind = 80 B`、`FxZ63Menu3Event = 32 B`、`FxZ63Menu3SetValue = 8 B`、
+`FxZ63Menu3ConditionInfo = 16 B`、`FxZ63Menu3TargetQuery = 24 B`、`FxZ63Menu3TargetInfo = 16 B`。
 
 ---
 
@@ -207,7 +219,9 @@ typedef struct {
 
 - `context`：`CTX_ANY (0)`、`CTX_PHOTO (1)`、`CTX_VIDEO (2)`、`CTX_PLAYBACK (3)`。
 - `key_role`：`KEY_RIGHT (1)`、`KEY_IMENU (2)`、`KEY_FN1 (3)`、`KEY_FN2 (4)`、`KEY_FN3 (5)`、`KEY_DISP (6)`。
-- **当前接线现状**：`z63_features.c` 周期调用 `fx_z63_m3_proj_tick_shortcuts()` 目前仅分发 `FX_Z63_M3_KEY_FN3`（上下文 `FX_Z63_M3_CTX_ANY`）；其余按键常量已保留在 ABI 与注册表，待对应硬件输入入口接线。
+- Fn3 由已启用的 Fn1 + Fn2 合成。只在组合键按下的上升沿派发一次。只启用开关、持续按住或先松开一键均不派发。取景画面、显示管线与照片/视频选择信号都有效时使用 PHOTO 或 VIDEO，其余状态只匹配 ANY。两次轮询之间按下又释放的短按可能漏报。
+- RIGHT 仅观察通用投影页上通过原厂条件、行状态和 `ATTACH_SUBPAGE` 检查的右键回调。按已知照片或视频页归类，其他页面用 ANY。保留原有跳转，不包装覆盖页或未挂子页的行。
+- 优先投递给当前上下文中条件满足的绑定，然后尝试 ANY，同一次输入最多发一个事件。IMENU、FN1、FN2、DISP 没有独立按键输入，注册这些键或 PLAYBACK 上下文返回 `FX_CAPABILITY`。枚举越界返回 `FX_ARGUMENT`。
 
 ### 4.9 `VALUE_SLIDER`（op = 9，`FxZ63Menu3Slider`，240 B）
 
@@ -228,7 +242,7 @@ typedef struct {
 按 `(imenu_page, slot_index)` 独占绑定 `i` 菜单槽位：
 
 - `imenu_page` 必须为 `FX_Z63_M3_IMENU_PHOTO (1)`、`VIDEO (2)` 或 `PLAYBACK (3)`。
-- **当前接线现状**：`native_menus/imenu_strip.c` 已接线视频 `i` 菜单（`FX_Z63_M3_IMENU_VIDEO`）的事件分发；照片与回放 `i` 菜单按需接线。
+- `native_menus/imenu_strip.c` 在视频 `i` 菜单扩展项应用时分发槽位事件。它无法证明用户按下了物理 `i` 键。照片与回放页注册返回 `FX_CAPABILITY`。
 
 ### 4.12 原子事务：`BATCH_BEGIN (12)` / `BATCH_COMMIT (13)` / `BATCH_ABORT (14)`
 
@@ -257,6 +271,27 @@ typedef struct {
 - **`VALUE_SLIDER`**：自动裁剪到 `[min_val, max_val]`，值变化时推送 `EV_SLIDER_CHANGE` 并置 `dirty`。
 - **其他类型**：直接更新 `value` 并在变化时置 `dirty`。
 
+### 4.16 `QUERY_CONDITION`（op = 18）
+
+传入一条 `FxZ63Menu3Cond`，`flags` 只允许 0 或 `NOT`。单项查询没有前一条条件，传 `OR` 返回 `FX_ARGUMENT`。回复的四个 `uint32_t` 依次是 `size, version, valid, matched`。`valid=1` 表示本次有可靠读数，`matched` 表示比较并应用 `NOT` 后的结果。未知时二者都为 0。画幅读到 0 时仍可得到 `valid=1`。查询 `ROW_VALUE_EQ` 只承认调用者自己的句柄。此操作不返回原始设置值，不改变注册、事件或事务状态。
+
+### 4.17 `QUERY_TARGET`（op = 19）
+
+请求的六个 `uint32_t` 依次是 `size=24, version=3, scope, group, page_id, row_or_slot`。以下范围枚举共用前缀 `FX_Z63_M3_`。
+
+| scope | group | page_id | row_or_slot |
+| --- | --- | --- | --- |
+| `NATIVE_PAGE`（1） | 原生组号 | 主菜单或子页 ID | 0 |
+| `NATIVE_ROW`（2） | 原生组号 | 所属页面 ID | 非零行 ID |
+| `IMENU_PAGE`（3） | 0 | `IMENU_PHOTO / VIDEO / PLAYBACK` | 0 |
+| `IMENU_SLOT`（4） | 0 | 同上 | 从 0 开始的实际槽位索引 |
+
+回复的四个 `uint32_t` 依次是 `size, version, evidence, ops_mask`。`evidence` 的 bit 0 表示已有固定接线，bit 1 表示核对过 Port 内已投影的页面。`ops_mask` 复用 `FX_Z63_M3_CAP_*`。只把返回的置位操作视为有依据，未置位表示未知。合法但无法确认的目标返回 `FX_OK` 和两个零。结构、范围或组号错误以及扩展分类页返回 `FX_ARGUMENT`。
+
+- 视频文件类型和色调覆盖页有进入通知、预留单选项的固定接线。按行只报告对应的预留项，文件类型页的三个扩展等级另支持 `ROW_STATE`。页面级能力不保证任意行可用，也不保证退出事件。
+- 视频 `i` 菜单仅扩展槽位 17 至 24 有应用事件入口。原厂槽位、照片和回放页保持未知。这个结果不表示相应扩展已启用或当前可选。
+- 主菜单和普通原生页查询只尝试一次投影锁。核对页面标识、回调、描述符以及 Port 管理的行表和事件表范围后，页面报告进入入口和实际已投影的操作，原厂行报告 `ROW_STATE`。未投影、锁忙、溢出缓冲或无法验证的指针不提供投影依据。查询不会打开页面或调用 UI，也不承诺剩余槽位、当前可见性或真机验收结果。
+
 ---
 
 ## 5. 声明式条件谓词（`FxZ63Menu3Cond[4]`）
@@ -264,7 +299,8 @@ typedef struct {
 每条条件占 12 B：`{uint16_t kind, flags; uint32_t target, value;}`。
 
 - **求值规则**：跳过 `kind == FX_Z63_M3_COND_ALWAYS && flags == 0` 的空槽；其余项从左到右组合：默认 `AND`，若置 `FX_Z63_M3_COND_OR (1<<1)` 则与累积结果做 `OR`；若置 `FX_Z63_M3_COND_NOT (1<<0)` 则先对单项结果取反。无有效条件时返回真。
-- **实时事实供给现状**（对照 `module_services/video_log_display_svc.c` 中 `m3_read_facts()` / `m3_read_gate()`）：
+- 每次只读取条件用到的设置。未接入、读取失败、门控或目标句柄不存在、没有当前父行、掩码索引越界时，该单项直接为假，`NOT` 也不能把它反转成真。其余项仍按上述规则组合。成功读取的零值可正常比较。
+- 读数由 `module_services/video_log_display_svc.c` 的 `m3_read_facts()` 和 `m3_read_gate()` 提供。
 
 | 谓词枚举 | `target` / `value` 含义 | 实时供给现状 |
 | --- | --- | --- |
@@ -278,12 +314,12 @@ typedef struct {
 | `FX_Z63_M3_COND_VIDEO_FILE_TYPE_MASK` | `value` = 位掩码（type < 32） | 已供给 |
 | `FX_Z63_M3_COND_VIDEO_TONE_EQ` | `value` = 当前视频色调模式 | 已供给 |
 | `FX_Z63_M3_COND_VIDEO_TONE_MASK` | `value` = 位掩码（tone < 32） | 已供给 |
-| `FX_Z63_M3_COND_PHOTO_AREA_EQ` | `value` = 照片画幅 | 暂未接入实时读数（当前为 `0`），使用前须先补齐提供者 |
-| `FX_Z63_M3_COND_PHOTO_AREA_MASK` | `value` = 照片画幅掩码 | 暂未接入实时读数（当前为 `0`），使用前须先补齐提供者 |
-| `FX_Z63_M3_COND_PHOTO_QUALITY_EQ` | `value` = 照片画质 | 暂未接入实时读数（当前为 `0`），使用前须先补齐提供者 |
-| `FX_Z63_M3_COND_AF_MODE_EQ` | `value` = AF 模式 | 暂未接入实时读数（当前为 `0`），使用前须先补齐提供者 |
-| `FX_Z63_M3_COND_AF_SUBJECT_EQ` | `value` = AF 主体 | 已供给（`fx_z63_ai_model_peek`） |
-| `FX_Z63_M3_COND_PLAYBACK_MODE` | 回放模式 | 暂未接入实时读数（当前为 `0`），使用前须先补齐提供者 |
+| `FX_Z63_M3_COND_PHOTO_AREA_EQ` | `value` = 照片画幅设置值 | `Z63_PT_KEY_IMAGE_AREA` |
+| `FX_Z63_M3_COND_PHOTO_AREA_MASK` | `value` = 照片画幅掩码 | 与画幅相等条件共用一次读取 |
+| `FX_Z63_M3_COND_PHOTO_QUALITY_EQ` | `value` = 照片画质设置值 | `Z63_PT_KEY_QUALITY` |
+| `FX_Z63_M3_COND_AF_MODE_EQ` | `value` = 照片对焦模式设置值 | `Z63_AF_OVL_FOCUS_KEY` |
+| `FX_Z63_M3_COND_AF_SUBJECT_EQ` | `value` = AF 主体 | `fx_z63_ai_model_peek` 报告有效时可用 |
+| `FX_Z63_M3_COND_PLAYBACK_MODE` | 回放模式 | 未接入。非取景状态还可能是菜单，无法据此确认回放 |
 | `FX_Z63_M3_COND_LOCALE_EQ` | `value` = 机身语言码 | 已供给 |
 | `FX_Z63_M3_COND_ROW_VALUE_EQ` | `target` = v3 句柄，`value` = 期望值 | 已供给（查注册表槽位 `value`） |
 
