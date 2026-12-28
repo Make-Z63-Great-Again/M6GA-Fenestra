@@ -18,11 +18,12 @@
 #include "native_menus/menu2_projection.h"
 #include "fenestra_memory.h"
 
-extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
+extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window)); extern void fx_z63_ai_model_tick(void);
 #pragma weak fx_z63_m3_proj_tick_shortcuts
 #pragma weak fx_z63_demand_loader_tick
 #pragma weak fx_z63_demand_shutdown
 #pragma weak fx_z63_ai_model_tick
+
 
 static int binding_name_eq(const char *a, const char *b) {
     if (!a || !b) return 0;

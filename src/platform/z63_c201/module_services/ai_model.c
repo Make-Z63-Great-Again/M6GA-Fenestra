@@ -13,8 +13,7 @@ extern int fx_z63_app_ready(void);
 
 static _Atomic uint32_t s_ai_lock, s_ai_revision, s_ai_subject;
 static _Atomic uint32_t s_ai_variants[FX_Z63_AI_SLOT_COUNT];
-static _Atomic uint32_t s_ai_active_mask, s_ai_last_result, s_ai_last_detail;
-static _Atomic uint32_t s_ai_stop_pending;
+static _Atomic uint32_t s_ai_active_mask, s_ai_last_result, s_ai_last_detail, s_ai_stop_pending;
 static uint32_t s_ai_applied_valid;
 static FxZ63AiSpec s_ai_applied_specs[FX_Z63_AI_SLOT_COUNT];
 
