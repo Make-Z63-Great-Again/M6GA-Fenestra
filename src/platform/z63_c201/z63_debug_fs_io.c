@@ -142,28 +142,31 @@ static uint32_t bulk_read_fd_commit(FxPortState *s, FxZ63DebugControlState *d, F
     if (b->length > FX_Z63_DEBUG_FS_BULK_CHUNK_MAX) return FX_Z63_DEBUG_ARGUMENT;
     uint8_t *data_dst = dbg_bulk_data_ptr(d);
     if (!data_dst) return FX_Z63_DEBUG_NOT_READY;
-    uint32_t status = FX_Z63_DEBUG_OK, out_data = 0u;
+    uint32_t status = FX_Z63_DEBUG_OK, got = 0u;
     uint64_t pos = 0u, total = b->total_hint;
-    uint8_t *body = data_dst - 16u;
-    uint8_t *hdr = data_dst - 16u - FX_Z63_DEBUG_HEADER;
     if (!total && os_raw_seek(d, fd, 0, FX_Z63_SEEK_END, &total) != 0) {
         status = FX_Z63_DEBUG_NOT_READY;
     } else if (os_raw_seek(d, fd, (int64_t)b->offset, FX_Z63_SEEK_SET, &pos) != 0) {
         status = FX_Z63_DEBUG_NOT_READY;
     } else {
-        uint32_t got = 0u;
         if (!fx_z63_dbg_io_active(s)) return FX_Z63_DEBUG_DENIED;
-        if (b->length && os_raw_read_aligned(fd, data_dst, b->length, &got) != 0) {
+        if (b->length && os_raw_read_aligned(fd, data_dst, b->length, &got) != 0)
             status = FX_Z63_DEBUG_NOT_READY;
-        } else {
-            /* Wire format for FS_READ_CHUNK / FS_AUDIT / DIAG_READ is <4I:
-             * (off32, actual32, total32, crc32) right before DMA data. */
-            dbg_put32(body + 0, (uint32_t)b->offset);
-            dbg_put32(body + 4, got);
-            dbg_put32(body + 8, (uint32_t)total);
-            dbg_put32(body + 12, dbg_crc32_buf(data_dst, got));
-            out_data = 16u + got;
-        }
+    }
+    return fx_z63_dbg_commit_read(s, ptp, b, data_dst, got, (uint32_t)total, status, ptp_rc_out);
+}
+
+uint32_t fx_z63_dbg_commit_read(FxPortState *s, FxPtp *ptp, const FxZ63DebugBulkFd *b,
+                                uint8_t *data, uint32_t count, uint32_t total,
+                                uint32_t status, uint32_t *ptp_rc_out) {
+    uint8_t *body = data - 16u, *hdr = body - FX_Z63_DEBUG_HEADER;
+    uint32_t out_data = 0u;
+    if (status == FX_Z63_DEBUG_OK) {
+        dbg_put32(body + 0, (uint32_t)b->offset);
+        dbg_put32(body + 4, count);
+        dbg_put32(body + 8, total);
+        dbg_put32(body + 12, dbg_crc32_buf(data, count));
+        out_data = 16u + count;
     }
     memset(hdr, 0, FX_Z63_DEBUG_HEADER);
     memcpy(hdr, "FDBR", 4u);

@@ -37,6 +37,26 @@ always stripped on boot so every power cycle starts with both OFF.
 - Closing the module binding, disabling the menu switch, a module panic,
   PTP session change or shutdown revokes the endpoint.
 
+## USB menu screenshots
+
+The C2.01 screenshot extension to FDBG v2 is available with a matching
+`debug_bridge.wlm`. It requires Developer Mode, the installed menu and one
+supported 1024 × 682 rear LCD menu layer. It samples display-controller
+state and reads only translated DDR planes. The Port checks the UI and
+display configuration before and after copying pixels. It retains one
+bounded RAM frame until the next capture, bulk timeout, or session cleanup.
+No display registers or card files are written.
+
+After bulk negotiation, FDBG operation 38 accepts an empty capture request
+with zero arguments and returns six little-endian words for frame token,
+width, height, total bytes, page and row. A read request passes the token
+in the 64-bit address field and byte offset and length in the two arguments.
+The reply is the usual offset, length, total and CRC-32 header followed by
+the data. The frame contains packed Y0/Y1/U/V samples, then the alpha plane.
+The host composites the menu layer over black. Its transparent areas omit
+the live-view video plane. The scope is the menu image before panel processing.
+Multiple menu slots and incompatible geometry are refused.
+
 ## C2.01 stock preimages
 
 The exact 88,830,365-byte C2.01 EG (`SHA-256 <stock-image-sha256>`) is checked by
