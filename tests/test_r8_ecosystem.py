@@ -863,6 +863,7 @@ int main(void) {
 #include <string.h>
 #include "fenestra_core_port.h"
 static uint8_t g_core_img[8192] __attribute__((aligned(4096)));
+uint8_t __fx_pie_mem_end[4096] __attribute__((aligned(4096)));
 static uint8_t g_ctrl[4096] __attribute__((aligned(4096)));
 const FxCoreExport fx_core_exports[1] = {{0u, 0}};
 const uint32_t fx_core_export_count = 0u;
@@ -989,6 +990,23 @@ int main(void) {
     fx_universal_core_start(&boot);
     assert(atomic_load((_Atomic uint32_t *)(custom_ctrl + 20u)) == FX_BOOT_STAGE_CORE_ENTERED);
     assert(atomic_load((_Atomic uint32_t *)(custom_ctrl + 24u)) == (uint32_t)FX_ARGUMENT);
+
+    /* Bundled data cannot spill into Core or fall back to a stale external Port. */
+    struct { FxCardPieHeader pie; char tag[4]; } extra = {
+        {FX_CARD_PIE_MAGIC, 4096u, 4352u, 8192u, 8448u, 0u}, {'F','P','B','1'}};
+    boot.boot_drive = 'B';
+    boot.header_extra = &extra;
+    boot.header_extra_bytes = sizeof(extra);
+    boot.image_base = (uintptr_t)__fx_pie_mem_end - 8192u;
+    boot.image_bytes = 8448u;
+    boot.image_mem_bytes = 12288u;
+    fx_universal_core_start(&boot);
+    assert(atomic_load((_Atomic uint32_t *)(custom_ctrl + 20u)) == FX_BOOT_STAGE_PORT_VALIDATE);
+    assert(atomic_load((_Atomic uint32_t *)(custom_ctrl + 24u)) == (uint32_t)FX_INTEGRITY);
+    boot.image_mem_bytes = 8192u;
+    fx_universal_core_start(&boot);
+    assert(atomic_load((_Atomic uint32_t *)(custom_ctrl + 24u)) == (uint32_t)FX_BOUNDS);
+    assert(!g_opened[0]);
     return 0;
 }
 '''

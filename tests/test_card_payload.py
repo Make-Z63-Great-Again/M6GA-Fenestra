@@ -14,6 +14,36 @@ from card_payload import ADDRESS, CAPACITY, HEADER, HEADER_MAX, HEADER_PREFIX, c
 
 
 class CardPayloadTests(unittest.TestCase):
+    def test_bundled_port_preserves_bss_and_relocations(self):
+        from build_card_fenestra import HEADER as port_header, PORT_ABI, PORT_MAGIC
+        from card_payload import pack_pie
+        from file_io import sha
+        from pack_boot_port import bundle
+
+        data = bytes(4096) + b'core'
+        boot = pack_pie(data, 4096, 4, 4800, [112], 0)
+        core = dict(port_bundle='FPB1', core_sha256=sha(data), core_abi_sha256=bytes(32).hex(),
+                    exports={'foo': '0000000000000001'})
+        port = bytearray(4112)
+        port_header.pack_into(port, 0, PORT_MAGIC, PORT_ABI, port_header.size, 0, bytes(32), bytes(32),
+                              4096, 0, 8192, 4096, 4, 1, 256, 4096, 160, 164, 168, 176)
+        struct.pack_into('<Q', port, 256, 1)
+        struct.pack_into('<4I', port, 4096, 112, 120, 128, 136)
+        struct.pack_into('<I', port, 12, zlib.crc32(port[16:], zlib.crc32(port[:12])))
+        payload = bundle(core, boot, port)
+        result = parse_header(payload)
+        self.assertEqual(result['extra_header'][24:], b'FPB1')
+        self.assertEqual(result['image'], data.ljust(12288, bytes(1)) + port + struct.pack('<I', 112))
+        self.assertEqual(result['pie']['total_mem_bytes'], 24576)
+        for bad in (dict(core, exports={}), dict(core, port_bundle=None), dict(core, core_abi_sha256='ff'*32)):
+            with self.assertRaises(ValueError):
+                bundle(bad, boot, port)
+        with self.assertRaises(ValueError):
+            bundle(core, payload, port)
+        port[-1] ^= 1
+        with self.assertRaises(ValueError):
+            bundle(core, boot, port)
+
     def test_format_and_bounds(self):
         image = bytes.fromhex('1f2003d5c0035fd6')
         prefix = struct.pack('<4sIIII',b'FNB3',24,8,4,0)

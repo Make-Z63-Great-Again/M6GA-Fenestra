@@ -320,22 +320,22 @@ def build_core(destination, *, overwrite=False, timeout=180):
     card.mkdir()
     (card / 'BOOT.BIN').write_bytes(payload)
 
-    exports = {name: f'{h:016x}' for h, name in export_rows}
     report = dict(
         abi=PORT_ABI,
         pie=True,
         core_sha256=sha(pie['image']),
         core_abi_sha256=core_abi_sha,
         core_bytes=len(pie['image']),
+        port_bundle='FPB1',
         boot_bytes=len(payload),
         rx_bytes=pie['rx_bytes'],
         rw_file_bytes=pie['rw_file_bytes'],
         rw_mem_bytes=pie['rw_mem_bytes'],
         total_mem_bytes=pie['total_mem_bytes'],
         reloc_count=len(pie['relocs']),
-        export_count=len(exports),
+        export_count=len(export_rows),
         entry=entry,
-        exports=exports,
+        exports={name: f'{h:016x}' for h, name in export_rows},
     )
     (out / 'core.json').write_text(json.dumps(report, indent=2) + '\n', encoding='ascii')
     return {key: value for key, value in report.items() if key != 'exports'}
