@@ -328,6 +328,7 @@
       "z63_debug_control.c",
       "z63_debug_fs_io.c",
       "z63_debug_proto.c",
+      "z63_debug_screen.c",
       "z63_features.c"
     ],
     "linker_script": "emulation/z63_core.ld",

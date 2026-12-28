@@ -26,6 +26,8 @@ typedef struct FxZ63DebugControlState {
     uint8_t *bulk_comp;
     uint8_t *io_scratch;
     uint32_t io_scratch_cap;
+    uint8_t *screen_pixels;
+    uint32_t screen_token;
     uint32_t (*seek64)(int32_t fd, int64_t off, uint32_t whence, uint64_t *pos);
 } FxZ63DebugControlState;
 

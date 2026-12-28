@@ -45,6 +45,7 @@ HARNESS = r'''
 #include <string.h>
 
 #include "z63_debug_control.h"
+#include "module_services/ms_addrs.h"
 
 typedef struct {
     char name[128];
@@ -70,6 +71,43 @@ static int g_last_gate_set_on = 0;
 static FxPtp g_ptp;
 static FxPortState g_port;
 static FxZ63FeatureState g_fs;
+static FxNativePage g_page;
+static uint8_t g_evf;
+static uint32_t g_lcd[0x3000u / 4u];
+static uint8_t g_color[1024u * 682u * 2u], g_alpha[1024u * 682u];
+static const uint64_t g_color_addr = FX_Z63_DEBUG_RAM_BEGIN + 0x1000000u;
+static const uint64_t g_alpha_addr = FX_Z63_DEBUG_RAM_BEGIN + 0x1200000u;
+
+const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
+    if (at == Z63_DS_EVF_SELECTED && bytes == 1u) return &g_evf;
+    if (at == g_color_addr && bytes == sizeof(g_color)) return g_color;
+    if (at == g_alpha_addr && bytes == sizeof(g_alpha)) return g_alpha;
+    if (at >= Z63_DS_REAR && at <= Z63_DS_REAR + sizeof(g_lcd) - 4u && bytes == 4u)
+        return (const uint8_t *)g_lcd + (at - Z63_DS_REAR);
+    return 0;
+}
+
+static void display_tuple(void) {
+    g_page.identity = 0x7000u << 16;
+    atomic_store(&g_port.menu_attached, 1u);
+    g_lcd[0x1200u / 4u] = g_lcd[0x2100u / 4u] = 3u;
+    g_lcd[0x132cu / 4u] = 1024u;
+    g_lcd[0x1328u / 4u] = 682u;
+    g_lcd[0x2200u / 4u] = 6u;
+    g_lcd[0x2204u / 4u] = g_lcd[0x2400u / 4u] = (682u << 16) | 1024u;
+    g_lcd[0x2440u / 4u] = (uint32_t)(g_color_addr + Z63_DS_BUS);
+    g_lcd[0x2444u / 4u] = (uint32_t)((g_color_addr + Z63_DS_BUS) >> 32);
+    g_lcd[0x2500u / 4u] = (uint32_t)(g_alpha_addr + Z63_DS_BUS);
+    g_lcd[0x2504u / 4u] = (uint32_t)((g_alpha_addr + Z63_DS_BUS) >> 32);
+    g_lcd[0x2580u / 4u] = 2048u;
+    g_lcd[0x25c0u / 4u] = 1024u;
+    g_lcd[0x2640u / 4u] = 1u;
+    g_lcd[0x2864u / 4u] = 0x5a0040u;
+    g_lcd[0x2868u / 4u] = 0xd2ea40u;
+    g_lcd[0x286cu / 4u] = 0x007140u;
+    memset(g_alpha, 255, sizeof(g_alpha));
+    memcpy(g_color, "menu", 4u);
+}
 
 static int find_file(const char *rel) {
     for (int i = 0; i < 16; ++i)
@@ -230,7 +268,11 @@ FxPortState *fx_port_state(void) { return &g_port; }
 FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
 void *fx_port_allocate(uint32_t bytes) { return calloc(1u, bytes ? bytes : 1u); }
 void fx_port_release(void *p) { free(p); }
-const FxPortHal *fx_port_hal(void) { return 0; }
+static void *current_page(void) { return g_page.identity ? &g_page : 0; }
+const FxPortHal *fx_port_hal(void) {
+    static const FxPortHal hal = {.ui.current_page = current_page};
+    return &hal;
+}
 int fx_z63_gate_get_feature(FxZ63FeatureState *fs, uint32_t id_code) {
     if (id_code == Z63_FEATURE_DEBUG_BRIDGE || id_code == Z63_FEATURE_CARD_WRITE)
         return atomic_load(&fs->gate.master_on) && atomic_load(&fs->gate.dev_mode);
@@ -380,6 +422,7 @@ int main(void) {
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_REMOTE_KEY, FX_Z63_DEBUG_KEY_OK, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_GOTO, 0x7010u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_TAP, 500u, 500u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
     /* Card FS read/write works with dev_mode=0 when USB debug is enabled. */
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "USB.TXT", 7u, &rep) == FX_Z63_DEBUG_OK);
     uint32_t uh = (uint32_t)rep.data[0];
@@ -565,11 +608,52 @@ int main(void) {
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_DIGEST_FD, bh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
     assert(fx_ptp_get32(rep.data + 0) == 32768u && g_read_calls == 2u && g_last_read_len == 32768u);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_CLOSE, bh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+
+    /* Capture requires one stable menu plane. Transfer reads the frozen RAM copy. */
+    display_tuple();
+    g_lcd[0x2640u / 4u] = 3u;
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_NOT_READY);
+    g_lcd[0x2640u / 4u] = 1u;
+    g_lcd[0x2684u / 4u] = 1u;
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_NOT_READY);
+    g_lcd[0x2684u / 4u] = 0u;
+    g_lcd[0x100u / 4u] = 3u;
+    g_alpha[0] = 254u;
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_NOT_READY);
+    g_alpha[0] = 255u;
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    const uint32_t frame_id = fx_ptp_get32(rep.data);
+    assert(rep.bytes == 24u && frame_id && fx_ptp_get32(rep.data + 4u) == 1024u);
+    assert(fx_ptp_get32(rep.data + 8u) == 682u && fx_ptp_get32(rep.data + 16u) == 0x7000u);
+    memcpy(g_color, "next", 4u);
+    fx_ptp_put32(req2 + 16u, 3u);
+    fx_ptp_put32(req2 + 28u, fx_ptp_crc(req2, sizeof(req2)));
+    assert(fx_ptp_submit(&g_ptp, req2, sizeof(req2)) == FX_PTP_OK);
+    nxt2 = call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0);
+    memcpy(&pr2, nxt2.data, sizeof(pr2));
+    memset(&bf, 0, sizeof(bf));
+    bf.session = pr2.session; bf.generation = pr2.generation; bf.request_id = pr2.request_id;
+    bf.handle = frame_id + 1u; bf.length = 4u; bf.status = FX_Z63_DEBUG_SCREENSHOT; bf.echoed_id = 89u;
+    assert(call_raw(token, &cookie, FX_Z63_DBG_IO_SCREEN_READ_COMMIT, &bf, sizeof(bf)).value[0] == FX_Z63_DEBUG_STALE);
+    bf.handle = frame_id; bf.offset = UINT64_MAX;
+    assert(call_raw(token, &cookie, FX_Z63_DBG_IO_SCREEN_READ_COMMIT, &bf, sizeof(bf)).value[0] == FX_Z63_DEBUG_ARGUMENT);
+    bf.offset = 0u;
+    fx_port_media_lost = 1u;
+    br = call_raw(token, &cookie, FX_Z63_DBG_IO_SCREEN_READ_COMMIT, &bf, sizeof(bf));
+    fx_port_media_lost = 0u;
+    assert(br.value[0] == FX_Z63_DEBUG_OK && br.value[1] == FX_PTP_OK);
+    assert(fx_ptp_fetch(&g_ptp, sess, 3u, 0u, fetched, sizeof(fetched), &fb) == FX_PTP_OK);
+    assert(fb == FX_PTP_HEADER + 32u + 16u + 4u);
+    assert(fx_ptp_get32(fetched + FX_PTP_HEADER + 4u) ==
+           (FX_Z63_DEBUG_SCREENSHOT << 16 | FX_Z63_DEBUG_PROTOCOL_VERSION));
+    assert(fx_ptp_get32(ch + 8u) == sizeof(g_color) + sizeof(g_alpha));
+    assert(memcmp(ch + 16u, "menu", 4u) == 0);
+
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_READ, 0, 0, "BIG.BIN", 7u, &rep) == FX_Z63_DEBUG_OK);
     bh = (uint32_t)rep.data[0];
     int32_t stale_fd = g_fs.debug->raw_fds[bh - 1u];
     fx_port_media_lost = 1u;
-    bf.handle = bh;
+    bf.handle = bh; bf.length = 32768u;
     br = call_raw(token, &cookie, FX_Z63_DBG_IO_BULK_READ_FD_COMMIT, &bf, sizeof(bf));
     assert(br.value[0] == FX_Z63_DEBUG_NOT_READY);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_SEEK, bh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_NOT_READY);
@@ -581,6 +665,7 @@ int main(void) {
 
     atomic_store(&g_ptp.locked, 1u);
     fx_z63_debug_ctrl_on_disconnect(&g_port);
+    assert(!g_fs.debug->screen_pixels);
     assert(!fx_z63_debug_session());
     assert(atomic_load(&g_fs.debug->cleanup_pending));
     atomic_store(&g_ptp.locked, 0u);
@@ -650,6 +735,7 @@ class Z63DebugControlHostTests(unittest.TestCase):
                 str(ROOT / "src/platform/z63_c201/z63_debug_control.c"),
                 str(ROOT / "src/platform/z63_c201/z63_debug_fs_io.c"),
                 str(ROOT / "src/platform/z63_c201/z63_debug_proto.c"),
+                str(ROOT / "src/platform/z63_c201/z63_debug_screen.c"),
                 "-o", str(exe),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)

@@ -103,6 +103,7 @@ void fx_z63_dbg_raw_close_all(FxZ63DebugControlState *d) {
 
 void fx_z63_dbg_release_bulk(FxPortState *s, FxZ63DebugControlState *d) {
     if (!d || atomic_load(&d->owner_users)) return;
+    fx_z63_dbg_release_screen(d);
     FxPtp *ptp = s ? fx_port_core_ptp(s) : 0;
     if (ptp && (d->bulk_req || d->bulk_resp || d->bulk_comp)) {
         uint8_t *r0 = 0, *r1 = 0, *r2 = 0;
@@ -387,14 +388,17 @@ static FxResult dispatch_locked(FxPortState *s, FxZ63DebugControlState *d,
     a->value[0] = FX_Z63_DEBUG_OK;
     if (cmd >= FX_Z63_DBG_IO_PTP_NEXT && cmd <= FX_Z63_DBG_IO_PTP_CAPS)
         return res_ptp_cmd(s, d, cmd, q, a);
-    if (cmd == FX_Z63_DBG_IO_BULK_WRITE_FD || cmd == FX_Z63_DBG_IO_BULK_READ_FD_COMMIT) {
+    if (cmd == FX_Z63_DBG_IO_BULK_WRITE_FD || cmd == FX_Z63_DBG_IO_BULK_READ_FD_COMMIT ||
+        cmd == FX_Z63_DBG_IO_SCREEN_READ_COMMIT) {
         if (q->bytes != sizeof(FxZ63DebugBulkFd)) return FX_ARGUMENT;
         FxZ63DebugBulkFd bf;
         memcpy(&bf, q->data, sizeof(bf));
         if (bf.session != atomic_load(&d->io_session)) return FX_STATE;
         bf.opcode = cmd;
         uint32_t ptp_rc = FX_PTP_OK;
-        a->value[0] = fx_z63_dbg_exec_bulk_fd(s, d, &bf, &ptp_rc);
+        a->value[0] = cmd == FX_Z63_DBG_IO_SCREEN_READ_COMMIT
+            ? fx_z63_dbg_screen_read(s, d, &bf, &ptp_rc)
+            : fx_z63_dbg_exec_bulk_fd(s, d, &bf, &ptp_rc);
         a->value[1] = ptp_rc;
         return FX_OK;
     }
