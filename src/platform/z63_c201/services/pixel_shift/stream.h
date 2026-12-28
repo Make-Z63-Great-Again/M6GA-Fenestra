@@ -44,8 +44,8 @@ static FxResult close_output(void)
     int32_t fd = job.fd;
     job.fd = -1;
     if (fd < 0) return FX_OK;
-    if (!medium_ready()) return FX_INTERRUPTED;
-    return FX_PORT_CLOSE_FILE(fd) ? FX_CLOSE : FX_OK;
+    FxResult closed = FX_PORT_CLOSE_FILE(fd) ? FX_CLOSE : FX_OK;
+    return medium_ready() ? closed : FX_INTERRUPTED;
 }
 
 /* C2.01 rename can remove an existing destination. Never rename or delete
@@ -61,8 +61,8 @@ static FxResult choose_output(uint32_t number)
         int32_t fd = fx_port_card_open(job.dst, 0u, 0u);
         if ((uint32_t)fd == UINT32_C(0x80001001) || (uint32_t)fd == UINT32_C(0x80000010)) return FX_OK;
         if (fd < 0) return FX_IO;
-        if (!medium_ready()) return FX_INTERRUPTED;
         if (FX_PORT_CLOSE_FILE(fd)) return FX_CLOSE;
+        if (!medium_ready()) return FX_INTERRUPTED;
     }
     return FX_STALE;
 }
@@ -78,7 +78,8 @@ static int output_matches(void)
         FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn), fd, job.bounce, sizeof(job.header), &got) &&
         got == sizeof(job.header) && !memcmp(job.bounce, job.header, sizeof(job.header)) &&
         medium_ready() && job.seek(fd, 0, FX_SEEK_END, &size) == 1u && size == job.written;
-    return medium_ready() && !FX_PORT_CLOSE_FILE(fd) && match;
+    uint32_t closed = !FX_PORT_CLOSE_FILE(fd);
+    return medium_ready() && closed && match;
 }
 
 static FxResult end_job(void)
