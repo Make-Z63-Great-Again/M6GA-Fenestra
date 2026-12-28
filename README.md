@@ -10,17 +10,17 @@
 
 > 若仓库中保留 `z63-c202`（`src/platform/z63_c202` 等）目录，仅为历史参考与结构对照；它不是 C2.01 地址、门禁、构建或验收入口。C2.01 开发与验收请以 `src/platform/z63_c201/` 为准。
 
-## 本基线已包含（`v0.4.0-beta.1`）
+## 本基线已包含（`v0.5.0-beta.1`）
 
 - **同步上游 `WonderLantern/Fenestra` `release/v1.0` ABI 3 PIE 底座**：
-  - 共享 `FENESTRA/BOOT.BIN`（Frozen Loader 不变）、原生安全格式化（Safe Format）与 NVM 虚拟持久化保护。
+  - 共享 `FENESTRA/BOOT.BIN`（本版发布包沿用已完成多轮真机冷启验证的 `347,036 B` `BOOT.BIN`，含 `BOOTPKG.BIN` 顺序加载器与共享 CRC-32 表）、原生安全格式化（Safe Format）与 NVM 虚拟持久化保护。
   - 动态启动盘符透传（`A:` / `B:`）、Loader/Port 版本透传、`--m6ga-body-identity`（`P_236BBD.BIN`）。
-- **Z6III C2.01 PIE Port（`114` 条 PIE 安全路由）**：
-  - **关机与热恢复修复（Milestone 1.5 + boot-flag drain）**：关机时无缺口恢复全部路由、代码页与菜单根，并等待 loader 排空关机 tick，确保 `B_236BBD.FLG` 正常删除。
-  - **菜单、字体与扩展服务（Milestone 2A + 6 类菜单重构）**：统一 6 大分类菜单（拍摄辅助 / 照片功能 / 视频功能 / 对焦与识别 / 系统设置 / 调试功能）、MiSans 中文字体运行时、易失性开发者模式、统一 `FENESTRA/PLUGINS/` 目录（加载器、插件管理与 `make card` / `release-zip` 均对齐），以及 6 项核心扩展服务（`z63.menu`、`z63.gate`、`z63.font`、`z63.file`、`z63.card_config`、`z63.callback`）。
-  - **多插件并发与 SD DMA 读取修复**：`z63.menu` v2 槽位锁与实时状态诊断（`A`/`F`/`E`/`M`，已移除缺失字形 `@`）；新增 `port_card_dma.h`，所有 Port 读卡均经 512 B 对齐 2 KiB bounce buffer 与前后 `dc civac`/`dsb sy` 同步，修复 Z6III 多插件加载时的 `FX_BOUNDS (E9)`。
-  - **17 项便携业务服务（Milestone 2B + 3A，已真机验证 `lang_switch` + `grid_unlock`）**：`camera.system.language` v1（含 `LANG_SET_CUSTOM`）、`camera.display.grid` v1（19-hook 原厂 d16/g17 9 档网格解锁 + `GRID_SET_UNLOCK`）、`camera.photo.wav_shutter` v2（慢门/B门/尾音）、`camera.video.orientation` v1、`camera.power.status` v1、`camera.exposure.highlight` v1、`camera.af.subjects` v1、`camera.af.prefer` v1、`camera.ui.theme` v1、`camera.audio.record` v1、`camera.photo.finish` v1、`camera.photo.log` v1、`camera.display.scene` v1、`camera.stabilizer.guide` v1、`camera.video.quality` v1、`camera.video.prores` v1、`module.memory` v1（`QUERY` 可用；`BORROW` 返回 `FX_CAPABILITY`）。
-- **历史分支与重型 Hook 归档**：旧版 `v0.3` 主线与关键历史分支已保留为只读归档 Tag（`archive-legacy-v0.3-main`、`archive-pr84-font-subset`、`archive-dev-pack2plus-20261224`），仓库分支列表仅保留唯一主线 `main`。
+- **Z6III C2.01 PIE Port（`340` 条 PIE 安全路由）**：
+  - **原生菜单 v3 抽象与原厂体验重构**：`z63.menu` v3 原生菜单原语（插行/子页/互斥选项/列表/滑块/主菜单与 `i` 菜单同步）；扩展功能页全部开关与系统设置项改为 Z6III 原厂 ON/OFF 滑块控件，扁平化系统设置页并修复 `?` 问号帮助按钮与解释文案。
+  - **首启性能大幅优化**：支持按需/分层 `BOOTPKG.BIN` 加载（常驻 + 按需唤醒 + 内嵌中文字体），结合 exFAT 单簇宽读与预读扇区零拷贝借用（`root_views`），真机冷启加载完成时间压至 `62 ms`（字体就绪 `69 ms`）。
+  - **关机保护与热更新**：关机时无缺口恢复全部路由、代码页与菜单根，关机前尽早持久化开关；支持双槽安全格式化保护重挂保留 worker、启动失败分配回滚与单插件热更新。
+  - **31 模块原生服务与 USB 调试**：覆盖 R3D NE 原厂 RAW 品质与逐段绑定、Open Gate 校验、Log 录像色域与 MOV 色彩元数据恢复、BirdFind 布局校验与 AF 页面让渡等 31 模块服务支持；默认开启 USB 调试（修复字号），分离只读诊断与受控写卡，仅开放 `A:\FENESTRA\` 白名单目录与原子审计日志。
+  - **历史归档**：旧版 `v0.3` 主线与关键历史分支已保留为只读归档 Tag（`archive-legacy-v0.3-main`、`archive-pr84-font-subset`、`archive-dev-pack2plus-20261224`）。
 
 首次发布前拿掉的功能见 [docs/z63-removed-features.md](docs/z63-removed-features.md)；已知问题见 [docs/z63-known-issues-20261224.md](docs/z63-known-issues-20261224.md)。
 
