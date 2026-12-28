@@ -10,7 +10,7 @@
 
 > 若仓库中保留 `z63-c202`（`src/platform/z63_c202` 等）目录，仅为历史参考与结构对照；它不是 C2.01 地址、门禁、构建或验收入口。C2.01 开发与验收请以 `src/platform/z63_c201/` 为准。
 
-## 本基线已包含（`v0.5.2-beta.2`）
+## 本基线已包含（`v0.5.2-beta.3`）
 
 - **同步上游 `WonderLantern/Fenestra` `release/v1.0` ABI 3 PIE 底座与 FPB1 组合包支持**：
   - 共享 Core（`FENESTRA/BOOT.BIN`）支持可选 **FPB1 单文件组合包**（Core 与 Z6III C2.01 Port 合为单个 `BOOT.BIN`，零额外读卡 `core_port_read_calls=0`）以及常规独立 `PORTS/P_236BBD.BIN` 模式。
