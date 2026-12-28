@@ -14,7 +14,7 @@ rwhq_display_rate_gate:
     ldr x16, 8f
     blr x16
     ldr w1, [sp, #0x10]
-    ldr w2, [sp, #0x14]
+    ldr w2, [sp, #0x18]
     ldr w3, [sp, #0x28]
     bl rwhq_display_rate
     ldp x29, x30, [sp], #0x40
