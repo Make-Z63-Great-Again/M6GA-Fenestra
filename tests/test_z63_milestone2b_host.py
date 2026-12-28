@@ -546,12 +546,23 @@ int main(void) {
     fs->menu2.boot_bits[1] = Z63_PORTABLE_FIRST;
     fs->menu2.catalog_count = 2u;
     const FxPlatform *restricted = fx_z63_feature_hooks.worker_platform(&st, 1u, FX_SDK_BINDING);
-    assert(restricted && restricted != merged && restricted->count == 5u);
+    static const char *const portable_names[] = {
+        "z63.gate", "z63.menu", "camera.display.scene", "z63.log_curve", "module.memory",
+        "core.time", "core.self", "core.schedule", "camera.events",
+        "camera.power.status", "camera.exposure.highlight", "camera.af.prefer",
+        "camera.video.quality", "camera.photo.log", "camera.audio.capture_filter",
+        "camera.display.grid", "camera.video.desqueeze", "camera.system.language",
+    };
+    assert(restricted && restricted != merged && restricted->count == 14u &&
+           restricted->count <= sizeof(portable_names) / sizeof(portable_names[0]));
+    assert(sizeof(portable_names) / sizeof(portable_names[0]) == Z63_PORTABLE_BINDINGS);
     for (uint32_t i = 0; i < restricted->count; ++i) {
-        const char *name = restricted->bindings[i].name;
-        assert(!strcmp(name, "z63.gate") || !strcmp(name, "z63.menu") || !strcmp(name, "camera.display.scene") ||
-               !strcmp(name, "z63.log_curve") || !strcmp(name, "module.memory"));
+        unsigned hits = 0;
+        for (uint32_t j = 0; j < sizeof(portable_names) / sizeof(portable_names[0]); ++j)
+            if (!strcmp(restricted->bindings[i].name, portable_names[j])) ++hits;
+        assert(hits == 1u);
     }
+    assert(fx_z63_feature_hooks.worker_platform(&st, 1u, FX_SDK_BINDING) == restricted);
     assert(!fx_z63_feature_hooks.worker_platform(&st, 1u, FX_SDK_FILES));
     assert(!fx_z63_feature_hooks.worker_platform(&st, 1u, FX_SDK_NATIVE));
     assert(!fx_z63_feature_hooks.worker_platform(&st, 2u, FX_SDK_BINDING));

@@ -92,8 +92,11 @@ Omit lifecycle, overlays and provider declarations. Leave `always_keep` false.
 
 Use only QUERY, MENU, BINDING and SIMD capabilities as needed. The worker can
 open `z63.gate` (GET/LOOKUP), `z63.menu`, [camera.events](module-services.md#z6iii-c201-camera-events),
-`core.time`, `core.self`, `core.schedule`, `camera.display.scene`, `z63.log_curve` and
-`module.memory` subject to their capability checks. For an observer requiring
+`core.time`, `core.self`, `core.schedule`, `camera.display.scene`, `z63.log_curve`,
+`module.memory`, `camera.power.status`, `camera.exposure.highlight`, `camera.af.prefer`,
+`camera.video.quality`, `camera.photo.log`, `camera.audio.capture_filter`,
+`camera.display.grid`, `camera.video.desqueeze` and `camera.system.language` subject
+to their capability and lifecycle checks. For an observer requiring
 the events binding and both [menu queries](dev/MENU-V3-NATIVE-PRIMITIVES.md),
 include this fragment in the manifest.
 
