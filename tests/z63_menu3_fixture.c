@@ -227,6 +227,33 @@ int main(void) {
     g_gate_mask = (1u << 14);
     assert(call_m3(B, FX_Z63_MENU3_UNREGISTER, &r3d_h, sizeof(r3d_h), &rep) == FX_OK);
 
+    /* A manual stock pick must cancel a pending restore even before the
+     * first SET_VALUE marker. An active non-first option gets just one event. */
+    for (unsigned k = 0; k < 2u; ++k) {
+        uint32_t group = k ? 3u : 1u, first = k ? 0x7200u : 11821u, stock = k ? 0x31bau : 0x31b9u;
+        FxZ63Menu3Mutex opt = r3d;
+        opt.group_key = group;
+        uint32_t handles[2];
+        for (unsigned i = 0; i < 2u; ++i) {
+            opt.option_id = first + i;
+            assert(call_m3(B, FX_Z63_MENU3_MUTEX_OPTION, &opt, sizeof opt, &rep) == FX_OK);
+            handles[i] = (uint32_t)rep.value[0];
+        }
+        for (unsigned i = 0; i < 2u; ++i) {
+            if (i) {
+                FxZ63Menu3SetValue selected = {handles[i], 1};
+                assert(call_m3(B, FX_Z63_MENU3_SET_VALUE, &selected, sizeof selected, &rep) == FX_OK);
+            }
+            assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x116u, group, stock, 1) == 1);
+            assert(call_m3(B, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+            memcpy(&ev, rep.data, sizeof ev);
+            assert(ev.kind == FX_Z63_M3_EV_STOCK_SELECT && ev.handle == handles[i] && ev.row_or_option == stock);
+            assert(call_m3(B, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+        }
+        for (unsigned i = 0; i < 2u; ++i)
+            assert(call_m3(B, FX_Z63_MENU3_UNREGISTER, &handles[i], sizeof handles[i], &rep) == FX_OK);
+    }
+
     /* 5. INSERT_ROW + BADGE_BIND + OVERRIDE_TEXT + ROW_STATE */
     FxZ63Menu3Insert ins = {
         .size = sizeof(FxZ63Menu3Insert), .version = FX_Z63_MENU3_VERSION,

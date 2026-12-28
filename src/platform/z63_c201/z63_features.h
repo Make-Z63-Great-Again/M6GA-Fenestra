@@ -221,7 +221,7 @@ static inline uint32_t fx_z63_switch_index(const FxZ63Menu2State *m, uint32_t sl
 #define Z63_DYNAMIC_PAGE_MAX 8u
 _Static_assert(Z63_NATIVE_PAGE_COUNT + Z63_DYNAMIC_PAGE_MAX <= 32u, "native binding mask");
 _Static_assert(Z63_MENU2_SLOTS <= UINT8_MAX, "menu2 place index");
-#define Z63_NATIVE_ROW_POOL (320u + Z63_SETUP_ROW_CAP)
+#define Z63_NATIVE_ROW_POOL (334u + Z63_SETUP_ROW_CAP)
 
 /* A published row can outlive the registration that supplied its text ID. */
 typedef struct {

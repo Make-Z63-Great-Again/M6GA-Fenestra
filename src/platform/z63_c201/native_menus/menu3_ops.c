@@ -23,6 +23,8 @@ static uint32_t fixed_native_ops(const FxZ63Menu3TargetQuery *r) {
         if (!row) return FX_Z63_M3_CAP_PAGE_HOOK | FX_Z63_M3_CAP_MUTEX_OPTION;
         if (row >= Z63_VN_FILE_EXTRA_BASE && row < Z63_VN_FILE_EXTRA_BASE + 3u)
             return FX_Z63_M3_CAP_MUTEX_OPTION | FX_Z63_M3_CAP_ROW_STATE;
+        if (row >= Z63_VN_RATE_BASE && row < Z63_VN_RATE_BASE + Z63_VN_RATE_COUNT)
+            return FX_Z63_M3_CAP_MUTEX_OPTION;
         if (row == Z63_VN_FILE_SINGLE_ID) return FX_Z63_M3_CAP_MUTEX_OPTION;
     } else if (r->page_id == Z63_VN_PAGE_TONE) {
         if (!row) return FX_Z63_M3_CAP_PAGE_HOOK | FX_Z63_M3_CAP_MUTEX_OPTION;

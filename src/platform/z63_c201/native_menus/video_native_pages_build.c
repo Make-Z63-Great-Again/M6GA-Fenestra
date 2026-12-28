@@ -101,41 +101,43 @@ FXI_VN_HIDDEN void fxi_vn_stock_commit_fx(void) {
     VN_FN(Z63_VN_STOCK_COMMIT_SYNC, void (*)(void))();
 }
 
-FXI_VN_HIDDEN void fxi_vn_stock_badge_draw(FxNativePage *p, const char *badge) {
-    (void)VN_FN(Z63_VN_STOCK_TEXT_STORE,
-                uint64_t (*)(const char *, uint32_t, uint32_t))(
-        badge, 4u, Z63_VN_BADGE_TEXT_SLOT);
-    static const uint32_t ids[4] = {
-        Z63_VN_STOCK_PR_HQ,
-        Z63_VN_FILE_EXTRA_BASE,
-        Z63_VN_FILE_EXTRA_BASE + 1u,
-        Z63_VN_FILE_EXTRA_BASE + 2u,
-    };
-    for (unsigned i = 0u; i < 4u; ++i) {
-        void *row = VN_FN(Z63_VN_STOCK_ROW_WIDGET,
-                          void *(*)(FxNativePage *, uint32_t, uint32_t))(
-            p, ids[i], Z63_VN_BADGE_ROW_TAG);
-        if (!row)
-            continue;
+/* The native refresh fills a separate text slot for each format, including
+ * the camera's HLG variant and any labels supplied by the Log display service.
+ * Mirror the donor widget's slot only when that donor was present to fill it. */
+static void vn_mirror_badge(FxNativePage *p, uint32_t donor, uint32_t slot,
+                            uint32_t first, unsigned count) {
+    void *(*widget)(FxNativePage *, uint32_t, uint32_t) =
+        VN_FN(Z63_VN_STOCK_ROW_WIDGET, void *(*)(FxNativePage *, uint32_t, uint32_t));
+    if (!widget(p, donor, Z63_VN_BADGE_ROW_TAG)) return;
+    for (unsigned i = 0u; i < count; ++i) {
+        void *row = widget(p, first + i, Z63_VN_BADGE_ROW_TAG);
+        if (!row) continue;
         VN_FN(Z63_VN_STOCK_WIDGET_RESET, void (*)(void *))(row);
         VN_FN(Z63_VN_STOCK_WIDGET_DIRTY, void (*)(void *))(row);
-        VN_FN(Z63_VN_STOCK_WIDGET_SET, void (*)(void *, uint32_t, uint32_t))(row, 3u, 4u);
+        VN_FN(Z63_VN_STOCK_WIDGET_SET, void (*)(void *, uint32_t, uint32_t))(row, 3u, slot);
     }
+}
+
+FXI_VN_HIDDEN void fxi_vn_stock_badge_draw(FxNativePage *p, int grades, int rates) {
+    if (grades) vn_mirror_badge(p, Z63_VN_STOCK_PR_HQ, Z63_VN_BADGE_PR_SLOT,
+                                Z63_VN_FILE_EXTRA_BASE, 3u);
+    if (rates) vn_mirror_badge(p, Z63_VN_STOCK_HV10, Z63_VN_BADGE_HV10_SLOT,
+                               Z63_VN_RATE_BASE, Z63_VN_RATE_STEPS);
 }
 
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_entry(FxNativePage *p) {
     return VN_FN(Z63_VN_STOCK_FILE_ENTRY, uint64_t (*)(FxNativePage *))(p);
 }
 
-FXI_VN_HIDDEN void fxi_vn_stock_file_pick(FxNativePage **nav, int prores) {
-    if (!prores) {
+FXI_VN_HIDDEN void fxi_vn_stock_file_pick(FxNativePage **nav, uint32_t donor) {
+    if (!donor) {
         VN_FN(Z63_VN_STOCK_FILE_PICK, void (*)(FxNativePage **))(nav);
         return;
     }
-    /* The stock picker maps an unknown row ID to H.265 8-bit. Give it HQ. */
+    /* The stock picker maps an unknown row ID to H.265 8-bit. Pass the original format row. */
     FxNativePage view = **nav;
     FxNativePage *page = &view;
-    view.selected = Z63_VN_FILE_DONOR_INDEX;
+    view.selected = (uint16_t)donor;
     view.tail = 0u;
     VN_FN(Z63_VN_STOCK_FILE_PICK, void (*)(FxNativePage **))(&page);
 }
@@ -201,11 +203,11 @@ FXI_VN_HIDDEN void fxi_vn_stock_help(FxNativePage *p, uint32_t text_id, int tone
 }
 FXI_VN_HIDDEN void fxi_vn_stock_move_sound(void) {}
 FXI_VN_HIDDEN void fxi_vn_stock_commit_fx(void) {}
-FXI_VN_HIDDEN void fxi_vn_stock_badge_draw(FxNativePage *p, const char *badge) {
-    (void)p; (void)badge;
+FXI_VN_HIDDEN void fxi_vn_stock_badge_draw(FxNativePage *p, int grades, int rates) {
+    (void)p; (void)grades; (void)rates;
 }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_entry(FxNativePage *p) { (void)p; return 0u; }
-FXI_VN_HIDDEN void fxi_vn_stock_file_pick(FxNativePage **nav, int prores) { (void)nav; (void)prores; }
+FXI_VN_HIDDEN void fxi_vn_stock_file_pick(FxNativePage **nav, uint32_t donor) { (void)nav; (void)donor; }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_refresh(FxNativePage *p) { (void)p; return 0u; }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_base(FxNativePage *p) { (void)p; return 0u; }
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_active(FxNativePage *p) { (void)p; return 0u; }
@@ -371,6 +373,8 @@ FXI_VN_HIDDEN void fxi_vn_build_list(FxVideoList *v, const FxNativePage *p,
 
     for (unsigned i = 0u; i < d->count; ++i) {
         unsigned j = (!tone && i > donor) ? (i + 3u) : i;
+        if (!tone && i > 5u) j += Z63_VN_RATE_STEPS;
+        if (!tone && i > 7u) j += Z63_VN_RATE_STEPS;
         v->rows[j] = rows[i];
         v->events[j] = (tone || i == donor)
             ? (uintptr_t)v->actions : events[i];
@@ -394,6 +398,13 @@ FXI_VN_HIDDEN void fxi_vn_build_list(FxVideoList *v, const FxNativePage *p,
         v->events[j] = tone ? (uintptr_t)v->log_events : (uintptr_t)v->actions;
     }
     if (!tone) {
+        for (unsigned i = 0u; i < Z63_VN_RATE_COUNT; ++i) {
+            unsigned source = i < Z63_VN_RATE_STEPS ? Z63_VN_HV10_INDEX : Z63_VN_HV8_INDEX;
+            unsigned at = source + 1u + i % Z63_VN_RATE_STEPS;
+            v->rows[at] = v->rows[source];
+            v->rows[at].word[6] = Z63_VN_RATE_BASE + i;
+            v->events[at] = v->events[source];
+        }
         unsigned j = Z63_VN_FILE_PROJ_COUNT - 1u;
         v->rows[j] = rows[donor];
         v->rows[j].word[0] = v->rows[j].word[1] = 0u;
@@ -402,7 +413,7 @@ FXI_VN_HIDDEN void fxi_vn_build_list(FxVideoList *v, const FxNativePage *p,
         v->events[j] = (uintptr_t)v->actions;
         /* Both stock event families must report a confirmed return from R3D. */
         memcpy(v->stock[0], (const void *)v->events[0], sizeof(v->actions));
-        memcpy(v->stock[1], (const void *)v->events[9], sizeof(v->actions));
+        memcpy(v->stock[1], (const void *)v->events[Z63_VN_HV8_INDEX], sizeof(v->actions));
         for (unsigned k = 0u; k < 2u; ++k)
             for (unsigned i = 0u; i < Z63_VN_EVENT_COUNT; ++i)
                 if (v->stock[k][i].callback == (uintptr_t)Z63_VN_STOCK_FILE_PICK)
@@ -415,7 +426,7 @@ FXI_VN_HIDDEN void fxi_vn_bind_moves(FxVideoList *v, int tone, uintptr_t move) {
     if (!tone) {
         for (unsigned i = 0u; i < v->desc.count; ++i) {
             if (v->events[i] != (uintptr_t)v->actions)
-                v->events[i] = (uintptr_t)v->stock[i >= 9u ? 1u : 0u];
+                v->events[i] = (uintptr_t)v->stock[i > Z63_VN_HV10_INDEX + Z63_VN_RATE_STEPS ? 1u : 0u];
         }
     }
     const uintptr_t k0 = (uintptr_t)(tone ? Z63_VN_STOCK_TONE_MOVE_KEY : Z63_VN_STOCK_FILE_MOVE_KEY);
@@ -433,4 +444,4 @@ FXI_VN_HIDDEN void fxi_vn_bind_moves(FxVideoList *v, int tone, uintptr_t move) {
     }
 }
 
-uint32_t fx_z63_video_native_tone_parent(void) { return fxi_vn_stock_parent(); }
+uint32_t fx_z63_video_native_tone_parent(void) { return fxi_vn_rate_parent(fxi_vn_stock_parent()); }

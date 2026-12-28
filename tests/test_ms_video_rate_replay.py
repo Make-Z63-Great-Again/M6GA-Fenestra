@@ -57,7 +57,7 @@ FxResult select_percent(uint32_t percent) {
 typedef struct {
     uint32_t visible, opens, closes, changes, files, enabled;
     uint16_t status[FX_Z63_MENU2_OPTION_UTF16];
-    uint32_t next_grade, native_rows, percent_row, active, cfg;
+    uint32_t next_grade, native_rows, next_rate, active, cfg;
 } Observed;
 FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
     static FxServiceExchange exchange;
@@ -72,6 +72,15 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
         if (!fx_z63_menu3_dispatch_mutex_pick(2u, 0x116u, 1u, 0u, 1)) return FX_EMPTY;
         seen->next_grade = 0u;
         presses &= ~16u;
+    }
+    if (presses & 1u) {
+        uint32_t rate = presses >> 8;  /* explicit file-type selection, zero restores stock */
+        if (rate > Z63_VN_RATE_STEPS) return FX_ARGUMENT;
+        presses &= 255u;
+        if (!fx_z63_menu3_dispatch_mutex_pick(2u, 0x116u, Z63_VN_M3_GROUP_RATES,
+                rate ? Z63_VN_RATE_BASE + rate - 1u : Z63_VN_STOCK_HV10, !rate)) return FX_EMPTY;
+        seen->next_rate = rate;
+        presses &= ~1u;
     }
     if (presses & 2u) {
         uint32_t grade = (seen->next_grade + 1u) % 4u;
@@ -150,22 +159,16 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
                 else if (row.place == FX_Z63_MENU_PLACE_CAT_VIDEO && row.control == FX_Z63_MENU2_CONTROL_TOGGLE &&
                          !row.value && row.visible && row.enabled && !memcmp(row.id, "vidrate.gate", 13))
                     a->value[0] = 5;
-                else if (row.place == FX_Z63_MENU_PLACE_OWN_PAGE && row.control == FX_Z63_MENU2_CONTROL_CHOICE &&
-                         !memcmp(row.id, "vidrate.percent", 16) && !seen->percent_row)
-                    a->value[0] = seen->percent_row = 1;
                 else return FX_ARGUMENT;
-            } else if (op == FX_Z63_MENU2_UNREGISTER) {
-                if (!seen->percent_row) return FX_ARGUMENT;
-                seen->percent_row = 0;
             } else if (op == FX_Z63_MENU2_EVENT) {
                 uint32_t handle;
                 memcpy(&handle, q->data, sizeof handle);
-                if (handle != 5 && (handle != 1 || !seen->percent_row)) return FX_ARGUMENT;
-                uint32_t bit = handle == 5 ? 4u : 1u;
+                if (handle != 5) return FX_ARGUMENT;
+                uint32_t bit = 4u;
                 if (!(presses & bit)) a->result = FX_EMPTY;
                 else {
-                    if (handle == 5) seen->enabled ^= 1u;
-                    FxZ63Menu2Event event = {handle, 1u, handle == 5 ? seen->enabled : 1u, 0u};
+                    seen->enabled ^= 1u;
+                    FxZ63Menu2Event event = {handle, 1u, seen->enabled, 0u};
                     memcpy(a->data, &event, sizeof event);
                     a->bytes = sizeof event;
                 }
@@ -177,10 +180,11 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
                 if (update.handle == 3) {
                     memcpy(seen->status, update.options[0], sizeof seen->status);
                     seen->visible = update.visible && update.enabled;
-                } else if (update.handle != 1 || !seen->percent_row) return FX_ARGUMENT;
+                } else return FX_ARGUMENT;
             } else return FX_ARGUMENT;
         } else return FX_ARGUMENT;
     }
+    if (!seen->native_rows) seen->next_rate = 0u;
     if (check_grades(seen->native_rows) != FX_OK) return FX_INTEGRITY;
     seen->active = fx_z63_menu3_active_mutex(2u, 0x116u, 1u);
     return presses ? FX_TIMEOUT : FX_OK;
@@ -190,16 +194,20 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
 
 GRADE_LABELS = r'''
 #include "native_menus/menu3_projection.h"
+#include "native_menus/video_native_pages_addrs.h"
 #include "fenestra_memory.h"
 FxResult check_grades(uint32_t count) {
     FxNativeRow rows[3] = {0};
-    if (fx_z63_m3_proj_grade_labels(rows, 1u) != (count == 4u)) return FX_INTEGRITY;
-    if (count == 4u) {
+    if (fx_z63_m3_proj_grade_labels(rows, 1u) != (count == 11u)) return FX_INTEGRITY;
+    if (count == 11u) {
         FxZ63Menu3RenderRow target;
         if (fx_z63_m3_proj_collect(2u, 0x117u, 0x31b9u, &target, 1u) ||
-            fx_z63_m3_proj_collect(2u, 0x117u, 0x31bau, &target, 1u) != 1u ||
-            target.control != FX_Z63_MENU2_CONTROL_SUBPAGE || memcmp(target.id, "vidrate.h265", 13))
-            return FX_INTEGRITY;
+            fx_z63_m3_proj_collect(2u, 0x117u, 0x31bau, &target, 1u)) return FX_INTEGRITY;
+        for (unsigned i = 0; i < Z63_VN_RATE_COUNT; ++i) {
+            FxNativeRow row = {0};
+            if (!fx_z63_m3_proj_mutex_label(&row, Z63_VN_PAGE_FILE, Z63_VN_M3_GROUP_RATES,
+                                            Z63_VN_RATE_BASE + i) || !row.word[1]) return FX_INTEGRITY;
+        }
         static const char *const names[] = {"ProRes 422", "ProRes 422 LT", "ProRes 422 Proxy"};
         for (unsigned i = 0; i < 3; ++i) {
             const uint16_t *name, *help;
@@ -422,7 +430,7 @@ class RateConsumers(RateReplay):
         self.load_plugin()
         self.tick(0)
         self.tick(4)
-        self.assertEqual(self.menu_counts, (4, 1))
+        self.assertEqual(self.menu_counts, (11, 0))
         u = self.cpu
         for start, size in ((0x403ad000, 0x54000), (0x40403000, 0x1000), (0x4058f000, 0x3000),
                             (0x42bd1000, 4096), (0x43cb5000, 8192), (0x43ceb000, 0x3000),
@@ -500,10 +508,19 @@ class RateConsumers(RateReplay):
         pick(0x117, 0x30fb, 0x2b8, 0x714)
         self.tick(0)
         self.assertEqual((self.active_grade, settings[file], settings[prores]), (11823, 4, 0))
-        pick(0x116, 0x31ba, 0x2b3, 0x117)
-        pick(0x117, 0x7014, 0x2b8, 0x7014)  # the H.265 child retains its link after open
-        self.tick(1)
+        for base, depth, stock in ((0x7200, 3, 0x31ba), (0x7204, 2, 0x31bb)):
+            for i in range(4):
+                pick(0x116, base+i, 0x2b8 if i%2 else 0x2db, 0x713)
+                self.tick(0)
+                self.assertEqual(settings[file], depth)
+                pick(0x116, stock, 0x2b8, 0x713)
+                self.assertIn(base+i, marked)
+                self.tick(0)
+        pick(0x116, 0x7200, 0x2b3, 0x117)  # right alone does not commit
+        self.assertEqual(settings[file], 2)
+        pick(0x117, 0, 0, 0)  # no rate child in the native tone list
         pick(0x117, 0x30ff, 0x2db, 0x714)
+        self.tick(0)
         self.assertEqual((settings[file], settings[h265]), (3, 2))
         pick(0x116, 0x31b9, 0x2b3, 0x117)
         pick(0x117, 0, 0, 0)  # the same child must not leak to ProRes
@@ -731,10 +748,11 @@ class RateConsumers(RateReplay):
         tick = self.tick
         self.assertEqual(tick(0)[0], (0, 0, 0, 0, 0, 0))
         self.assertEqual(tick(4)[0], (1, 2, 0, 0, 1, 1))
-        self.assertEqual(self.menu_counts, (4, 1))
-        tick(3)  # H.265 child event and a native ProRes mutex selection
+        self.assertEqual(self.menu_counts, (11, 0))
+        tick(3 | (1 << 8))  # H.265 file option and a native ProRes mutex selection
         # H.265 has one more setting. On the last change, leave ProRes at HQ.
-        for percent, grade, next_press in ((60, 1, 3), (45, 2, 3), (30, 3, 3), (20, 0, 1), (100, 0, 0)):
+        for percent, grade, next_press in ((60, 1, 3 | (2 << 8)), (45, 2, 3 | (3 << 8)),
+                                          (30, 3, 3 | (4 << 8)), (20, 0, 1), (100, 0, 0)):
             self.begin()
             self.h265(1, 2, 6, percent)
             self.writer(False)
@@ -752,7 +770,7 @@ class RateConsumers(RateReplay):
 
         # A transient loss between polls must preserve the confirmed clip's label
         # through drain, yet revoke both policies before another take can start.
-        tick(3)
+        tick(3 | (1 << 8))
         self.begin()
         self.encode_grade(1)
         self.writer(True)
@@ -776,7 +794,7 @@ class RateConsumers(RateReplay):
         self.description(*GRADES[0])
         self.stop()
 
-        tick(3)
+        tick(3 | (1 << 8))
         self.begin()
         self.assertTrue(self.h265(1, 2, 6, 60))
         self.writer(False)

@@ -38,9 +38,9 @@ FXI_VN_HIDDEN uint64_t fxi_vn_stock_mark(FxNativePage *p, uint32_t id, uint32_t 
 FXI_VN_HIDDEN void fxi_vn_stock_help(FxNativePage *p, uint32_t text_id, int tone);
 FXI_VN_HIDDEN void fxi_vn_stock_move_sound(void);
 FXI_VN_HIDDEN void fxi_vn_stock_commit_fx(void);
-FXI_VN_HIDDEN void fxi_vn_stock_badge_draw(FxNativePage *p, const char *badge);
+FXI_VN_HIDDEN void fxi_vn_stock_badge_draw(FxNativePage *p, int grades, int rates);
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_entry(FxNativePage *p);
-FXI_VN_HIDDEN void fxi_vn_stock_file_pick(FxNativePage **nav, int prores);
+FXI_VN_HIDDEN void fxi_vn_stock_file_pick(FxNativePage **nav, uint32_t donor);
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_refresh(FxNativePage *p);
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_base(FxNativePage *p);
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_active(FxNativePage *p);
@@ -48,6 +48,14 @@ FXI_VN_HIDDEN void fxi_vn_stock_tone_pick(FxNativePage **nav);
 FXI_VN_HIDDEN int fxi_vn_stock_tone_matches(const FxZ63VideoNativeCallbacks *cbs,
                                            uint32_t parent, unsigned row, uint32_t type);
 FXI_VN_HIDDEN void fxi_vn_stock_move_call(FxNativePage **nav, int tone, int touch);
+
+static inline int fxi_vn_rate_id(uint32_t id) {
+    return id >= Z63_VN_RATE_BASE && id < Z63_VN_RATE_BASE + Z63_VN_RATE_COUNT;
+}
+static inline uint32_t fxi_vn_rate_parent(uint32_t id) {
+    if (!fxi_vn_rate_id(id)) return id;
+    return id < Z63_VN_RATE_BASE + Z63_VN_RATE_STEPS ? Z63_VN_STOCK_HV10 : Z63_VN_STOCK_HV8;
+}
 
 /* Pure row policy helpers and projected list builders defined in video_native_pages_build.c. */
 FXI_VN_HIDDEN int fxi_vn_grade(uint32_t id);

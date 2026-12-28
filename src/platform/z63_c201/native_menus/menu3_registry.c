@@ -423,8 +423,16 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
     int sent = 0;
     if (!m3_lock()) return 0;
     /* The video format pick supersedes a saved preference before it is restored. */
-    const int notify_file = g == Z63_VN_MENU_GROUP && p == Z63_VN_PAGE_FILE &&
-                            gkey == Z63_VN_M3_GROUP_SINGLE;
+    M3Slot *fallback = 0;
+    const int file_page = g == Z63_VN_MENU_GROUP && p == Z63_VN_PAGE_FILE;
+    uint32_t first = 0u;
+    if (is_stock && file_page) {
+        if (gkey == Z63_VN_M3_GROUP_SINGLE) first = Z63_VN_FILE_SINGLE_ID;
+        if (gkey == Z63_VN_M3_GROUP_GRADES && oid == Z63_VN_STOCK_PR_HQ) first = Z63_VN_FILE_EXTRA_BASE;
+        if (gkey == Z63_VN_M3_GROUP_RATES &&
+            (oid == Z63_VN_STOCK_HV10 || oid == Z63_VN_STOCK_HV8 || oid == 0x30f8u || oid == 0x30f9u))
+            first = Z63_VN_RATE_BASE;
+    }
     if (!is_stock) {
         M3Slot *pick = fxi_m3_find_excl(FX_Z63_MENU3_MUTEX_OPTION, g, p, gkey, oid);
         if (!pick || !pick->visible || !pick->enabled || !eval_conds_locked(pick->cond)) {
@@ -437,8 +445,9 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
         if (!s->in_use || s->kind != FX_Z63_MENU3_MUTEX_OPTION ||
             s->group != g || s->page_id != p || s->key0 != gkey) continue;
         if (is_stock) {
-            if (s->active || (notify_file && s->key1 == Z63_VN_FILE_SINGLE_ID &&
-                s->visible && s->enabled && eval_conds_locked(s->cond))) {
+            if (first && s->key1 == first && s->visible && s->enabled && eval_conds_locked(s->cond))
+                fallback = s;
+            if (s->active) {
                 s->active = 0u;
                 push_ev(s->token, s->handle, FX_Z63_M3_EV_STOCK_SELECT, g, p, oid,
                         (s->flags & FX_Z63_M3_FLAG_KEEP_GATE) ? 1u : 0u);
@@ -449,6 +458,11 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
             push_ev(s->token, s->handle, FX_Z63_M3_EV_MUTEX_SELECT, g, p, oid, 1u);
             ++sent;
         } else s->active = 0u;
+    }
+    if (!sent && fallback) {
+        push_ev(fallback->token, fallback->handle, FX_Z63_M3_EV_STOCK_SELECT, g, p, oid,
+                (fallback->flags & FX_Z63_M3_FLAG_KEEP_GATE) ? 1u : 0u);
+        sent = 1;
     }
     m3_unlock();
     return sent;

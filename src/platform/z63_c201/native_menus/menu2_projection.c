@@ -22,14 +22,14 @@ static const Z63NativePageMap k_native_pages[Z63_NATIVE_PAGE_COUNT] = {
     {Z63_PNP_PAGE_AREA_ID,          FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA,     0u,                             12u,  16u},
     {Z63_PNP_PAGE_TONE_ID,          FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE,     0u,                             28u,  12u},
     {Z63_VN_PAGE_ROOT,              FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW,     FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA, 40u, 56u},
-    {Z63_VN_PAGE_FILE,              FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,     0u,                             96u,  20u},
-    {Z63_VN_PAGE_TONE,              FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE,     0u,                            116u,  20u},
-    {Z63_MNP_MONITOR_PAGE_ID,       FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST, FX_Z63_MENU_PLACE_RETIRED_12,  136u, 108u},
-    {Z63_AI_NATIVE_PAGE_PHOTO_AF,   FX_Z63_MENU_PLACE_NATIVE_AF_ROW,         0u,                            244u,  16u},
-    {Z63_AI_NATIVE_PAGE_IMENU_AF,   FX_Z63_MENU_PLACE_NATIVE_AF_ROW,         0u,                            260u,  16u},
-    {Z63_AI_NATIVE_PAGE_VIDEO_16A,  FX_Z63_MENU_PLACE_NATIVE_AF_ROW,         0u,                            276u,  16u},
-    {Z63_SOUND_PAGE_ID,             FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW,      0u,                            292u,  28u},
-    {FX_PORT_SETUP_ID,              FX_Z63_MENU_PLACE_NATIVE_SETUP,          0u,                            320u, Z63_SETUP_ROW_CAP},
+    {Z63_VN_PAGE_FILE,              FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,     0u,                             96u,  34u},
+    {Z63_VN_PAGE_TONE,              FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE,     0u,                            130u,  20u},
+    {Z63_MNP_MONITOR_PAGE_ID,       FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST, FX_Z63_MENU_PLACE_RETIRED_12,  150u, 108u},
+    {Z63_AI_NATIVE_PAGE_PHOTO_AF,   FX_Z63_MENU_PLACE_NATIVE_AF_ROW,         0u,                            258u,  16u},
+    {Z63_AI_NATIVE_PAGE_IMENU_AF,   FX_Z63_MENU_PLACE_NATIVE_AF_ROW,         0u,                            274u,  16u},
+    {Z63_AI_NATIVE_PAGE_VIDEO_16A,  FX_Z63_MENU_PLACE_NATIVE_AF_ROW,         0u,                            290u,  16u},
+    {Z63_SOUND_PAGE_ID,             FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW,      0u,                            306u,  28u},
+    {FX_PORT_SETUP_ID,              FX_Z63_MENU_PLACE_NATIVE_SETUP,          0u,                            334u, Z63_SETUP_ROW_CAP},
 };
 
 static int native_map_index(uint32_t id) {
