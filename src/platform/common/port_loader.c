@@ -251,26 +251,26 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
     lt->bootpkg_bytes = pkg->raw_bytes ? pkg->raw_bytes : pkg->position;
     FxResult r = fx_port_alloc_module_slots(s, fx_port_core_accounts(s), pkg->count);
     if (r == FX_OK) r = fx_port_match_retained(s, pkg, 0);
-    uint64_t launch = UINT64_MAX;
     if (r == FX_OK && pkg->static_gates) {
         memset(s->boot_rows, 0, sizeof(s->boot_rows));
         const FxPortFeatureHooks *hooks = fx_port_hal()->features;
-        launch = 0u;
         r = hooks && hooks->install_switches && pkg->count <= 64u
-            ? hooks->install_switches(s, pkg->menu_rows, pkg->count, &launch) : FX_CAPABILITY;
-        if (r == FX_OK && pkg->asset_bytes && hooks->on_boot_asset) {
-            hooks->on_boot_asset(s, pkg);
-            lt->bootpkg_bytes = pkg->position;
-        }
+            ? hooks->install_switches(s, pkg->menu_rows, pkg->count, &pkg->launch) : FX_CAPABILITY;
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+        uint64_t start = fx_load_ticks_now();
+        if (r == FX_OK) r = fx_port_bootpkg_preload(pkg);
+        lt->io_ticks += fx_load_ticks_now() - start;
+#endif
+        if (r == FX_OK && pkg->asset_bytes && hooks->on_boot_asset) hooks->on_boot_asset(s, pkg);
+        lt->bootpkg_bytes = pkg->position;
     }
     /* Establish the same protections during normal startup even with zero eager workers. */
     if (r == FX_OK && s->deferred_slots) r = (FxResult)latch_guard(s);
     if (r != FX_OK) { set_load_error(s, r); fx_port_bootpkg_release(pkg); return; }
     uint32_t started = 0u;
-    pkg->launch = launch;
-    pkg->reads = pkg->seeks = 0u;
+    if (!pkg->preload_pad) pkg->reads = pkg->seeks = 0u;
     for (uint32_t i = 0u; i < pkg->count && !fx_startup_service_shutting_down(startup); ++i) {
-        if (pkg->static_gates && !(launch & (UINT64_C(1) << i))) {
+        if (pkg->static_gates && !(pkg->launch & (UINT64_C(1) << i))) {
             record_load(s, i, pkg->entries[i].stem, FX_EMPTY);
             continue;
         }

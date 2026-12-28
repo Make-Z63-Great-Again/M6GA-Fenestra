@@ -14,6 +14,12 @@ python -B host/pack_boot_port.py --core <card-core-dir> --port <port-bin> --outp
 
 **组合模式忽略外置 Port。** 更新 Port 后需用新二进制重新组合，无需重新编译 Core。切回独立模式时恢复原来的通用 `BOOT.BIN` 和匹配的外置 Port。此选项不会自动启用。
 
+### Z63 启动时预读 BOOTPKG.BIN
+
+V2 静态包先读取并校验头、目录和文件长度。选中至少一个启动模块且剩余正文不超过 2 MiB 时，Port 按实际长度一次请求全部 WLM 和内嵌字体。短读按原路径补齐。正文超限、未选中启动模块或临时缓冲分配失败时沿用分段读取。读取或关闭失败时终止加载。模块仍按开关选择并逐项校验，字体仍需通过摘要校验。按需加载和更新不使用预读缓存。
+
+`LOADTIME.TXT` 中的 `preload_bytes` 表示预读正文大小，`preload_seek_ms`、`preload_read_ms` 和 `preload_close_ms` 分别记录定位、读取和关闭耗时。`wlm_reads` 和 `wlm_seeks` 在预读时包含内嵌字体，不含头和目录，也不代表物理扇区传输次数。`read_ms` 还包含模块校验耗时。
+
 检查 `LOADTIME.TXT` 中的 `port_crc32` 和 `core_port_read_calls=0`。组合后 `core_image_bytes` 包含 Port。比较开机到加载完成应使用 `loader_start_uptime_ms + load_finish_after_loader_ms`，避免遗漏增大启动包的读取成本。小根目录可能变慢。
 
 ## 生成卡包

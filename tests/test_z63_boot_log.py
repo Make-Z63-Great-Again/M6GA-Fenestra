@@ -85,6 +85,8 @@ int main(void) {
     state.guard_ticks=24; state.boot_timing.nvm_scan_ticks=18;
     timing.io_ticks=34; fs.boot_log.font_read=8;
     state.static_gates=1; state.wlm_reads=13; state.wlm_seeks=10;
+    state.boot_timing.preload_bytes=123456; state.boot_timing.preload_read=24;
+    state.boot_timing.preload_seek=4; state.boot_timing.preload_close=6;
     strcpy(state.boot_rows[0].id,"fixture"); fs.boot_log.register_error[0]=FX_STATE;
     tick(); state.boot_settled=1; tick(); ready=1; aborting=1; tick(); assert(!closes);
     aborting=0; tick(); assert(closes==3 && fs.boot_log.written==5);
@@ -116,6 +118,7 @@ int main(void) {
     assert(strstr(logs[0]," read_ms=17 preflight_ms="));
     assert(strstr(logs[0]," font_read_ms=4 close_ms="));
     assert(strstr(logs[0]," wlm_reads=13 wlm_seeks=10"));
+    assert(strstr(logs[0],"preload_bytes=123456 preload_seek_ms=2 preload_read_ms=12 preload_close_ms=3"));
     assert(strstr(logs[0],"font_opens=0 reads=0 bytes=0 cached=0") && strstr(logs[0]," publish_ms="));
     assert(!strstr(strstr(logs[0],"font_opens=")," read_ms="));
     assert(strstr(logs[0],"\r\ninstall_uptime_ms=1000 pre_claim_ms=10 claim_ms=40 routes_ms=30 "

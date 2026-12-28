@@ -100,6 +100,8 @@ struct FxPortState {
         uint64_t loader_enter, loader_card_ready, nvm_scan_ticks;
         uint64_t slot_ticks[2], slot_open[2];
         uint64_t package_open, nvm_open;
+        uint64_t preload_seek, preload_read, preload_close;
+        uint32_t preload_bytes;
         uint32_t slot_reads[2];
         FxBootParent parent;
     } boot_timing;

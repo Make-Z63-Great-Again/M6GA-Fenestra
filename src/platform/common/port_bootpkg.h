@@ -35,6 +35,7 @@ typedef struct {
 typedef struct FxBootPkg {
     uint8_t *raw;
     uint32_t raw_bytes, raw_offset, raw_pad;
+    uint32_t preload_pad; /* Nonzero only for the immutable V2 body, before the current window. */
     uint64_t launch; /* V2 boot only. Demand loads read exactly the requested entry. */
     /* V1 batches sequential reads. V2 position counts bytes read, excluding seeks. */
     uint32_t window, position, buffered, consumed;
@@ -84,6 +85,9 @@ void fx_port_bootpkg_mem_io(const FxBootPkg *pkg, FxModuleDirectory *io);
  * V2 load validates only the directory. No entry is staged until advance. */
 FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
                               FxFileObserver observer);
+
+/* Boot only, after switch selection. Advance still verifies each selected window. */
+FxResult fx_port_bootpkg_preload(FxBootPkg *pkg);
 
 /* Reopen the same static package without initiating a new boot or loose discovery. */
 FxResult fx_port_bootpkg_reopen(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer,
