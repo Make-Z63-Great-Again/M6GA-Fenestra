@@ -38,8 +38,10 @@ export private core structure layouts.
 Open `camera.events` v1 with `FX_SDK_BINDING`. Use the wire types in
 [port_camera_events.h](../src/platform/z63_c201/services/camera_events/port_camera_events.h).
 Each open instance has its own cursor. Reopening the same cached handle shares
-its cursor. The Port keeps 32 events for up to 16 independent readers in RAM.
+its cursor. The Port keeps 64 events for up to 16 independent readers in RAM.
 It samples the view and media flags at most ten times per second while subscribed.
+When subscribed it also samples the active viewfinder/rear-LCD selector and
+emits `OUTPUT` on changes.
 
 1. Call `SNAPSHOT` (0) without a payload. The 32-byte reply sets the cursor and
    gives the sequence, recording session and phase, media flags, history capacity,
@@ -58,6 +60,19 @@ It samples the view and media flags at most ten times per second while subscribe
 | PHOTO_PASS | Key is a processing step (0–4). Several passes may belong to one photo. Exposure and card completion are outside this signal. |
 | SETTING, SWITCH | Published setting key and value, or a one-based catalog slot and requested next-boot state. Slot numbers can change on repack. |
 | MEDIA, VIEW | Old and new media bitmasks or live-view modes. Unknown view includes periods without a reliable shooting screen. |
+| FILE_OPEN, FILE_CLOSE | FILE_OPEN reports a successful local file open/create handle in key and a 31-bit path hash in value (bit 31 set means create wrapper). Path hashes may collide and paths are not retained; close correlates only by key. FILE_CLOSE reports handle in key and stock close status in value (0 = success). Both observe the local card-service wrapper, not direct core calls. |
+| FILE_WRITE | Key is the file handle; value is the completed byte count on success (status bit 31 clear) or `0x80000000` when the stock write loop reported an error. Observed at the file-service write entry. |
+| SHUTTER_KEY | Key is the merged shutter-key level (0 idle, 1 half, 2 full); value is the previous level. This is a key-state signal, not exposure start. |
+| PHOTO_REQ, PRECAP | PHOTO_REQ reports the request mode word in key and stock request return code in value across the three direct shared-service request call sites. PRECAP reports the precapture parameter word in key and stock return code in value (0 = accepted asynchronously). Neither confirms exposure or file completion. |
+| OUTPUT | EVF vs rear-LCD selector transition: key is old state (0 LCD, 1 EVF) and value is new state. Only published when both samples are readable. |
+
+`SETTING` is also published from the stock DSID setter epilogue on successful commits
+that bypass plugin gates (including menu-initiated changes). A small non-blocking
+in-memory cache suppresses repeated identical values; keys whose cache entry is
+evicted can be reported once more. None of these observation hooks reads or writes
+the card, waits on a worker, or changes a stock return value. With zero subscribers
+every hook jumps directly to the stock target. Paths are summarized to a bounded
+31-bit FNV-1a hash of at most 96 bytes after a full-range readability check.
 
 The media flags describe removal, formatting and power holds for file or settings
 writes. They grant no write access. Removal may stop the worker before the last

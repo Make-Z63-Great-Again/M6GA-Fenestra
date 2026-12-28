@@ -80,3 +80,20 @@ A5 已有 `z63.file` 目录枚举、姿态共享读取、陀螺仪片段元数�
 3. 宿主可扩展 A5 的 `tests/test_static_gate_pack.py`、`test_z63_menu3.py`、`test_ms_recording_state.py` 和 `test_z63_plugin_update.py`。改动启动流程后，出包前必须通过 QEMU 冷启，检查 `APP_READY` 前零卡 I/O 和关机还原。实际按键、输出路由、曝光时序和成片另做真机验收。
 
 本次只核对 Git 历史、源码和清单，未构建或运行以上验收。固件范围参考 `FEATURE_MAP`、`FUNCTION_CATALOG`、`EG_SYSTEM_RUNTIME`、`MENU_ENABLE` 与 `PORTING_GAPS`，新站点须重新核实 C2.01。
+
+## 2026-12-28 第二批落地记录（port-hooks-20261228）
+
+已落地的改动（验证状态以当批提交记录和 RESULTS 报告为准，文档不代替真机验收）：
+
+- 普通插件通用授权（FXGT7 按 `(stem,id)` 存名，默认关）与按身份授权的运行时服务白名单（9 个绑定）。普通插件槽位仍为 10（FXGT7 定长 344 B）；扩到 64 槽需要新的持久记录版本和旧 Port 回退兼容，留作下一独立变更。
+- 菜单 v3 条件与按键补齐（画幅、画质、AF 模式、有效位、Fn3 场景、右键、op18/op19 目标查询）。
+- `camera.events` v1：初始 14 种事件、独立游标，本批新增 7 种事件（`FILE_OPEN`、`FILE_CLOSE`、`FILE_WRITE`、`SHUTTER_KEY`、`PHOTO_REQ`、`PRECAP`、`OUTPUT`）并把历史扩到 64 条。新增 10 个观察站点挂在现有 `camera.events` 服务下，不新增合并绑定名，普通插件白名单无需扩充。无订阅时汇编门直接跳到原厂路径；native 发布不等待。
+- 容量层：安装临时数组移到一次性堆分配（单块 8 字节对齐，安装后释放），不再挤占冷启 32 KiB 启动栈与热恢复 64 KiB 栈；路由页数在 `install_prepare` 显式限制为 496 页（`alias+0x10000` 到 `alias+0x200000` 的硬窗口容量），超出返回 `FX_BOUNDS` 而不部分写入；`Z63_PAGE_UNDO_MAX` 256→512 并修正 `+1u >` 累计边界判断；合并绑定表 `Z63_MAX_MERGED_BINDINGS` 256→512（仅改堆上的 `FxZ63FeatureState`，不改 Core/SDK ABI）。冻结的 `card_boot_native.c` 未改。
+
+容量上限的精确边界：当前 339 个路由占 179 个代码页；本批新增 10 个站点后 349 个路由占约 186 个代码页，距离 496 页别名窗口仍有 300 页以上余量。真正限制继续扩 Hook 的不再是撤销表或栈，而是每个新站点的前像与寄存器语义核实，以及无订阅路径不能拖慢原厂实时路径。
+
+本批**故意没有加**的 Hook（静态证据不足或已有覆盖）：
+
+- 物理 Fn1/Fn2/DISP 按键：现有 `0x40d2b658` 已被私有解析证实是曝光/传感器参数块分发，不是按键报告；物理键位表引用未闭合。Fn 上下文菜单触发继续走 `camera.controls.fn3` 和 menu v3 键上下文，远程键注入已有调试桥入口。
+- 标为“曝光开始/结束”的站点：CSEQ 到传感器曝光的逐段语义未在解析文档闭合，本批只发布可证明的 `SHUTTER_KEY`（合并键级别）、`PHOTO_REQ`（拍摄请求受理返回码）与 `PRECAP`（预拍提交返回码）。
+- 全系统最后文件关闭：`close_core` 包装点 `0x402e6268` 只覆盖本地卡服务封装层，直接调底层核心关闭的路径不经过它，已在 `camera.events` 文档明确标注，不夸大为全系统语义。
