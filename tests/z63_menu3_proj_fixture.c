@@ -9,6 +9,7 @@
 #include "src/platform/z63_c201/native_menus/menu2_projection.h"
 #include "src/platform/z63_c201/native_menus/menu3_projection.h"
 #include "src/platform/z63_c201/native_menus/menu3_registry.h"
+#include "video_native_pages_addrs.h"
 #include "src/platform/z63_c201/module_services/ms_addrs.h"
 
 static int video_fault;
@@ -894,6 +895,28 @@ int main(void) {
     assert(ev.kind == FX_Z63_M3_EV_SLIDER_CHANGE && ev.value == 6u);
 
     test_photo_quality_toggle();
+
+    /* Retry both resources. An unrelated batch rollback must not resurrect the grade. */
+    fx_z63_menu3_reset();
+    gr.group_key = Z63_VN_M3_GROUP_GRADES;
+    assert(call_m3(TOK, FX_Z63_MENU3_MUTEX_OPTION, &gr, sizeof(gr), &rep) == FX_OK);
+    const uint32_t ops[] = {FX_RESOURCE_DETACH, FX_RESOURCE_PANIC};
+    for (unsigned i = 0; i < 2u; ++i) {
+        uint64_t cookie = 1u, token = TOK + i;
+        assert(fx_z63_menu3_prepare_grade(0u, 0) == 1);
+        assert(call_m3(TOK, FX_Z63_MENU3_BATCH_BEGIN, 0, 0, &rep) == FX_OK);
+        atomic_store(&g_fs.menu2.lock, 1u);
+        assert(fx_z63_menu_resource(0, ops[i], 0, 0, token, &cookie, 0, 0) == FX_BUSY && cookie);
+        atomic_store(&g_fs.menu2.lock, 0u);
+        assert(fxi_m3_lock());
+        assert(fx_z63_menu_resource(0, ops[i], 0, 0, token, &cookie, 0, 0) == FX_BUSY && cookie);
+        fxi_m3_unlock();
+        assert(fx_z63_menu_resource(0, ops[i], 0, 0, token, &cookie, 0, 0) == FX_OK && !cookie);
+        if (token != TOK)
+            assert(call_m3(TOK, FX_Z63_MENU3_BATCH_ABORT, 0, 0, &rep) == FX_OK);
+        assert(fx_z63_menu3_prepare_grade(0u, 0) == 0);
+        assert(call_m3(token + 1u, FX_Z63_MENU3_MUTEX_OPTION, &gr, sizeof(gr), &rep) == FX_OK);
+    }
     puts("PASS z63.menu v3 end-to-end projection");
     return 0;
 }

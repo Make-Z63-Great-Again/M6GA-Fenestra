@@ -508,7 +508,10 @@ FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
             atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
             menu2_unlock(&fs->menu2);
         }
-        if (fx_z63_menu3_detach_token) fx_z63_menu3_detach_token(token);
+        if (fx_z63_menu3_detach_token) {
+            FxResult rc = fx_z63_menu3_detach_token(token);
+            if (rc != FX_OK) return rc;
+        }
         *cookie = 0u;
         return FX_OK;
     }

@@ -33,7 +33,7 @@ FxResult fx_z63_menu3_call(FxPlatformOwner *owner, uint64_t token, uint32_t op,
                            const FxServiceRequest *q, FxServiceReply *a);
 
 /* Remove every v3 binding owned by token (called on DETACH / PANIC / STOP). */
-void fx_z63_menu3_detach_token(uint64_t token);
+FxResult fx_z63_menu3_detach_token(uint64_t token);
 
 /* Evaluate declarative condition array against live camera facts & row values. */
 int fx_z63_menu3_eval_conds(const FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX]);

@@ -344,8 +344,8 @@ FxResult fx_z63_menu3_call(FxPlatformOwner *owner, uint64_t token, uint32_t op,
     return rc;
 }
 
-void fx_z63_menu3_detach_token(uint64_t token) {
-    if (!m3_lock()) return;
+FxResult fx_z63_menu3_detach_token(uint64_t token) {
+    if (!m3_lock()) return FX_BUSY;
     if (s_batch_token && s_batch_token == token) abort_batch();
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i)
         if (fxi_m3_tab.slots[i].in_use && fxi_m3_tab.slots[i].token == token) free_slot(&fxi_m3_tab.slots[i]);
@@ -356,6 +356,7 @@ void fx_z63_menu3_detach_token(uint64_t token) {
     }
     s_ev_count = keep;
     m3_unlock();
+    return FX_OK;
 }
 
 int fx_z63_menu3_eval_conds(const FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX]) {
