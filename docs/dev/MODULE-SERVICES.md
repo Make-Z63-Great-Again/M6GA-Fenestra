@@ -132,6 +132,11 @@ is unchanged.
 the picture; it takes no lock that a module's call needs, and ends the lease itself when the time is over. Photos of a
 series are never held. `camera.photo.log`, which the contract also describes, is not offered here.
 
+On C2.01, normal shutdown lets the worker that started writing the current picture finish that lease before
+delivering STOP. Shutdown before its first write leaves the picture unchanged. The original lease deadline
+and system shutdown wait still apply. A lost device, worker fault or expired lease can still leave a partial edit
+because v1 has no full-frame rollback buffer.
+
 `camera.af.prefer` changes two words, the mode and the subject number, in the autofocus' private copy of a request,
 and only for requests in which the camera itself chooses a subject (modes 0, 1 and 10, and 4 without a place). The copy then
 says what the firmware's own mode 6 says; its code at `0x410f4488` looks the number up again and goes on as without a
