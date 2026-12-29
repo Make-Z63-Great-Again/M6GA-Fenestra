@@ -63,13 +63,6 @@ extern uint32_t fx_z63_video_native_tone_parent(void);
 #pragma weak fx_z63_m3_proj_restore_stock_badges
 #include "menu2_proj_helpers.h"
 
-static int slot_belongs_to_page(FxZ63FeatureState *fs, int np, const FxZ63Menu2Slot *sl) {
-    if (sl->place == page_place(projected(fs, np)->page.identity)) return 1;
-    if (np >= (int)Z63_NATIVE_PAGE_COUNT) return 0;
-    const Z63NativePageMap *map = &k_native_pages[np];
-    return sl->place == map->place0 || (map->place1 && sl->place == map->place1);
-}
-
 static int native_slot_matches(FxZ63FeatureState *fs, int np, uint32_t idx, FxZ63Menu2Slot *sl) {
     const Z63NativeBinding *b = &fs->projection.bindings[idx];
     if (!(b->pages & (1u << np)) || !sl->in_use || !sl->visible ||
@@ -108,12 +101,12 @@ static uint32_t native_m2_action(void *p) {
     if (slot >= Z63_MENU2_SLOTS || row->word[0] != Z63_TEXT_M2_BASE + slot * Z63_TEXT_M2_STRIDE + (pixel ? Z63_PIXEL_TITLE : 0u))
         return 0u;
     /* Validate and enqueue under one lock so unregister cannot redirect a click. */
-    if (idx < projected(fs, np)->base_count ||
-        atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) return 0u;
+    if (atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) return 0u;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[slot];
     uint32_t result = 0u;
     if (pixel) result = pixel_click(fs, cur, np >= (int)Z63_NATIVE_PAGE_COUNT ? fs->projection.dynamic[(unsigned)np - Z63_NATIVE_PAGE_COUNT] : 0);
-    else if (native_slot_matches(fs, np, slot, sl)) {
+    else if ((idx >= projected(fs, np)->base_count || sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265) &&
+             native_slot_matches(fs, np, slot, sl)) {
         if (nr_choice(sl))
             result = sl->enabled && fx_z63_nlog_nr_apply((sl->value + 1u) % FX_Z63_NLOG_NR_COUNT) == 0;
         else result = fx_z63_dispatch_m2_locked(fs, cur, slot);
@@ -187,7 +180,8 @@ static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np
             events[i] = projected_events(fs, page->identity, d, link);
         (void)fx_native_row_visibility(hal->ui.visibility, page, row, visible);
         (void)fx_native_row_arrow(hal->ui.visibility, page, row, link != 0u);
-        if (fx_native_text_prepare(hal->ui.text, page, row, rows[i].word[0], 0u, enabled, 0) != FX_OK) continue;
+        uint32_t value = is_m2 && (rows[i].word[4] & 1u) ? rows[i].word[0] + Z63_H265_VALUE : 0u;
+        if (fx_native_text_prepare(hal->ui.text, page, row, rows[i].word[0], value, enabled, 0) != FX_OK) continue;
         void *w = FX_PORT_FN(FX_PORT_GUI_FIND_ROW, void *(*)(uint32_t, void *))(row, fx_native_page_rows(page));
         if (w) FX_PORT_FN(FX_PORT_GUI_MARK_DIRTY, void (*)(void *, uint32_t))(w, 1u);
     }
@@ -195,7 +189,8 @@ static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np
         fx_z63_m3_proj_apply_mutex_marks(page, page->identity & 0xffffu, page->identity >> 16, move_cursor);
     if (fx_z63_m3_proj_apply_stock_state)
         fx_z63_m3_proj_apply_stock_state(page, page->identity & 0xffffu, page->identity >> 16);
-    if (page->identity == ((FX_PORT_SETUP_ID << 16) | 2u) || page->identity == Z63_VN_IDENT_TONE)
+    if (page->identity == ((FX_PORT_SETUP_ID << 16) | 2u) || page->identity == Z63_VN_IDENT_TONE ||
+        page->identity == Z63_VN_IDENT_ROOT)
         reflow_setup_rows(hal, page, p);
 }
 
@@ -355,14 +350,6 @@ static void bind_callbacks(Z63ProjectedPage *p, const FxNativePage *base, unsign
     page->callbacks = (uintptr_t)p->callbacks;
 }
 
-static uint32_t collect_slots(FxZ63Menu2State *m, int np, uint32_t place, FxZ63Menu2Slot **slots) {
-    if (np < 0) return fx_z63_menu2_collect_locked(m, place, slots, 0u, Z63_DYNAMIC_EXTRA_MAX);
-    const Z63NativePageMap *map = &k_native_pages[np];
-    uint32_t n = fx_z63_menu2_collect_locked(m, map->place0, slots, 0u, Z63_MENU2_SLOTS);
-    if (map->place1) n = fx_z63_menu2_collect_locked(m, map->place1, slots, n, Z63_MENU2_SLOTS);
-    return fx_z63_menu2_collect_locked(m, place, slots, n, Z63_MENU2_SLOTS);
-}
-
 static int projection_storage(FxZ63MenuProjection *proj, int np, uint32_t count, FxNativeRow **rows, uintptr_t **events) {
     if (np >= (int)Z63_NATIVE_PAGE_COUNT) {
         unsigned i = (unsigned)np - Z63_NATIVE_PAGE_COUNT;
@@ -396,7 +383,8 @@ static void rebind_projected_rows_locked(FxZ63FeatureState *fs, Z63ProjectedPage
     const FxNativeRow *rows = (const FxNativeRow *)d->rows;
     uintptr_t *events = (uintptr_t *)d->events;
     if (!rows || !events) return;
-    for (uint32_t i = p->base_count; i < d->count; ++i) {
+    uint32_t first = p->page.identity == Z63_VN_IDENT_ROOT ? 0u : p->base_count;
+    for (uint32_t i = first; i < d->count; ++i) {
         uint32_t idx = rows[i].word[6] - Z63_ROW_M2_BASE;
         if (idx >= Z63_MENU2_SLOTS) continue;
         if (pixel_row(fs, p->page.identity, idx)) {
@@ -425,6 +413,7 @@ static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t gro
                                 const FxNativeDescriptor *bd, const FxNativeMenuProfile *profile,
                                 uint32_t identity, int setup, int preserve_base) {
     uint32_t old_row = monitor_cursor_id(p, identity, base_n);
+    uint32_t quality_id = 0u;
     if (setup && dst_rows[0].word[0] == FX_PORT_TEXT_BASE) dst_rows[0].word[4] &= ~UINT32_C(0x80);
     FxNativeRow tmpl = fs->donor_row.word[6] ? fs->donor_row : dst_rows[0];
     tmpl.word[7] = dst_rows[0].word[7];
@@ -437,12 +426,17 @@ static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t gro
         r.word[0] = Z63_TEXT_M2_BASE + idx * Z63_TEXT_M2_STRIDE; r.word[1] = (sl->help[0][0] || sl->help[1][0]) ? r.word[0] + 1u : 0u;
         if (pixel) { r.word[0] += Z63_PIXEL_TITLE; r.word[1] = r.word[0] + 1u; }
         r.word[2] = 65535u; r.word[4] = (r.word[4] & ~0xc1u) | (link ? 0x40u : 0u); r.word[6] = Z63_ROW_M2_BASE + idx;
+        if (sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265) {
+            quality_id = r.word[6];
+            r.word[4] |= 1u;
+        }
         dst_rows[pos] = r; dst_events[pos] = projected_events(fs, identity, bd, link);
     }
     uint32_t total = base_n + add;
     uintptr_t h3[3] = {(uintptr_t)fs->projection.handlers[0], (uintptr_t)fs->projection.handlers[1], (uintptr_t)fs->projection.handlers[2]};
     if (fx_z63_m3_proj_splice_rows)
         (void)fx_z63_m3_proj_splice_rows(group, id, &tmpl, dst_rows, dst_events, &total, cap, profile, h3, preserve_base);
+    if (quality_id) place_video_quality(dst_rows, dst_events, &total, quality_id);
     p->base_count = (uint16_t)base_n;
     if (p->page.identity != identity) p->page = *base;
     bind_callbacks(p, base, (unsigned)map_idx); p->descriptor = *bd;

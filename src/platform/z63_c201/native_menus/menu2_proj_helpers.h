@@ -24,6 +24,51 @@ static inline uint32_t page_place(uint32_t id) {
     return FX_Z63_MENU_PLACE_NATIVE_PAGE(id & 65535u, id >> 16);
 }
 
+/* Keep the original rows paired with their event tables. Move the single
+ * quality list after all other providers have finished projecting rows. */
+static inline void place_video_quality(FxNativeRow *rows, uintptr_t *events, uint32_t *total,
+                                       uint32_t quality_id) {
+    uint32_t anchor = *total, from = *total;
+    for (uint32_t i = 0; i < *total; ++i) {
+        if (rows[i].word[6] == Z63_VN_ROW_NRAW_STOCK) anchor = i;
+        if (rows[i].word[6] == quality_id) from = i;
+    }
+    if (from == *total) return;
+    FxNativeRow quality = rows[from];
+    uintptr_t handler = events[from];
+    if (anchor >= from) {
+        /* An incompatible parent must never turn this into an appended row. */
+        --*total;
+        memmove(rows + from, rows + from + 1u, (*total - from) * sizeof(*rows));
+        memmove(events + from, events + from + 1u, (*total - from) * sizeof(*events));
+        return;
+    }
+    uint32_t to = anchor + 1u;
+    memmove(rows + to + 1u, rows + to, (from - to) * sizeof(*rows));
+    memmove(events + to + 1u, events + to, (from - to) * sizeof(*events));
+    rows[to] = quality;
+    events[to] = handler;
+}
+
+static inline int slot_belongs_to_page(FxZ63FeatureState *fs, int np, const FxZ63Menu2Slot *sl) {
+    if (sl->place == page_place(projected(fs, np)->page.identity)) return 1;
+    if (np >= (int)Z63_NATIVE_PAGE_COUNT) return 0;
+    const Z63NativePageMap *map = &k_native_pages[np];
+    if (sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265)
+        return map->page_id == Z63_VN_PAGE_ROOT && sl->list_labels && sl->list_total;
+    return sl->place == map->place0 || (map->place1 && sl->place == map->place1);
+}
+
+static inline uint32_t collect_slots(FxZ63Menu2State *m, int np, uint32_t place, FxZ63Menu2Slot **slots) {
+    if (np < 0) return fx_z63_menu2_collect_locked(m, place, slots, 0u, Z63_DYNAMIC_EXTRA_MAX);
+    const Z63NativePageMap *map = &k_native_pages[np];
+    uint32_t n = fx_z63_menu2_collect_locked(m, map->place0, slots, 0u, Z63_MENU2_SLOTS);
+    if (map->page_id == Z63_VN_PAGE_ROOT)
+        n = fx_z63_menu2_collect_locked(m, FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265, slots, n, Z63_MENU2_SLOTS);
+    if (map->place1) n = fx_z63_menu2_collect_locked(m, map->place1, slots, n, Z63_MENU2_SLOTS);
+    return fx_z63_menu2_collect_locked(m, place, slots, n, Z63_MENU2_SLOTS);
+}
+
 static inline int nr_choice(const FxZ63Menu2Slot *sl) {
     return sl->gate_code == Z63_FEATURE_NLOG_NR && sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE &&
            sl->control == FX_Z63_MENU2_CONTROL_CHOICE && sl->option_count == FX_Z63_NLOG_NR_COUNT;

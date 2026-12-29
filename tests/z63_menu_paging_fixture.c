@@ -1819,6 +1819,74 @@ static void test_pixel_reentry(void) {
     assert(!g_fs.projection.dynamic[0]);
 }
 
+/* The video quality choice belongs next to N-RAW even with other video extensions.
+ * A selection must keep its own event table when it moves inside the stock rows. */
+static void test_h265_quality(void) {
+    setup_common();
+    init_mock_native_page(0x10au, 45u);
+    int ix = find_mock_native(0x10au), h = 0;
+    FxNativeRow *stock = g_stock_native_rows[ix];
+    uintptr_t *events = g_stock_native_events[ix];
+    stock[9].word[6] = 0x31b5u;
+    FxServiceReply reply = {0};
+    assert(menu_call(FX_Z63_MENU2_PLACE_INFO, 0, 0u, &reply) == FX_OK);
+    assert(FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265 == 21u && (reply.value[0] & (1u << 21)));
+    FxZ63Menu2Row row = {.size = sizeof(row), .version = FX_Z63_MENU2_VERSION, .id = "vidrate.h265",
+        .place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265, .control = FX_Z63_MENU2_CONTROL_CHOICE,
+        .visible = 1u, .enabled = 1u, .title_zh = u"视频品质（H265）", .help_zh = u"H.265"};
+    assert(menu_call(FX_Z63_MENU2_REGISTER, &row, sizeof(row), &reply) == FX_ARGUMENT);
+    row.control = FX_Z63_MENU2_CONTROL_LIST;
+    assert(menu_call(FX_Z63_MENU2_REGISTER, &row, sizeof(row), &reply) == FX_OK);
+    uint32_t slot = (uint32_t)reply.value[0] - 1u;
+    FxZ63Menu2ListChunk chunk = {.handle = slot + 1u, .total = 5u, .count = 5u, .selected = 0u,
+        .labels = {u"100%", u"60%", u"45%", u"30%", u"20%"}};
+    assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+    reg_mock_slot(95u, FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA, -5, FX_Z63_MENU2_CONTROL_TOGGLE, "video.extra");
+    FxNativePage *root = fx_z63_lookup_page(&g_port, 2u, 0x10au, &h);
+    assert(h && root && root != &g_stock_native[ix]);
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)root->descriptor;
+    const FxNativeRow *rows = (const FxNativeRow *)d->rows;
+    const uintptr_t *ev = (const uintptr_t *)d->events;
+    assert(d->count == 47u && rows[9].word[6] == 0x31b5u && rows[10].word[6] == Z63_ROW_M2_BASE + slot);
+    assert(rows[46].word[6] == Z63_ROW_M2_BASE + 95u && rows[10].word[1] == slot_text(slot) + 1u);
+    assert((rows[10].word[4] & 0x41u) == 0x41u && ((const FxNativeEvent *)ev[10])[0].next == Z63_PAGE_LIST);
+    for (uint32_t i = 0; i < 45u; ++i) {
+        uint32_t j = i + (i > 9u);
+        assert(!memcmp(rows + j, stock + i, sizeof(*rows)) && ev[j] == events[i]);
+    }
+    FxZ63MenuHandle req = {chunk.handle, 0u};
+    for (uint32_t n = 0; n < 5u; ++n) {
+        assert(invoke_select(root, 10u));
+        FxNativePage *list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &h);
+        assert(h && list && g_fs.menu2.list_origin == root->identity);
+        const FxNativeDescriptor *ld = (const FxNativeDescriptor *)list->descriptor;
+        assert(ld->count == 5u);
+        check_back(list, root);
+        assert(g_fs.menu2.slots[slot].event_count == 0u);
+        uint32_t pick = (n + 1u) % 5u;
+        assert(((const FxNativeEvent *)((const uintptr_t *)ld->events)[pick])[0].next == 0x10au);
+        assert(invoke_select(list, pick));
+        assert(menu_call(FX_Z63_MENU2_EVENT, &req, sizeof(req), &reply) == FX_OK);
+        FxZ63Menu2Event event;
+        memcpy(&event, reply.data, sizeof(event));
+        assert(event.handle == chunk.handle && event.value == pick && event.event == 1u);
+        assert(g_fs.menu2.slots[slot].list_selected == pick);
+    }
+    g_current = 0;
+    stock[9].word[6] = 0x1111u;
+    root = fx_z63_lookup_page(&g_port, 2u, 0x10au, &h);
+    assert(root && find_text_row(root, slot_text(slot)) < 0 && find_text_row(root, slot_text(95u)) == 45);
+    stock[9].word[6] = 0x31b5u;
+    root = fx_z63_lookup_page(&g_port, 2u, 0x10au, &h);
+    assert(root && find_text_row(root, slot_text(slot)) == 10);
+    assert(menu_call(FX_Z63_MENU2_UNREGISTER, &req, sizeof(req), &reply) == FX_OK);
+    assert(!invoke_select(root, 10u));
+    g_current = 0;
+    root = fx_z63_lookup_page(&g_port, 2u, 0x10au, &h);
+    assert(root && find_text_row(root, slot_text(slot)) < 0 && find_text_row(root, slot_text(95u)) == 45);
+    fx_z63_menu_svc_free(&g_fs);
+}
+
 static void test_retouch_list_refresh(void) {
     setup_common();
     init_mock_native_page(0x33bu, 11u);
@@ -2319,6 +2387,7 @@ int main(void) {
     test_native_instance_and_open();
     test_retouch_demand();
     test_pixel_reentry();
+    test_h265_quality();
     test_retouch_list_refresh();
     test_dynamic_native_page();
     test_native_replaces_category_slot();

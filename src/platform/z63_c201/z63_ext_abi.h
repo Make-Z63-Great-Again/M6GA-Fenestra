@@ -138,6 +138,7 @@ enum {
     FX_Z63_MENU_PLACE_CAT_ASSIST,
     FX_Z63_MENU_PLACE_CAT_DEBUG,
     FX_Z63_MENU_PLACE_CAT_OTHER,
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265, /* 21: quality LIST after the stock N-RAW quality row */
     FX_Z63_MENU_PLACE_COUNT
 };
 /* Generic stock-page attachment encoded in FxZ63Menu2Row.place without ABI change:

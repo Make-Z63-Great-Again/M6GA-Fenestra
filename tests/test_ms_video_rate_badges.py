@@ -19,7 +19,7 @@ class FileBadges(replay.RateReplay):
         self.load_plugin()
         self.tick(0)
         self.tick(4)
-        self.assertEqual(self.menu_counts, (11, 0))
+        self.assertEqual(self.menu_counts, (4, 0))
         for start, size in ((0x403ad000, 0x54000), (0x40403000, 4096), (0x4058f000, 0x3000),
                             (0x42bd1000, 4096), (0x43cb5000, 8192), (0x43ceb000, 0x3000),
                             (0xa028cb000, 4096), (0xa028f5000, 4096)):
@@ -77,4 +77,4 @@ class FileBadges(replay.RateReplay):
                 self.assertEqual(slots, {2: b'N-Log' if pr == 2 else b'SDR',
                                          3: (b'SDR', b'HLG', b'N-Log')[hv]})
                 self.assertEqual(widgets, {0x31b9: 2, 11821: 2, 11822: 2, 11823: 2,
-                                           0x31ba: 3, 0x7200: 3, 0x7201: 3, 0x7202: 3, 0x7203: 3})
+                                           0x31ba: 3})

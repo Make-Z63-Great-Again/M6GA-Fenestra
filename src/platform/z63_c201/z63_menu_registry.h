@@ -25,6 +25,7 @@ enum { Z63_GATE_DESQ_INDEX = 42, Z63_GATE_FN3_INDEX = 44, Z63_GATE_VIDRATE_INDEX
     (1u << FX_Z63_MENU_PLACE_NATIVE_AF_ROW) | \
     (1u << FX_Z63_MENU_PLACE_CAT_ASSIST) | \
     (1u << FX_Z63_MENU_PLACE_CAT_DEBUG) | \
+    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265) | \
     (1u << FX_Z63_MENU_PLACE_CAT_OTHER))
 
 static inline int id_eq(const char *a, const char *b) {
@@ -126,6 +127,8 @@ static inline void menu2_unlock(FxZ63Menu2State *m) {
 
 static inline int place_ok(const FxZ63Menu2Row *row) {
     uint32_t place = row->place;
+    if (place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265)
+        return row->control == FX_Z63_MENU2_CONTROL_LIST && id_eq(row->id, "vidrate.h265");
     if (id_eq(row->id, "phototls.sdr"))
         return place == FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE &&
                row->control == FX_Z63_MENU2_CONTROL_CHOICE && row->option_count == 2u && row->value <= 1u;

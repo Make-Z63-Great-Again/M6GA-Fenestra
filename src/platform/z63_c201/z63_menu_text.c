@@ -22,7 +22,7 @@ int fx_z63_skip_font_fallback(FxPortState *s, const void *request) {
 }
 
 #ifndef FX_PORT_VERSION_STR
-#define FX_PORT_VERSION_STR "v0.5.2-beta.5"
+#define FX_PORT_VERSION_STR "v0.5.2-beta.6"
 #endif
 
 #ifdef FX_CORE_PORT_DYNAMIC_DRIVE
@@ -389,6 +389,12 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
     if (idx >= Z63_MENU2_SLOTS) return 0;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
     if (!sl->in_use) return (int)set_out(u"", text, bytes);
+    if (sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265) {
+        if (sub == 0u) return (int)set_out(sl->title[li][0] ? sl->title[li] : sl->title[0], text, bytes);
+        if (sub == Z63_H265_VALUE)
+            return (int)set_out(sl->list_labels && sl->list_selected < sl->list_total
+                ? sl->list_labels[sl->list_selected] : u"", text, bytes);
+    }
     if (idx + 1u == fs->pixel_slot) {
         if (sub == Z63_PIXEL_HELP)
             return (int)set_out(li ? u"開啟後選取掃描照片。" : u"打开后选择扫描照片。", text, bytes);

@@ -13,6 +13,9 @@ typedef struct Z63DynamicPage {
     FxNativeRow rows[Z63_DYNAMIC_ROW_CAP];
 } Z63DynamicPage;
 
+/* The H.265 list uses its first unused option ID for the right-aligned value. */
+#define Z63_H265_VALUE 2u
+
 /* The catalog toggle has no options. Use two of its reserved text IDs. */
 #define Z63_RETOUCH_ID UINT32_C(0x033b0002)
 #define Z63_PIXEL_TITLE 2u
