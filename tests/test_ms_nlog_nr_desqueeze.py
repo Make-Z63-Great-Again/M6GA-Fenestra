@@ -77,6 +77,7 @@ static uint32_t g_r115_ret = 2u;
 static uint32_t g_stock_level = 3u;
 static uint32_t g_menu_level = 3u;
 static uint32_t g_file_type = 3u, g_tone = 2u, g_curve;
+static uint32_t g_fail_tone_read, g_last_tone_read;
 uint32_t fx_z63_log_pipeline_active_type(void) { return g_curve; }
 static uint32_t g_last_set_key = 0u, g_last_set_val = 0u, g_set_calls = 0u;
 
@@ -86,6 +87,8 @@ uint32_t fx_z63_nlog_nr_video_get(uint32_t key, uint32_t *value) {
     if (key == 0x40000301u && value && g_menu_level < 4u) { *value = g_menu_level; return 1u; }
     if (key == 0x06000f06u && value) { *value = g_file_type; return 1u; }
     if ((key == Z63_NLOG_NR_TONE_H265 || key == Z63_NLOG_NR_TONE_PRORES) && value) {
+        g_last_tone_read = key;
+        if (g_fail_tone_read) return 0u;
         *value = g_tone;
         return 1u;
     }
@@ -316,6 +319,46 @@ static void test_nlog_nr(void) {
     fx_z63_nlog_nr_frame_c((uintptr_t)frame, (uintptr_t)snap, 0x40000100u);
     assert(frame[0x5bcu] == 1u);
     g_curve = 0u;
+
+    /* A committed tone and older frame snapshot may differ in either direction.
+     * Match the current format's independently read tone; preserve stock fields
+     * on transitions, unsupported formats, and inaccessible tone settings. */
+    for (uint32_t file_type = 1u; file_type <= 6u; ++file_type) {
+        g_file_type = file_type;
+        for (uint32_t current = 0u; current <= 2u; ++current) {
+            g_tone = current;
+            for (uint32_t snapshot = 0u; snapshot <= 2u; ++snapshot) {
+                memcpy(snap + 0x70u, &snapshot, 4u);
+                for (uint32_t level = 0u; level < 4u; ++level) {
+                    g_stock_level = level;
+                    for (uint32_t failed = 0; failed <= 1u; ++failed) {
+                        g_fail_tone_read = failed;
+                        g_last_tone_read = 0u;
+                        memset(frame, 0xa5, sizeof(frame));
+                        fx_z63_nlog_nr_frame_c((uintptr_t)frame, (uintptr_t)snap, 0x40000100u);
+                        memcpy(&got_lvl, frame + 0x5c0u, 4u);
+                        const int supported = file_type == 3u || file_type == 4u;
+                        const int apply = supported && current == 2u && snapshot == 2u && !failed;
+                        assert(got_lvl == (apply ? level : 0xa5a5a5a5u));
+                        assert(frame[0x5bcu] == (apply ? (level != 0u) : 0xa5u));
+                        const uint32_t key = file_type == 4u ?
+                            Z63_NLOG_NR_TONE_PRORES : Z63_NLOG_NR_TONE_H265;
+                        assert(g_last_tone_read == (supported && snapshot == 2u ? key : 0u));
+                    }
+                }
+            }
+        }
+    }
+    g_fail_tone_read = 0u;
+    g_file_type = 3u; g_tone = 2u; g_stock_level = 3u;
+    tone = 2u;
+    memcpy(snap + 0x70u, &tone, 4u);
+
+    /* Do not add a setting read for a different frame parameter table. */
+    g_last_tone_read = 0u;
+    memset(frame, 0xa5, sizeof(frame));
+    fx_z63_nlog_nr_frame_c((uintptr_t)frame, (uintptr_t)snap, 0x40000200u);
+    assert(!g_last_tone_read && frame[0x5bcu] == 0xa5u);
 
     /* master off passes through */
     g_master_on = 0;

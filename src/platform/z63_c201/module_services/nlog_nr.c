@@ -271,6 +271,12 @@ void fx_z63_nlog_nr_frame_c(uint64_t frame, uint64_t snap, uint32_t base)
         return;
     if (base + 0x201u != Z63_NLOG_NR_LEVEL)
         return;
+    /* The C2.01 getter is a leaf table lookup for both tone keys and file type. */
+    const uint32_t tone_key = file_type == FX_Z63_VIDEO_COLOR_FILE_PRORES ?
+        Z63_NLOG_NR_TONE_PRORES : Z63_NLOG_NR_TONE_H265;
+    uint32_t tone;
+    if (stock_video_get(tone_key, &tone) != 1u || tone != FX_Z63_VIDEO_COLOR_TONE_LOG)
+        return;
     uint32_t level = stock_level(base + 0x201u);
     if (level >= FX_Z63_NLOG_NR_COUNT)
         return;
