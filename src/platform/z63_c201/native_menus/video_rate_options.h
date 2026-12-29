@@ -4,12 +4,13 @@
 
 #include "video_native_pages_internal.h"
 #include "menu3_projection.h"
+#pragma weak fx_z63_m3_proj_bind_mutex_label
 
 
 /* One shared rate applies to both H.265 depths. Admit only a complete
  * set from one binding. A partial registration must not clone stock labels. */
 static int vn_rate_labels(FxNativePage *page) {
-    if (!fx_z63_menu3_lookup_mutex_by_option || !fx_z63_m3_proj_mutex_label) return 0;
+    if (!fx_z63_menu3_lookup_mutex_by_option || !fx_z63_m3_proj_bind_mutex_label) return 0;
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
     if (!d || !d->rows || d->count < Z63_VN_FILE_PROJ_COUNT) return 0;
     FxNativeRow *rows = (FxNativeRow *)d->rows;
@@ -17,12 +18,12 @@ static int vn_rate_labels(FxNativePage *page) {
     for (unsigned i = 0; i < Z63_VN_RATE_COUNT; ++i) {
         unsigned donor = i < Z63_VN_RATE_STEPS ? Z63_VN_HV10_INDEX : Z63_VN_HV8_INDEX;
         FxNativeRow *r = &rows[donor + 1u + i % Z63_VN_RATE_STEPS];
-        FxZ63Menu3RenderRow opt;
+        FxZ63Menu3MutexLabel opt;
         uint32_t id = Z63_VN_RATE_BASE + i;
         if (r->word[6] != id || !fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP,
             Z63_VN_PAGE_FILE, Z63_VN_M3_GROUP_RATES, id, &opt) || !opt.token ||
-            (i && opt.token != token) || !opt.help[0][0] ||
-            !fx_z63_m3_proj_mutex_label(r, Z63_VN_PAGE_FILE, Z63_VN_M3_GROUP_RATES, id)) return 0;
+            (i && opt.token != token) || !opt.has_help ||
+            !fx_z63_m3_proj_bind_mutex_label(r, Z63_VN_PAGE_FILE, &opt)) return 0;
         token = opt.token;
     }
     return 1;

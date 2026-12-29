@@ -175,11 +175,12 @@ uint32_t fx_z63_menu3_collect_mutex(uint32_t g, uint32_t p, uint32_t group_key,
 }
 
 int fx_z63_menu3_lookup_mutex_by_option(uint32_t g, uint32_t p, uint32_t group_key,
-                                        uint32_t option_id, FxZ63Menu3RenderRow *out) {
+                                        uint32_t option_id, FxZ63Menu3MutexLabel *out) {
     if (!fxi_m3_lock()) return 0;
     M3Slot *s = fxi_m3_find_excl(FX_Z63_MENU3_MUTEX_OPTION, g, p, group_key, option_id);
     int ok = (s && fxi_m3_eval_conds_locked(s->cond)) ? 1 : 0;
-    if (ok && out) fill_render_row(s, out);
+    if (ok && out) *out = (FxZ63Menu3MutexLabel){s->token, s->handle,
+        s->visible && s->enabled && s->title[0][0], s->help[0][0] != 0u};
     fxi_m3_unlock();
     return ok;
 }

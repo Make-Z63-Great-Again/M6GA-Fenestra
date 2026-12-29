@@ -31,10 +31,7 @@
 #pragma weak fx_z63_menu3_list_label_at
 #pragma weak fx_z63_menu3_pick_list_item
 #define M3_STOCK_EV_SLOTS 16u
-#define M3_SLOT_ROW       0u
-#define M3_SLOT_DECOR     1u
-#define M3_SLOT_GRADE     2u
-#define M3_SLOT_BADGE     3u
+enum { M3_SLOT_ROW, M3_SLOT_DECOR, M3_SLOT_GRADE, M3_SLOT_BADGE };
 typedef uint32_t (*M3StockCondFn)(void *p);
 
 typedef struct {
@@ -187,29 +184,33 @@ int fx_z63_m3_proj_grade_labels(FxNativeRow *rows, uint32_t group_key) {
     uint64_t token = 0u;
     uint32_t tid[3];
     for (uint32_t i = 0; i < 3u; ++i) {
-        FxZ63Menu3RenderRow option;
+        FxZ63Menu3MutexLabel option;
         if (!fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE, group_key,
                                                 Z63_VN_FILE_EXTRA_BASE + i, &option) ||
-            !option.visible || !option.enabled || !option.title[0][0] || !option.help[0][0] ||
+            !option.ready || !option.has_help ||
             !option.token || (i && option.token != token)) return 0;
         token = option.token;
-        uint32_t slot = m3_alloc_slot_ex(M3_SLOT_GRADE, option.handle, option.group, option.page_id, 0u);
+        uint32_t slot = m3_alloc_slot_ex(M3_SLOT_GRADE, option.handle, Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE, 0u);
         if (slot >= Z63_M3_RENDER_SLOTS) return 0;
         tid[i] = Z63_TEXT_M3_BASE + slot * Z63_TEXT_M3_STRIDE;
     }
     for (uint32_t i = 0; i < 3u; ++i) { rows[i].word[0] = tid[i]; rows[i].word[1] = tid[i] + 1u; }
     return 1;
 }
-int fx_z63_m3_proj_mutex_label(FxNativeRow *row, uint32_t page_id, uint32_t group_key, uint32_t option_id) {
-    FxZ63Menu3RenderRow opt;
-    if (!row || !fx_z63_menu3_lookup_mutex_by_option ||
-        !fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP, page_id, group_key, option_id, &opt) ||
-        !opt.visible || !opt.enabled || !opt.title[0][0]) return 0;
-    uint32_t slot = m3_alloc_slot_ex(M3_SLOT_GRADE, opt.handle, opt.group, opt.page_id, 0u);
+int fx_z63_m3_proj_bind_mutex_label(FxNativeRow *row, uint32_t page_id, const FxZ63Menu3MutexLabel *opt) {
+    if (!row || !opt || !opt->ready) return 0;
+    uint32_t slot = m3_alloc_slot_ex(M3_SLOT_GRADE, opt->handle, Z63_VN_MENU_GROUP, page_id, 0u);
     if (slot >= Z63_M3_RENDER_SLOTS) return 0;
     row->word[0] = Z63_TEXT_M3_BASE + slot * Z63_TEXT_M3_STRIDE;
-    row->word[1] = opt.help[0][0] ? (row->word[0] + 1u) : 0u;
+    row->word[1] = opt->has_help ? row->word[0] + 1u : 0u;
     return 1;
+}
+
+int fx_z63_m3_proj_mutex_label(FxNativeRow *row, uint32_t page_id, uint32_t group_key, uint32_t option_id) {
+    FxZ63Menu3MutexLabel opt;
+    return row && fx_z63_menu3_lookup_mutex_by_option &&
+           fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP, page_id, group_key, option_id, &opt) &&
+           fx_z63_m3_proj_bind_mutex_label(row, page_id, &opt);
 }
 
 int fx_z63_m3_proj_is_row(uint32_t r) { return r >= Z63_ROW_M3_BASE && r < Z63_ROW_M3_BASE + Z63_M3_RENDER_SLOTS; }

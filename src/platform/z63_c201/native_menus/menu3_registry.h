@@ -92,9 +92,14 @@ uint32_t fx_z63_menu3_collect_for_parent(uint32_t group, uint32_t page_id,
                                          FxZ63Menu3RenderRow *out, uint32_t cap);
 uint32_t fx_z63_menu3_collect_mutex(uint32_t group, uint32_t page_id, uint32_t group_key,
                                     FxZ63Menu3RenderRow *out, uint32_t cap);
+typedef struct {
+    uint64_t token;
+    uint32_t handle;
+    uint8_t ready, has_help;
+} FxZ63Menu3MutexLabel;
 int fx_z63_menu3_lookup_mutex_by_option(uint32_t group, uint32_t page_id,
                                         uint32_t group_key, uint32_t option_id,
-                                        FxZ63Menu3RenderRow *out);
+                                        FxZ63Menu3MutexLabel *out);
 int fx_z63_menu3_handle_retired(uint32_t handle);
 int fx_z63_menu3_get_row(uint32_t handle, FxZ63Menu3RenderRow *out);
 int fx_z63_menu3_is_row_active(uint32_t handle, int *visible, int *enabled);
