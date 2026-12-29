@@ -1,0 +1,167 @@
+"""Host-side codec contracts. No image data, device services or firmware required."""
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SERVICES = Path(__file__).resolve().parents[1] / 'src/platform/z63_c201/module_services'
+CC = shutil.which('clang') or shutil.which('cc')
+
+PROGRAM = r'''
+#include <assert.h>
+#include <string.h>
+#include "photo_sdr_frame.h"
+#include "photo_sdr_codec_addrs.h"
+
+typedef uintptr_t U;
+typedef uint64_t T;
+/* C entry points normally called by the assembly gates. */
+void pt_sc_prepare(U,U,unsigned,unsigned,U,U);
+void pt_sc_vui(U,uint8_t *);
+void pt_sc_sync(U,unsigned);
+void pt_sc_wait(U,unsigned);
+void pt_sc_finish(U);
+void pt_sc_copy(U,U,unsigned,U);
+T pt_sc_entry(U,U,U,unsigned);
+void pt_sc_entry_result(T,U,U,U,unsigned);
+int pt_sc_box(U,T *);
+void pt_sc_nclx(U,U,uint16_t *);
+unsigned pt_sc_check(U,T,unsigned);
+int pt_sdr_codec_ready(T);
+T pt_sc_detach(U);
+
+static unsigned failures;
+void fx_z63_photo_tools_sdr_failed(uint32_t seq) { assert(seq==37); ++failures; }
+
+enum Case { SYNC, HLG, BAD_DEPTH, ENCODE, COPY, WRONG_ENTRY, NO_COLOR, BOX_ERROR,
+            NO_RESULT, HEADER_ONLY, EMPTY, TOO_MANY, BAD_SUM, HIGH_WORD, FULL_VECTOR, PAIRED, SHORT_PAIR };
+static struct {
+    U ctx[0x2600/8], job[0x720/8], work[0x6900/8], file[0x980/8], pool[16];
+    U request[10], params[20], out[2], stage[2], raw[4], status, entry[0x300/8], nef[0x300/8];
+} f;
+static void word(U p,uint32_t v) { memcpy((void *)p,&v,sizeof v); }
+static void link_to(U p,U v) { memcpy((void *)p,&v,sizeof v); }
+
+static void encode(enum Case test, unsigned n)
+{
+    int pair=test>=PAIRED;
+    unsigned role=n==1?0:(n%2?1:2);
+    U ret=!pair?SC_RET_SYNCR:n==1?SC_RET_MAIN:role==1?SC_RET_SMALL:SC_RET_LARGE;
+    U src=(U)f.pool+(role==0?0x30:role==1?0x20:0x48), args=(U)&f.request[2];
+    U p=(U)f.params, out=(U)f.out, status=(U)&f.status;
+    U dest[] = {0,(U)f.file+0x1b8,(U)f.file+0x758,(U)f.file+0x578,(U)f.raw,(U)&f.raw[2]};
+    unsigned size=1024*n;
+    word(src,2); word(src+4,1); word(src+16,size);
+    link_to(src+24,(U)f.pool); link_to(src+32,(U)&f.pool[1]);
+    link_to(args-16,src); link_to(args-8,out); link_to(args+0x30,status);
+    pt_sc_prepare((U)f.job,args,role,n>=4,ret,(U)f.work);
+    memcpy((void *)(p+0x38),(void *)src,40);
+    word(p+0x64,test==BAD_DEPTH?1:2); word(p+0x68,1);
+    link_to(p+0x90,args); link_to(p+0x98,out);
+    uint8_t cfg[64]={0}, expected[64]={0};
+    memcpy(cfg+56,(uint8_t[]){9,18,9,1},4);
+    memcpy(expected,cfg,sizeof cfg);
+    if (test!=HLG && test!=BAD_DEPTH) memcpy(expected+56,(uint8_t[]){1,13,6},3);
+    pt_sc_vui(p,cfg);
+    assert(!memcmp(cfg,expected,sizeof cfg));
+    if (pair) {
+        pt_sc_wait((U)f.job,1);
+        f.status=1;
+        pt_sc_finish(status);
+    } else pt_sc_sync(p,test==ENCODE);
+    U result=pair && n<5?(U)f.stage:out;
+    word(result+8,size);
+    pt_sc_copy(result,dest[n],test==COPY,n==4?SC_RET_RAW_LARGE:n==5?SC_RET_RAW_SMALL:0);
+}
+
+static void exercise(enum Case test)
+{
+    memset(&f,0,sizeof f);
+    failures=0;
+    int pair=test>=PAIRED, native=test==HLG;
+    U c=(U)f.ctx, j=(U)f.job, w=(U)f.work, file=(U)f.file, e=(U)f.entry;
+    U a=e+0x48, payload=e+0x278, main_image=file+0x1b8;
+    word(j,37); word(w,37); word(c+0x294,pair?0:3); word(c+0x2fc,1);
+    link_to(w+0x18,j); link_to(j+0x710,c); link_to(j+0x620,file);
+    link_to(j+0x600,(U)f.pool); link_to(j+0x618,(U)f.pool); link_to(w+0x68c0,(U)f.stage);
+    link_to(file+0x958,(U)f.raw); link_to(file+0x940,(U)&f.raw[2]);
+    if (!native) assert(pt_sdr_track(c,37,pair?0:3));
+    pt_sdr_prepare(w);
+    assert(pt_sdr_project(c,j,PT_SDR_ISP_COLOR)==!native);
+    assert(pt_sdr_project(c,j,PT_SDR_ISP_TONE)==!native);
+    T t=pt_sdr_job_token(j);
+    assert(!!t==!native);
+    for (unsigned n=1;n<=(test==SHORT_PAIR?4:pair?5:1);n++) encode(test,n);
+    link_to(e,main_image);
+    if (pair) { link_to(e+8,file+0x578); link_to(e+16,file+0x758); }
+    link_to(e+0x50,c); link_to(e+0x58,test==WRONG_ENTRY?e+8:e); word(e+0x2b8,3);
+    T entry=pt_sc_entry(j,w,e,3);
+    int refused=(test>=BAD_DEPTH && test<=WRONG_ENTRY) || test==SHORT_PAIR;
+    assert(entry==(refused?0:t) && !pt_sdr_codec_ready(t));
+    if (!refused) {
+        memcpy((void *)payload,(void *)e,24);
+        T box=UINT64_MAX;
+        assert(!pt_sc_box(payload,&box) && box==t);
+        uint16_t col[]={9,18,9,1};
+        if (test!=NO_COLOR) pt_sc_nclx(payload,main_image,col);
+        assert(!memcmp(col,native || test==NO_COLOR?(uint16_t[]){9,18,9,1}:
+                       (uint16_t[]){1,13,6,1},sizeof col));
+        unsigned rc=test==BOX_ERROR?12:0;
+        assert(pt_sc_check(payload,box,rc)==(test==NO_COLOR?2:rc));
+        if (native) assert(pt_sc_check(payload,box,12)==12);
+        link_to(a+0x78,(U)f.pool); word(a+0x80,128);
+        link_to(a+0x88,main_image); word(a+0x90,test==EMPTY?0:1024);
+        unsigned count=test==HEADER_ONLY?1:test==FULL_VECTOR?27:test==TOO_MANY?28:2;
+        U total=test==HEADER_ONLY || test==EMPTY?128:test==BAD_SUM?1153:1152;
+        for (unsigned i=2;i<count && i<27;i++) {
+            link_to(a+0x78+16*i,(U)f.pool);
+            word(a+0x80+16*i,16);
+            total+=16;
+        }
+        word(a+0x228,count);
+        word(a+0x22c,(uint32_t)total);
+        link_to(a+0x40,total+(test==HIGH_WORD?(UINT64_C(1)<<32):0));
+        pt_sc_entry_result(entry,j,w,a,test==NO_RESULT?0:64);
+    }
+    if (test==PAIRED) {
+        U raw=(U)f.nef;
+        link_to(raw+8,file+0x938); link_to(raw+16,file+0x950);
+        link_to(raw+0x50,c); link_to(raw+0x58,raw); word(raw+0x2b8,1);
+        assert(pt_sc_entry(j,w,raw,1)==t);
+        link_to(raw+0x88,4096);
+        pt_sc_entry_result(t,j,w,raw+0x48,64);
+    }
+    unsigned ok=test==SYNC || test==FULL_VECTOR || test==PAIRED;
+    assert(pt_sdr_codec_ready(t)==(int)ok);
+    assert(failures==(!native && !ok) && ((uint8_t *)w)[4]==failures);
+    assert(pt_sc_detach(file)==t && !pt_sc_detach(file));
+    assert(!pt_sdr_codec_ready(t));
+    pt_sdr_retire(t);
+    assert(!pt_sdr_token_valid(t));
+}
+
+int main(void)
+{
+    for (int i=SYNC;i<=SHORT_PAIR;i++) exercise((enum Case)i);
+    exercise(HLG);
+    exercise(SYNC);
+    return 0;
+}
+'''
+
+
+class PhotoCodec(unittest.TestCase):
+    @unittest.skipUnless(CC and struct.calcsize('P') == 8 and sys.byteorder == 'little',
+                         'needs a little-endian 64-bit C11 host')
+    def test_hif_commit_and_release(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / 'codec_test.c'
+            binary = Path(td) / 'codec-test'
+            source.write_text(PROGRAM, encoding='utf-8')
+            subprocess.run([CC, '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2',
+                            '-I', SERVICES, source, SERVICES / 'photo_sdr_frame.c',
+                            SERVICES / 'photo_sdr_codec.c', '-o', binary], check=True, cwd=td)
+            subprocess.run([binary], check=True, cwd=td)

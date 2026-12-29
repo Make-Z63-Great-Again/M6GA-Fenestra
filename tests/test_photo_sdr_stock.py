@@ -56,7 +56,8 @@ def build_gates(tmp):
     objects = []
     stub = tmp / 'seams.c'
     stub.write_text(STUBS, encoding='ascii')
-    for src in [stub, MS / 'photo_tools_svc.c', MS / 'photo_tools_ops.c', MS / 'photo_tools_gates.S']:
+    for src in [stub, MS / 'photo_tools_svc.c', MS / 'photo_tools_ops.c', MS / 'photo_sdr_frame.c',
+                MS / 'photo_tools_gates.S']:
         obj = tmp / (src.name + '.o')
         subprocess.run(['clang', '-target', 'aarch64-none-elf', '-O2', '-ffreestanding',
                         '-ffunction-sections', '-fdata-sections', '-DFX_CARD_PORT_INPUTS=1',
@@ -100,6 +101,40 @@ class SdrStockTests(unittest.TestCase):
         for site, word in pairs:
             i = words[site] - BASE
             self.assertEqual(self.stock[i:i+4], words[word].to_bytes(4, 'little'), site)
+
+    def test_sdr_color_routes_and_snapshot_inputs(self):
+        headers = '\n'.join((MS / h).read_text(encoding='utf-8') for h in
+                            ('photo_tools_addrs.h', 'photo_sdr_frame_addrs.h', 'photo_sdr_codec_addrs.h'))
+        words = {k: int(v, 16) for k, v in re.findall(
+            r'#define (Z63_PT\w+)\s+PT_U\d+\((0x[0-9a-fA-F]+)\)', headers)}
+        precheck = (MS / 'photo_sdr_routes.h').read_text(encoding='utf-8')
+        checks = re.findall(r'\{(Z63_PT\w+_SITE),\s*(Z63_PT\w+_WORD),\s*([01])u\}', precheck)
+        snapshot = re.findall(r'\{(Z63_PTF_SNAP_\w+_SITE),\s*(Z63_PTF_\w+_WORD)\}', precheck)
+        self.assertEqual((len(checks), len(snapshot)), (29, 5))
+        self.assertEqual(len({words[k] for k, _, _ in checks}), len(checks))
+        routes = {int(r['site'], 16): r for r in self.route_table
+                  if r['symbol'].startswith(('fx_z63_sdr_frame_', 'fx_z63_sdr_codec_'))}
+        self.assertEqual(set(routes), {words[k] for k, _, _ in checks})
+        calls = {k.lower(): int(v, 16) for k, v in re.findall(
+            r'#define SC_([A-Z]+)\s+(0x[0-9a-fA-F]+)', headers)}
+        calls['prepare'] = words['Z63_PTF_PREPARE_STOCK']
+        for key, before, link in checks:
+            at, word = words[key], words[before]
+            route = routes[at]
+            self.assertEqual((int(route['before'], 16), route['link']), (word, link == '1'))
+            self.assertEqual(self.stock[at-BASE:at-BASE+4], word.to_bytes(4, 'little'), key)
+            if link == '1':
+                self.assertEqual(word >> 26, 0x25)
+                name = route['symbol'].split('_')[-2]
+                target = at + ((word & 0x3ffffff) ^ 0x2000000) * 4 - 0x8000000
+                self.assertEqual(target, calls[name], key)
+            else:
+                self.assertEqual(route['symbol'], f"fx_z63_sdr_frame_{key[8:-5].lower()}_gate")
+        guards = {k for k in words if k.startswith('Z63_PTF_SNAP_') and k.endswith('_SITE')}
+        self.assertEqual(guards, {a for a, _ in snapshot})
+        for key, before in snapshot:
+            at, word = words[key], words[before]
+            self.assertEqual(self.stock[at-BASE:at-BASE+4], word.to_bytes(4, 'little'), key)
 
     def replay(self):
         if not uc or not all(shutil.which(t) for t in ('clang', 'ld.lld', 'llvm-nm', 'llvm-objcopy')):
@@ -198,7 +233,12 @@ class SdrStockTests(unittest.TestCase):
         self.run_code(self.symbol['arm_choice'], x0=1)
         self.put(self.symbol['quality'], 3)
         self.put(FRAME + 0x3d0, 3)
-        for mode, expected in [(0, 1), (1, 1), (2, 2)]:
+        self.put(JOB, 19)
+        self.put(JOB + 0x710, CTX, 8)
+        self.put(STACK + 0x50, JOB, 8)
+        for mode, caller, expected in [(0, 0x40f5b2e4, 1), (0, 0x40f6d150, 0),
+                                       (1, 0x40f5b2e4, 1), (2, 0x40f5b2e4, 2)]:
+            self.put(STACK + 0x10, caller, 8)
             self.put(FRAME + 0x3e0, mode)
             self.run_code(0x41051cb8, 0x410520b0, x0=CTX + 0x26c, x1=CTX + 0x270,
                           x8=CTX + 0x200, x19=CTX, x20=FRAME, x26=FILE)
@@ -207,6 +247,26 @@ class SdrStockTests(unittest.TestCase):
             self.assertEqual(self.vm.reg_read(arm.UC_ARM64_REG_X0), CTX + 0x26c)
             self.assertEqual(self.vm.reg_read(arm.UC_ARM64_REG_X1), CTX + 0x270)
             self.assertEqual(self.vm.reg_read(arm.UC_ARM64_REG_LR), 0x41051ce0)
+
+    def test_special_work_keeps_its_original_format(self):
+        self.replay()
+        self.run_code(self.symbol['arm_choice'], x0=1)
+        self.put(self.symbol['quality'], 3)
+        self.put(JOB, 19)
+        self.put(JOB + 0x710, CTX, 8)
+        self.put(CTX + 0x294, 3)
+        for flag in (6, 0x71, 0x12e, 0x2ce, 0x2578, 0x9c):
+            for entry in ('fx_z63_photo_tools_sdr_apply_shot', 'pt_sdr_snapshot'):
+                with self.subTest(flag=flag, entry=entry):
+                    self.put(CTX + 0x2fc, 0)
+                    self.put(CTX + flag, 1, 1)
+                    self.put(CTX + 0xa0, 3 if flag == 0x9c else 0)
+                    self.run_code(self.symbol[entry], x0=CTX, x1=JOB, x2=0x40f5b2e4)
+                    self.assertEqual(self.get(CTX + 0x2fc), 0)
+                    self.put(CTX + flag, 0, 1)
+                    self.put(CTX + 0xa0, 0)
+                    self.run_code(self.symbol[entry], x0=CTX, x1=JOB, x2=0x40f5b2e4)
+                    self.assertEqual(self.get(CTX + 0x2fc), 1)
 
     def test_builder_and_file_plan(self):
         self.replay()

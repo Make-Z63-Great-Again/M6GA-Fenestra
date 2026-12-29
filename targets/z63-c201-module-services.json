@@ -912,6 +912,180 @@
       "symbol": "fx_z63_photo_sdr_copy_gate"
     },
     {
+      "site": "0x4103e7cc",
+      "before": "0x52889608",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_recycle_gate"
+    },
+    {
+      "site": "0x40e88928",
+      "before": "0x97fffe4b",
+      "link": true,
+      "symbol": "fx_z63_sdr_frame_prepare_gate"
+    },
+    {
+      "site": "0x4104bef0",
+      "before": "0xb944d02d",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_isp_color_gate"
+    },
+    {
+      "site": "0x4104bf5c",
+      "before": "0xb942fc28",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_isp_tone_gate"
+    },
+    {
+      "site": "0x40719c14",
+      "before": "0xb942fd29",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_exif_space_gate"
+    },
+    {
+      "site": "0x4071c624",
+      "before": "0xb942fd29",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_maker_space_gate"
+    },
+    {
+      "site": "0x4071e538",
+      "before": "0xb942fd08",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_maker_tone_gate"
+    },
+    {
+      "site": "0x4071a548",
+      "before": "0xb944d108",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_interop_gate"
+    },
+    {
+      "site": "0x40723044",
+      "before": "0xb944d108",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_gamma_gate"
+    },
+    {
+      "site": "0x40722818",
+      "before": "0xb942fd08",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_embedded_gate"
+    },
+    {
+      "site": "0x406f57e4",
+      "before": "0xb942fe89",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_cache_space_gate"
+    },
+    {
+      "site": "0x406f580c",
+      "before": "0xb942fe88",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_cache_tone_gate"
+    },
+    {
+      "site": "0x40e8f8d0",
+      "before": "0x97f79db9",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_prep_gate"
+    },
+    {
+      "site": "0x40c96df8",
+      "before": "0x94000560",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_vui_gate"
+    },
+    {
+      "site": "0x40e8f788",
+      "before": "0x97fa8bf6",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_wait_gate"
+    },
+    {
+      "site": "0x40e91170",
+      "before": "0x97fa857c",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_wait_gate"
+    },
+    {
+      "site": "0x40e91620",
+      "before": "0x97fa8450",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_wait_gate"
+    },
+    {
+      "site": "0x40e5fd44",
+      "before": "0x941f6e1f",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_finish_gate"
+    },
+    {
+      "site": "0x40e5fb20",
+      "before": "0x97f8dac3",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_sync_gate"
+    },
+    {
+      "site": "0x40e5ff04",
+      "before": "0x97f8d974",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_copy_gate"
+    },
+    {
+      "site": "0x40e5ff50",
+      "before": "0x97f8db8f",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_raw_gate"
+    },
+    {
+      "site": "0x406f77e0",
+      "before": "0x94175f63",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_bmff_gate"
+    },
+    {
+      "site": "0x40cd0d80",
+      "before": "0x97ff180a",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_nclx_gate"
+    },
+    {
+      "site": "0x40e84d38",
+      "before": "0x9406ef52",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_release_gate"
+    },
+    {
+      "site": "0x40e92d4c",
+      "before": "0x9406b74d",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_release_gate"
+    },
+    {
+      "site": "0x40e91b0c",
+      "before": "0x9406bbdd",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_release_gate"
+    },
+    {
+      "site": "0x40e91e0c",
+      "before": "0x97e1b8dc",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_entry_gate"
+    },
+    {
+      "site": "0x40e926e0",
+      "before": "0x97e1b6a7",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_entry_gate"
+    },
+    {
+      "site": "0x40e94438",
+      "before": "0x9406c277",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_free_gate"
+    },
+    {
       "site": "0x411272d0",
       "before": "0x941450bc",
       "link": true,
