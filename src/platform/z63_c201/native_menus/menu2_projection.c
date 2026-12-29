@@ -104,9 +104,8 @@ static uint32_t native_m2_action(void *p) {
             result = sl->enabled && fx_z63_nlog_nr_apply((sl->value + 1u) % FX_Z63_NLOG_NR_COUNT) == 0;
         else result = fx_z63_dispatch_m2_locked(fs, cur, slot);
     }
-    /* Opening this stock-linked list only changes the navigation target. */
-    int entering = result && sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265 &&
-                   sl->control == FX_Z63_MENU2_CONTROL_LIST;
+    /* Binding a child changes only the navigation target. Pixel loading has its own state. */
+    int entering = result && !pixel && native_link(sl);
     atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
     if (!entering) atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     return result;

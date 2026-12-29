@@ -447,8 +447,8 @@ uint32_t fx_z63_menu2_collect_locked(FxZ63Menu2State *m, uint32_t place, FxZ63Me
 void fx_z63_menu2_push_event(FxZ63Menu2Slot *slot, uint32_t event, uint32_t value);
 uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
                                   FxZ63Menu2Slot **out, uint32_t cap);
-uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
-                                FxZ63Menu2Slot **out, uint32_t cap);
+uint32_t fx_z63_menu2_own_slots_locked(FxZ63Menu2State *m, uint32_t owner,
+                                       FxZ63Menu2Slot **out, uint32_t cap);
 uint32_t fx_z63_menu2_gate_code(FxZ63FeatureState *fs, const char *id);
 int fx_z63_menu2_gate(FxZ63FeatureState *fs, uint32_t code, const int *set);
 int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs);

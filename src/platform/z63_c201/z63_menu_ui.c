@@ -354,7 +354,8 @@ int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page) {
     uint32_t cap = FX_NATIVE_ROWS - first;
     if (cap < 3u) return 0;
     FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
-    uint32_t count = fx_z63_collect_cat_slots(fs, c, k_cats[c].place, slots, Z63_MENU2_SLOTS);
+    uint32_t count;
+    if (!fx_z63_collect_cat_slots(fs, k_cats[c].place, slots, Z63_MENU2_SLOTS, &count)) return 1;
     FxZ63Menu3RenderRow m3_own[8];
     uint32_t m3_count = (c == OWN_INDEX && fs->menu2.own_parent_row && fx_z63_m3_proj_collect)
         ? fx_z63_m3_proj_collect(fs->menu2.own_origin & 0xffffu, fs->menu2.own_origin >> 16, fs->menu2.own_parent_row, m3_own, 8u) : 0u;

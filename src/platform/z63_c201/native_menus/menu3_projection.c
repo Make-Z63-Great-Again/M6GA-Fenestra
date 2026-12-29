@@ -14,6 +14,7 @@
 #pragma weak fx_z63_menu3_get_row
 #pragma weak fx_z63_menu3_is_row_active
 #pragma weak fx_z63_menu3_dispatch_row_action
+#pragma weak fx_z63_menu3_dispatch_own_action
 #pragma weak fx_z63_menu3_has_page_content
 #pragma weak fx_z63_menu3_lookup_subpage
 #pragma weak fx_z63_menu3_lookup_text_override
@@ -270,7 +271,10 @@ int fx_z63_m3_proj_action(uint32_t row_id) {
         fs->menu2.list_page = 0u; fs->menu2.list_parent = 1u; fs->list_built = 0u;
         return 1;
     }
-    if (!fx_z63_menu3_dispatch_row_action || !fx_z63_menu3_dispatch_row_action(slot->handle)) return 0;
+    /* Only OWN_PAGE repaints immediately in m2_row_action. */
+    int (*dispatch)(uint32_t) = cur == &fs->own_menu.page ? fx_z63_menu3_dispatch_own_action
+                                                        : fx_z63_menu3_dispatch_row_action;
+    if (!dispatch || !dispatch(slot->handle)) return 0;
     if (rr.kind == FX_Z63_MENU3_INSERT_ROW && rr.control == 5u) {
         fs->menu2.own_origin = origin; fs->menu2.own_parent_row = 0u;
         fs->menu2.own_page_owner = rr.owner;

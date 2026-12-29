@@ -241,7 +241,7 @@ int fx_z63_menu3_is_row_active(uint32_t handle, int *visible, int *enabled) {
     return active;
 }
 
-int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
+static int dispatch_row_action(uint32_t handle, int defer_refresh) {
     if (!handle || !fxi_m3_lock()) return 0;
     int sent = 0;
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
@@ -262,7 +262,6 @@ int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
             s->active = 1u;
             fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_MUTEX_SELECT,
                            s->group, s->page_id, s->key1, 1u);
-            fxi_m3_tab.dirty = 1u;
             sent = 1;
             break;
         }
@@ -272,7 +271,6 @@ int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
             s->value = next;
             fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_SLIDER_CHANGE,
                            s->group, s->page_id, 0u, (uint32_t)next);
-            fxi_m3_tab.dirty = 1u;
             sent = 1;
             break;
         }
@@ -294,12 +292,20 @@ int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
             fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_ROW_CLICK,
                            s->group, s->page_id, s->key0, (uint32_t)s->value);
         }
-        fxi_m3_tab.dirty = 1u;
         sent = 1;
         break;
     }
+    if (sent && defer_refresh) fxi_m3_tab.dirty = 1u;
     fxi_m3_unlock();
     return sent;
+}
+
+int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
+    return dispatch_row_action(handle, 1);
+}
+
+int fx_z63_menu3_dispatch_own_action(uint32_t handle) {
+    return dispatch_row_action(handle, 0);
 }
 
 int fx_z63_menu3_has_page_content(uint32_t g, uint32_t p) {
@@ -506,7 +512,7 @@ int fx_z63_menu3_pick_list_item(uint32_t handle, uint32_t idx) {
         s->value = (int32_t)idx;
         fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_LIST_PICK,
                        s->group, s->page_id, s->key0, L->values[idx]);
-        fxi_m3_tab.dirty = 1u;
+        /* The list callback repaints synchronously. Preserve unrelated notifications. */
         sent = 1; break;
     }
     fxi_m3_unlock();

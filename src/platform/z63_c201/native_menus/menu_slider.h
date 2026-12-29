@@ -110,15 +110,22 @@ static inline void fx_z63_prepare_sys_sliders(FxPortState *s, FxZ63FeatureState 
                           fx_startup_service_shutting_down(startup), atomic_load(&startup->phase)));
 }
 
-static inline uint32_t fx_z63_collect_cat_slots(FxZ63FeatureState *fs, int c, uint32_t place,
-                                                FxZ63Menu2Slot **slots, uint32_t cap) {
-    if (c == 7) return fx_z63_menu2_own_slots(fs, fs->menu2.own_page_owner, slots, cap);
-    if (c != 3) return fx_z63_menu2_place_slots(fs, place, slots, cap);
-    if (!menu2_lock(&fs->menu2, 200u)) return 0u;
-    uint32_t n = fx_z63_menu2_collect_locked(&fs->menu2, FX_Z63_MENU_PLACE_CAT_SYSTEM, slots, 0u, cap);
-    n = fx_z63_menu2_collect_locked(&fs->menu2, FX_Z63_MENU_PLACE_CAT_DEBUG, slots, n, cap);
-    menu2_unlock(&fs->menu2);
-    return n;
+/* A busy registry is not an empty page. Keep pagination until the next UI tick. */
+static inline int fx_z63_collect_cat_slots(FxZ63FeatureState *fs, uint32_t place,
+                                          FxZ63Menu2Slot **slots, uint32_t cap, uint32_t *count) {
+    FxZ63Menu2State *m = &fs->menu2;
+    if (!menu2_lock(m, 200u)) {
+        atomic_store_explicit(&m->dirty, 1u, memory_order_release);
+        return 0;
+    }
+    uint32_t n = place == FX_Z63_MENU_PLACE_OWN_PAGE
+        ? fx_z63_menu2_own_slots_locked(m, m->own_page_owner, slots, cap)
+        : fx_z63_menu2_collect_locked(m, place, slots, 0u, cap);
+    if (place == FX_Z63_MENU_PLACE_CAT_SYSTEM)
+        n = fx_z63_menu2_collect_locked(m, FX_Z63_MENU_PLACE_CAT_DEBUG, slots, n, cap);
+    menu2_unlock(m);
+    *count = n;
+    return 1;
 }
 
 static inline void fx_z63_prepare_m2_slider(const FxPortHal *hal, FxNativePage *page,

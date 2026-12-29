@@ -168,19 +168,16 @@ uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
     return n;
 }
 
-uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
-                                FxZ63Menu2Slot **out, uint32_t cap) {
-    if (!fs || !out || !cap || !owner) return 0u;
-    if (!menu2_lock(&fs->menu2, 200u)) return 0u;
+uint32_t fx_z63_menu2_own_slots_locked(FxZ63Menu2State *m, uint32_t owner,
+                                       FxZ63Menu2Slot **out, uint32_t cap) {
+    if (!m || !out || !cap || !owner) return 0u;
     uint32_t n = 0u;
-    FxZ63Menu2State *m = &fs->menu2;
     if (!m->indexed) index_places(m);
     for (uint32_t i = place_start(m, FX_Z63_MENU_PLACE_OWN_PAGE); i < m->place_count; ++i) {
         FxZ63Menu2Slot *sl = &m->slots[m->by_place[i]];
         if (sl->place != FX_Z63_MENU_PLACE_OWN_PAGE) break;
         if (sl->in_use && sl->visible && sl->owner == owner) insert_sorted(sl, out, &n, cap);
     }
-    menu2_unlock(&fs->menu2);
     return n;
 }
 

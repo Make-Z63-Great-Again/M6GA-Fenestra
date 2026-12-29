@@ -118,7 +118,6 @@ void fx_ptp_enable(FxPtp *p, int on) { (void)p; (void)on; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_rewrite_resume(void) {}
 int fx_z63_opengate_can_toggle(void) { return 0; }
-void fx_port_refresh_page(FxPortState *s, FxNativePage *p) { (void)s; (void)p; }
 int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { (void)p; (void)f; (void)a; abort(); }
 uint32_t test_card_read(int32_t fd, void *p, uint32_t n, uint32_t *d) { (void)fd; (void)p; (void)n; (void)d; abort(); }
 uint32_t test_card_write(int32_t fd, const void *p, uint32_t n, uint32_t *d, void *x) { (void)fd; (void)p; (void)n; (void)d; (void)x; abort(); }
@@ -178,6 +177,19 @@ static FxResult call_m3(uint64_t tok, uint32_t op, const void *data, uint32_t by
     return fx_z63_menu3_call(&own, tok, op, &req, rep);
 }
 
+static unsigned g_refreshes;
+static uint32_t g_update_during_refresh;
+void fx_port_refresh_page(FxPortState *s, FxNativePage *p) {
+    assert(s == &g_port && p == g_current);
+    ++g_refreshes;
+    if (g_update_during_refresh) {
+        FxServiceReply rep;
+        FxZ63Menu3SetValue update = {g_update_during_refresh, 1};
+        g_update_during_refresh = 0u;
+        assert(call_m3(0x5555u, FX_Z63_MENU3_SET_VALUE, &update, sizeof(update), &rep) == FX_OK);
+    }
+}
+
 static uint32_t projected_ops(uint64_t token, uint32_t page, uint32_t row) {
     FxZ63Menu3TargetQuery query = {sizeof(query), FX_Z63_MENU3_VERSION,
         row ? FX_Z63_M3_NATIVE_ROW : FX_Z63_M3_NATIVE_PAGE, 2u, page, row};
@@ -197,6 +209,18 @@ static uint32_t fire_row_sel(FxNativePage *pg, uint32_t idx) {
     const FxNativeEvent *ev = (const FxNativeEvent *)((const uintptr_t *)d->events)[idx];
     if (ev->condition && !((uint32_t (*)(void *))ev->condition)(0)) return 0u;
     return ev->callback ? ((uint32_t (*)(void *))ev->callback)(0) : 1u;
+}
+
+static void check_single_refresh(FxNativePage *page, uint32_t row) {
+    (void)fx_z63_menu3_take_dirty();
+    atomic_store(&g_fs.menu2.dirty, 0u);
+    g_refreshes = 0u;
+    assert(fire_row_sel(page, row));
+    assert(g_refreshes == 1u);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_refreshes == 1u);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_refreshes == 1u);
 }
 
 /* A category toggle must not replace the native Image Quality entry. */
@@ -514,11 +538,13 @@ int main(void) {
     g_current = p2d;
     assert(fx_z63_m3_proj_action(r2d[2].word[6]) == 1 && g_fs.menu2.list_m3_handle != 0u);
     int handled = 0;
+    g_nav[0].next = FX_PORT_MENU_STAY_SELECTOR; /* Use ordinary selection for the list. */
     FxNativePage *lp = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &handled);
+    g_nav[0].next = FX_PORT_MENU_BACK_SELECTOR;
     assert(handled && lp && ((const FxNativeDescriptor *)lp->descriptor)->count == 2u);
     assert(fx_z63_lookup_text_lang(&g_port, 0, Z63_TEXT_LIST_BASE + 1, &txt, &tbytes) == 1);
     assert(txt[0] == 'P' && txt[1] == '2');
-    assert(fx_z63_m3_proj_list_pick(g_fs.menu2.list_m3_handle, 1u) == 1);
+    check_single_refresh(lp, 1u);
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_LIST_PICK && ev.value == 8u);
@@ -543,6 +569,7 @@ int main(void) {
         .cond = {{FX_Z63_M3_COND_PARENT_ROW_EQ, 0u, 0u, 0x31bau}},
     };
     assert(call_m3(TOK, FX_Z63_MENU3_INSERT_ROW, &pcond, sizeof(pcond), &rep) == FX_OK);
+    uint32_t h_cond = (uint32_t)rep.value[0];
     FxZ63Menu3Insert psub = {
         .size = sizeof(psub), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x117u,
         .anchor_row_id = 0x30ffu, .position = FX_Z63_M3_POS_AFTER, .control = 5u, .order = 30,
@@ -570,7 +597,9 @@ int main(void) {
     assert(fx_z63_m3_proj_enabled(ps_rid, &ps_en) == 1 && ps_en == 1);
     assert(fx_z63_m3_proj_link(ps_rid) == 1u);
     g_current = p117b;
+    (void)fx_z63_menu3_take_dirty();
     assert(fx_z63_m3_proj_action(pc_rid) == 1);
+    assert(fx_z63_menu3_take_dirty() == 1u); /* Native pages still refresh asynchronously. */
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_CHOICE);
@@ -605,6 +634,35 @@ int main(void) {
     FxZ63Menu3RenderRow own_rows[4];
     uint32_t own_n = fx_z63_menu3_collect_for_parent(2u, 0x117u, 0x30ffu, own_rows, 4u);
     assert(own_n == 1u && strcmp(own_rows[0].id, "nlog_nr.level") == 0);
+    g_fs.menu2.own_origin = p117b->identity;
+    g_fs.menu2.own_parent_row = 0x30ffu;
+    g_current = p117b;
+    g_nav[0].next = FX_PORT_MENU_STAY_SELECTOR;
+    FxNativePage *own = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_OWN, &handled);
+    g_nav[0].next = FX_PORT_MENU_BACK_SELECTOR;
+    assert(handled && own && fx_z63_prepare_menu_page(&g_port, own));
+    check_single_refresh(own, 0u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_M3_EV_CHOICE && ev.value == 1u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    /* A different row changes before the click, then during the synchronous repaint. */
+    FxZ63Menu3SetValue other = {h_cond, 0};
+    assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &other, sizeof(other), &rep) == FX_OK);
+    for (unsigned phase = 0; phase < 2; ++phase) {
+        if (phase) g_update_during_refresh = h_cond;
+        g_refreshes = 0u;
+        assert(fire_row_sel(own, 0u) && g_refreshes == 1u);
+        fx_z63_refresh_pending_menu(&g_port);
+        assert(g_refreshes == 2u && !g_update_during_refresh);
+        fx_z63_refresh_pending_menu(&g_port);
+        assert(g_refreshes == 2u);
+        assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+        memcpy(&ev, rep.data, sizeof(ev));
+        assert(ev.kind == FX_Z63_M3_EV_CHOICE && ev.value == (phase ? 0u : 2u));
+        assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    }
+    g_current = p117b;
     fx_z63_menu3_set_parent_row(0x31bau);
 
     /* 5y. CONTROL_LIST title echoes selected label (stripping leading '*') */

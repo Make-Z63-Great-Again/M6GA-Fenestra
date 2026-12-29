@@ -99,6 +99,7 @@ int fx_z63_menu3_handle_retired(uint32_t handle);
 int fx_z63_menu3_get_row(uint32_t handle, FxZ63Menu3RenderRow *out);
 int fx_z63_menu3_is_row_active(uint32_t handle, int *visible, int *enabled);
 int fx_z63_menu3_dispatch_row_action(uint32_t handle);
+int fx_z63_menu3_dispatch_own_action(uint32_t handle);
 int fx_z63_menu3_has_page_content(uint32_t group, uint32_t page_id);
 uint32_t fx_z63_menu3_has_child_for_row(uint32_t group, uint32_t page_id,
                                         uint32_t stock_row_id);
