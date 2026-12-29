@@ -871,6 +871,30 @@ static FxResult start_requested(FxPortState *s, uint32_t i, uint32_t ticket, FxD
     return FX_OK;
 }
 
+static void test_switch_position_on_takeover(void) {
+    setup_common();
+    FxZ63Menu2State *m = &g_fs.menu2;
+    const uint32_t place = FX_Z63_MENU_PLACE_CAT_ASSIST;
+    m->catalog_count = 8u;
+    for (unsigned i = 0; i < 8; ++i) {
+        m->slots[i].in_use = m->slots[i].enabled = m->slots[i].visible = 1u;
+        m->slots[i].place = i < 6 ? FX_Z63_MENU_PLACE_CAT_PHOTO : place;
+        m->slots[i].control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        m->slots[i].order = 100u;
+    }
+    m->boot_bits[6] = 45; m->boot_bits[7] = 46;
+    FxZ63Menu2Slot *shown[2];
+    assert(fx_z63_menu2_place_slots(&g_fs, place, shown, 2u) == 2u && shown[0] == &m->slots[6]);
+    uint32_t live = register_row("grid.gate", place, 0u) - 1u;
+    assert(fx_z63_menu2_place_slots(&g_fs, place, shown, 2u) == 2u);
+    assert(shown[0] == &m->slots[live] && shown[1] == &m->slots[7]);
+    assert(fx_z63_toggle_locked(&g_fs, (uint32_t)(shown[0] - m->slots)));
+    assert(m->slots[6].value && !m->slots[7].value && g_fs.gate.next_mask == (UINT64_C(1) << 45));
+    uint64_t cookie = 1u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, 0, 42u, &cookie, 0, 0) == FX_OK);
+    assert(fx_z63_menu2_place_slots(&g_fs, place, shown, 2u) == 2u && shown[0] == &m->slots[6]);
+}
+
 static void test_static_switches(void) {
     setup_common();
     static const struct { const char *stem, *key; uint32_t place; } cases[] = {
@@ -2302,6 +2326,7 @@ static void test_menu_help_binding(void) {
 }
 
 int main(void) {
+    test_switch_position_on_takeover();
     test_static_switches();
     test_128_rows_with_builtins();
     test_sliders_and_merged_system_menu();

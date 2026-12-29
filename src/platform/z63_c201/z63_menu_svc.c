@@ -114,9 +114,9 @@ void fx_z63_menu2_push_event(FxZ63Menu2Slot *slot, uint32_t event, uint32_t valu
     menu2_unlock(&fs->menu2);
 }
 
-static void insert_sorted(FxZ63Menu2Slot *sl, FxZ63Menu2Slot **out, uint32_t *n, uint32_t cap) {
+static void insert_sorted(FxZ63Menu2State *m, FxZ63Menu2Slot *sl, FxZ63Menu2Slot **out, uint32_t *n, uint32_t cap) {
     uint32_t pos = *n;
-    while (pos > 0u && (int32_t)sl->order < (int32_t)out[pos - 1u]->order) {
+    while (pos && menu2_before(m, sl, out[pos - 1u])) {
         if (pos < cap) out[pos] = out[pos - 1u];
         --pos;
     }
@@ -154,7 +154,7 @@ uint32_t fx_z63_menu2_collect_locked(FxZ63Menu2State *m, uint32_t place, FxZ63Me
         FxZ63Menu2Slot *sl = &m->slots[m->by_place[i]];
         if (sl->place != place) break;
         /* The stock SDR row owns this slot. Never append a fallback third row. */
-        if (sl->in_use && sl->visible && !fx_z63_menu2_sdr_choice(sl)) insert_sorted(sl, out, &n, cap);
+        if (sl->in_use && sl->visible && !fx_z63_menu2_sdr_choice(sl)) insert_sorted(m, sl, out, &n, cap);
     }
     return n;
 }
@@ -178,7 +178,7 @@ uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
     for (uint32_t i = place_start(m, FX_Z63_MENU_PLACE_OWN_PAGE); i < m->place_count; ++i) {
         FxZ63Menu2Slot *sl = &m->slots[m->by_place[i]];
         if (sl->place != FX_Z63_MENU_PLACE_OWN_PAGE) break;
-        if (sl->in_use && sl->visible && sl->owner == owner) insert_sorted(sl, out, &n, cap);
+        if (sl->in_use && sl->visible && sl->owner == owner) insert_sorted(m, sl, out, &n, cap);
     }
     menu2_unlock(&fs->menu2);
     return n;

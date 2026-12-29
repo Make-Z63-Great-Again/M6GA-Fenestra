@@ -40,6 +40,12 @@ static inline int category(uint32_t place) {
            (place >= FX_Z63_MENU_PLACE_CAT_ASSIST && place <= FX_Z63_MENU_PLACE_CAT_OTHER);
 }
 
+/* Registration order changes as WLMs start and stop. Break ties by catalog position. */
+static inline int menu2_before(const FxZ63Menu2State *m, const FxZ63Menu2Slot *a, const FxZ63Menu2Slot *b) {
+    if (a->order != b->order) return (int32_t)a->order < (int32_t)b->order;
+    return fx_z63_switch_index(m, (uint32_t)(a - m->slots)) < fx_z63_switch_index(m, (uint32_t)(b - m->slots));
+}
+
 /* Keep one position when the WLM takes over its switch. Never move a native row. */
 static inline void bind_switch(FxZ63Menu2State *m, uint32_t idx, uint32_t visible) {
     uint32_t bound = fx_z63_switch_index(m, idx);
