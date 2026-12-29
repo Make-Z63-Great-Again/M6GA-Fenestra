@@ -14,4 +14,11 @@ static inline uint32_t fx_z63_live_view(void) {
     const uint8_t movie = *mode;
     return movie == 0u ? Z63_VIEW_PHOTO : movie == 1u ? Z63_VIEW_VIDEO : Z63_VIEW_UNKNOWN;
 }
+
+static inline int fx_z63_grid_visible(void) {
+    const volatile uint8_t *evf = fw_view(Z63_DS_EVF_SELECTED, 1u);
+    if (!evf) return 0;
+    const volatile uint8_t *grid = fw_view(*evf ? Z63_DS_EVF_GRID : Z63_DS_LCD_GRID, 1u);
+    return grid && *grid;
+}
 #endif
