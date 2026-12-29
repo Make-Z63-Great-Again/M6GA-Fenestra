@@ -114,24 +114,37 @@ int fxi_gyro_routes_ready(void)
            fw_route(Z63_GYRO_CREATE_SITE, Z63_GYRO_CREATE_STOCK) == FW_ROUTE_READY;
 }
 
-void fxi_gyro_close_open_fd(void)
-{
-    uint32_t fd = atomic_load_explicit(&fxi_gyro_open_fd, memory_order_acquire);
-    if (fd == GYRO_OPEN_FD_NONE) return;
-    uint32_t expected = fd;
-    if (!atomic_compare_exchange_strong_explicit(&fxi_gyro_open_fd, &expected,
-                                                 GYRO_OPEN_FD_NONE,
-                                                 memory_order_acq_rel, memory_order_acquire))
-        return;
-    if (fx_z63_app_ready() && !fx_port_media_removed() && atomic_load_explicit(&fxi_gyro.app_ready, memory_order_acquire))
-        (void)fxi_gyro_card_close((int32_t)fd);
-}
-
 /* --- Public Port hooks called by gyro_gates.S and services.c --- */
 static int stream_active(void)
 {
     return atomic_load_explicit(&fx_z63_gyro_hook_armed, memory_order_acquire) &&
            atomic_load_explicit(&fxi_gyro_bound, memory_order_acquire) && fxi_gyro_allowed();
+}
+
+/* Snapshot the active format's own setting slots once. The nine ordinary
+ * rate codes match both C2.01 rational tables. Slow-motion codes need a
+ * separate capture/playback timebase, so leave them unknown. */
+static void capture_format(GyroClipSlot *slot)
+{
+    static const struct { uint64_t size, rate; } keys[] = {
+        {Z63_GYRO_SIZE_0F02, Z63_GYRO_RATE_0F03}, {Z63_GYRO_SIZE_0F3F, Z63_GYRO_RATE_0F40},
+        {Z63_GYRO_SIZE_0F41, Z63_GYRO_RATE_0F42}, {Z63_GYRO_SIZE_0F43, Z63_GYRO_RATE_0F44},
+        {Z63_GYRO_SIZE_0F4F, Z63_GYRO_RATE_0F51}, {Z63_GYRO_SIZE_0F4E, Z63_GYRO_RATE_0F50}
+    };
+    static const uint8_t rates[] = {240u, 200u, 120u, 100u, 60u, 50u, 30u, 25u, 24u};
+    uint32_t kind = read_u32_safe(Z63_GYRO_REC_FILE_TYPE_ADDR);
+    slot->rec_file_type = kind;
+    if (!kind || kind > sizeof(keys) / sizeof(keys[0])) return;
+    slot->rec_size = read_u32_safe(keys[kind - 1u].size);
+    if (slot->fps_source != FX_Z63_GYRO_FPS_SRC_UNKNOWN) return;
+    const volatile uint8_t *p = fw_view(keys[kind - 1u].rate, sizeof(uint32_t));
+    if (!p) return; /* 0 is the valid 240p selector. */
+    uint32_t code = *(const volatile uint32_t *)(const volatile void *)p;
+    if (code >= sizeof(rates)) return;
+    uint32_t nominal = rates[code];
+    slot->fps_num = (code & 1u) ? nominal : nominal * 1000u;
+    slot->fps_den = (code & 1u) ? 1u : 1001u;
+    slot->fps_source = FX_Z63_GYRO_FPS_SRC_SETTING;
 }
 
 static void capture_sample(uint64_t evr_obj)
@@ -144,9 +157,12 @@ static void capture_sample(uint64_t evr_obj)
         return;
     }
     const volatile uint8_t *raw = fw_view(evr_obj + Z63_GYRO_EVR_SAMPLE_OFFSET, 12u);
-    if (!raw) return;
-
     GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(clip) % GYRO_CLIPS];
+    if (!raw) {
+        atomic_fetch_add_explicit(&fxi_gyro.ring.dropped, 1u, memory_order_relaxed);
+        atomic_fetch_add_explicit(&slot->dropped, 1u, memory_order_relaxed);
+        return;
+    }
     FxZ63GyroSample sample;
     sample.ticks = fw_ticks();
     for (uint32_t axis = 0u; axis < 6u; ++axis) {
@@ -179,10 +195,7 @@ static void capture_sample(uint64_t evr_obj)
             atomic_load_explicit(&fxi_gyro_fps_den, memory_order_acquire), memory_order_relaxed);
         atomic_store_explicit(&slot->fps_source,
             atomic_load_explicit(&fxi_gyro_fps_source, memory_order_acquire), memory_order_relaxed);
-        atomic_store_explicit(&slot->rec_size,
-            read_u32_safe(Z63_GYRO_REC_SIZE_ADDR), memory_order_relaxed);
-        atomic_store_explicit(&slot->rec_file_type,
-            read_u32_safe(Z63_GYRO_REC_FILE_TYPE_ADDR), memory_order_relaxed);
+        capture_format(slot);
         if (!fxi_gyro_clip_flag(clip, GYRO_CLIP_HAS_SAMPLES)) return;
     }
     atomic_fetch_add_explicit(&slot->samples, 1u, memory_order_relaxed);
@@ -199,7 +212,8 @@ uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj)
         if (stream_active()) capture_sample(evr_obj);
         fxi_gyro_stream_give();
     } else {
-        atomic_fetch_add_explicit(&fxi_gyro.ring.dropped, 1u, memory_order_relaxed);
+        uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
+        if (stream_active() && fxi_gyro_movie_state() == 2u) fxi_gyro_missed_sample(word);
     }
     return Z63_GYRO_ROUTE_RESUME;
 }
@@ -213,6 +227,7 @@ void fx_z63_gyro_note_video_open(const char *path, int created)
         uint32_t clip = fxi_gyro_clip_observe(state);
         if (!(clip & (GYRO_CLIP_SKIP | GYRO_CLIP_HAS_PATH))) {
             GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(clip) % GYRO_CLIPS];
+            slot->open_ticks = fw_ticks();
             atomic_fetch_add_explicit(&fxi_gyro_video_path_seq, 1u, memory_order_acq_rel);
             uint32_t i;
             for (i = 0u; i + 1u < FX_Z63_GYRO_VIDEO_PATH_BYTES && path[i]; ++i)
@@ -306,7 +321,6 @@ void fx_z63_gyro_set_enabled(int on)
 void fx_z63_gyro_init(void)
 {
     atomic_store_explicit(&fx_z63_gyro_hook_armed, 0u, memory_order_release);
-    atomic_store_explicit(&fxi_gyro_open_fd, GYRO_OPEN_FD_NONE, memory_order_release);
     fxi_gyro_clear_video_path();
     fxi_gyro_clips_reset();
     atomic_store_explicit(&fxi_gyro.enabled, 0u, memory_order_release);

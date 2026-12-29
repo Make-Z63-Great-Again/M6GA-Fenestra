@@ -22,7 +22,9 @@ enum {
     FX_Z63_GYRO_VIDEO_PATH    = 3u,  /* no data -> path[260], value[0]=seq */
     FX_Z63_GYRO_CLIP_DONE     = 4u,  /* no data: reset capture state */
     FX_Z63_GYRO_PUBLISH       = 5u,  /* FxZ63GyroPublish */
-    FX_Z63_GYRO_FILE_OPEN     = 6u,  /* FxZ63GyroFileOpen -> value[0]=fd */
+    FX_Z63_GYRO_FILE_OPEN     = 6u,  /* FxZ63GyroFileOpen -> value[0]=fd.
+                                        .tmp -> .gcsv and .grt -> .graw, one fd each.
+                                        CLOSE with ANY requires a single open fd. */
     FX_Z63_GYRO_FILE_WRITE    = 7u,  /* FxZ63GyroFileWrite -> value[0]=rc */
     FX_Z63_GYRO_FILE_CLOSE    = 8u,  /* FxZ63GyroFileHandle -> value[0]=rc */
     FX_Z63_GYRO_FILE_REMOVE   = 9u,  /* FxZ63GyroFilePath -> value[0]=rc */
@@ -35,8 +37,10 @@ enum {
     /* Backwards-compatible extensions for .gcsv fps/scale reporting. */
     FX_Z63_GYRO_CLIP_META     = 14u, /* empty or FxZ63GyroClipRequest(max_samples=0)
                                         -> FxZ63GyroClipMeta (88 B), value[0]=1/0 */
-    FX_Z63_GYRO_RATE_CONFIG   = 15u  /* empty to query, or FxZ63GyroRateConfig (24 B)
+    FX_Z63_GYRO_RATE_CONFIG   = 15u, /* empty to query, or FxZ63GyroRateConfig (24 B)
                                         to update fps/ref_fps/base_gscale_ppb */
+    FX_Z63_GYRO_CLIP_RAW_SAMPLES = 16u, /* Like op 12, same cursor, FxZ63GyroRawWire[] */
+    FX_Z63_GYRO_CLIP_TIMING      = 17u  /* Like op 14, returns FxZ63GyroClipTiming */
 };
 
 #define FX_Z63_GYRO_HANDLE_ANY       UINT32_C(0xffffffff)
@@ -45,6 +49,11 @@ enum {
 #define FX_Z63_GYRO_PATH_BYTES       96u
 #define FX_Z63_GYRO_WRITE_BYTES      752u
 #define FX_Z63_GYRO_MAX_READ_SAMPLES 48u
+#define FX_Z63_GYRO_MAX_RAW_SAMPLES  32u
+#define FX_Z63_GYRO_TIMING_VERSION   1u
+#define FX_Z63_GYRO_TIMING_OPEN      1u
+#define FX_Z63_GYRO_TIMING_SAMPLES   2u
+#define FX_Z63_GYRO_TIMING_STOP      4u
 #define FX_Z63_GYRO_META_VERSION     1u
 #define FX_Z63_GYRO_BASE_GSCALE_PPB  1000000u /* 0.001 rad/s/LSB */
 #define FX_Z63_GYRO_OPEN_FLAGS       0x302u
@@ -52,7 +61,8 @@ enum {
 enum {
     FX_Z63_GYRO_FPS_SRC_UNKNOWN   = 0u,
     FX_Z63_GYRO_FPS_SRC_EXTERNAL  = 1u,
-    FX_Z63_GYRO_FPS_SRC_MEASURED  = 2u
+    FX_Z63_GYRO_FPS_SRC_MEASURED  = 2u,
+    FX_Z63_GYRO_FPS_SRC_SETTING   = 3u /* selected rate, not measured frame timestamps */
 };
 
 enum {
@@ -74,6 +84,16 @@ typedef struct {
 
 typedef struct { uint64_t ticks; int16_t v[3]; } FxZ63GyroSampleWire;
 typedef struct { uint32_t max_samples, reserved; } FxZ63GyroReadRequest;
+/* EVR message 10 in firmware order. Physical units and axes unspecified. */
+typedef struct { uint64_t ticks; int16_t v[6]; uint32_t reserved; } FxZ63GyroRawWire;
+/* Counter observations only, never video PTS. Missing anchors are zero;
+ * flags (OPEN, SAMPLES, STOP) distinguish a valid counter value of zero. */
+typedef struct {
+    uint64_t open_ticks, first_ticks, last_ticks, stop_ticks;
+    uint32_t version, id, tick_hz, flags;
+} FxZ63GyroClipTiming;
+_Static_assert(sizeof(FxZ63GyroRawWire) == 24u, "Z63 gyro raw ABI");
+_Static_assert(sizeof(FxZ63GyroClipTiming) == 48u, "Z63 gyro timing ABI");
 
 typedef struct {
     uint32_t clips_done, rows, recording, last_error;

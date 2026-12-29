@@ -33,6 +33,20 @@
 #define Z63_GYRO_REC_FILE_TYPE_ADDR GYRO_U64(0xa03f0eee0)
 #define Z63_GYRO_REC_SIZE_ADDR      GYRO_U64(0xa03f0efc4)
 
+/* C2.01 file-type selectors 1..6 use different size/rate key pairs. */
+#define Z63_GYRO_SIZE_0F02          GYRO_U64(0xa03f0eed0)
+#define Z63_GYRO_SIZE_0F3F          Z63_GYRO_REC_SIZE_ADDR
+#define Z63_GYRO_SIZE_0F41          GYRO_U64(0xa03f0efcc)
+#define Z63_GYRO_SIZE_0F43          GYRO_U64(0xa03f0efd4)
+#define Z63_GYRO_SIZE_0F4F          GYRO_U64(0xa03f0f114)
+#define Z63_GYRO_SIZE_0F4E          GYRO_U64(0xa03f0f110)
+#define Z63_GYRO_RATE_0F03          GYRO_U64(0xa03f0eed4)
+#define Z63_GYRO_RATE_0F40          GYRO_U64(0xa03f0efc8)
+#define Z63_GYRO_RATE_0F42          GYRO_U64(0xa03f0efd0)
+#define Z63_GYRO_RATE_0F44          GYRO_U64(0xa03f0efd8)
+#define Z63_GYRO_RATE_0F51          GYRO_U64(0xa03f0f11c)
+#define Z63_GYRO_RATE_0F50          GYRO_U64(0xa03f0f118)
+
 /* --- Verified C2.01 stock card I/O and heap allocator entry points --- */
 #define Z63_GYRO_CARD_OPEN_FN       GYRO_U64(0x402e3674)
 #define Z63_GYRO_CARD_WRITE_FN      GYRO_U64(0x402e37e0)

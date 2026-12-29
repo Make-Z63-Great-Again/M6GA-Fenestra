@@ -4,10 +4,20 @@
 #include "../../common/port_media.h"
 
 /* Protected by the service lock. Only a successful OPEN owns a temporary. */
-static struct {
+typedef struct {
     char path[FX_Z63_GYRO_PATH_BYTES];
-    uint32_t wrote, failed;
-} temp;
+    uint32_t fd, wrote, failed;
+} GyroTemp;
+
+static GyroTemp csv, raw;
+
+static GyroTemp *by_fd(uint32_t fd)
+{
+    if (fd == GYRO_OPEN_FD_NONE) return 0;
+    if (csv.path[0] && csv.fd == fd) return &csv;
+    if (raw.path[0] && raw.fd == fd) return &raw;
+    return 0;
+}
 
 static int path_ok(const char *path)
 {
@@ -208,7 +218,7 @@ static FxResult op_clip_samples_or_release(uint32_t command, const FxServiceRequ
     if (!fxi_gyro_clip_finished(&id) || wanted.id != id) return FX_STALE;
     if (command == FX_Z63_GYRO_CLIP_RELEASE) {
         if (wanted.max_samples) return FX_ARGUMENT;
-        if (temp.path[0]) return FX_STATE;
+        if (csv.path[0] || raw.path[0]) return FX_STATE;
         while (fxi_gyro_ring_pop_clip(&fxi_gyro.ring, id, &sample)) {}
         fxi_gyro_clip_clear(id);
         uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
@@ -217,23 +227,24 @@ static FxResult op_clip_samples_or_release(uint32_t command, const FxServiceRequ
         if (id == fxi_gyro_clip_id(word)) (void)fxi_gyro_clip_observe(fxi_gyro_movie_state());
         return FX_OK;
     }
-    if (!wanted.max_samples ||
-        wanted.max_samples > FX_SERVICE_BYTES / sizeof(FxZ63GyroSampleWire))
+    int six = command == FX_Z63_GYRO_CLIP_RAW_SAMPLES;
+    uint32_t bytes = six ? sizeof(FxZ63GyroRawWire) : sizeof(FxZ63GyroSampleWire);
+    if (!wanted.max_samples || wanted.max_samples > FX_SERVICE_BYTES / bytes)
         return FX_ARGUMENT;
     while (count < wanted.max_samples && fxi_gyro_ring_pop_clip(&fxi_gyro.ring, id, &sample)) {
-        FxZ63GyroSampleWire wire;
-        memset(&wire, 0, sizeof(wire));
-        wire.ticks = sample.ticks;
-        for (uint32_t axis = 0u; axis < 3u; ++axis) wire.v[axis] = sample.v[axis];
-        memcpy(reply->data + count * sizeof(wire), &wire, sizeof(wire));
+        /* Never expose the private clip id or uninitialized legacy padding. */
+        uint8_t *dest = reply->data + count * bytes;
+        memset(dest, 0, bytes);
+        memcpy(dest, &sample.ticks, sizeof(sample.ticks));
+        memcpy(dest + sizeof(sample.ticks), sample.v, (six ? 6u : 3u) * sizeof(sample.v[0]));
         ++count;
     }
     reply->value[0] = count;
-    reply->bytes = count * (uint32_t)sizeof(FxZ63GyroSampleWire);
+    reply->bytes = count * bytes;
     return FX_OK;
 }
 
-static FxResult op_clip_meta(const FxServiceRequest *request, FxServiceReply *reply)
+static FxResult op_clip_meta(uint32_t command, const FxServiceRequest *request, FxServiceReply *reply)
 {
     uint32_t id;
     if (request->bytes == 0u) {
@@ -245,6 +256,14 @@ static FxResult op_clip_meta(const FxServiceRequest *request, FxServiceReply *re
         if (!fxi_gyro_clip_finished(&id) || wanted.id != id) return FX_STALE;
     } else {
         return FX_ARGUMENT;
+    }
+    if (command == FX_Z63_GYRO_CLIP_TIMING) {
+        FxZ63GyroClipTiming timing;
+        fxi_gyro_clip_timing(id, &timing);
+        memcpy(reply->data, &timing, sizeof(timing));
+        reply->value[0] = 1u;
+        reply->bytes = sizeof(timing);
+        return FX_OK;
     }
     FxZ63GyroClipMeta meta;
     fill_clip_meta(id, &meta);
@@ -318,16 +337,27 @@ static int matches_sidecar(const char *movie, const char *path, const char *ext,
            !memcmp(movie, path, stem) && !memcmp(path + stem, ext, bytes);
 }
 
-static int owned_temp(const char *path)
+static GyroTemp *owned_temp(const char *path)
 {
-    return temp.path[0] && matches_sidecar(temp.path, path, ".tmp", sizeof(".tmp"));
+    if (csv.path[0] && matches_sidecar(csv.path, path, ".tmp", sizeof(".tmp"))) return &csv;
+    if (raw.path[0] && matches_sidecar(raw.path, path, ".grt", sizeof(".grt"))) return &raw;
+    return 0;
+}
+
+static void discard_file(GyroTemp *temp)
+{
+    if (!temp->path[0]) return;
+    if (temp->fd != GYRO_OPEN_FD_NONE && fx_z63_app_ready() && !fx_port_media_removed() &&
+        atomic_load_explicit(&fxi_gyro.app_ready, memory_order_acquire))
+        (void)fxi_gyro_card_close((int32_t)temp->fd);
+    if (fx_z63_app_ready() && !fx_port_media_removed()) (void)fxi_gyro_card_remove(temp->path);
+    temp->path[0] = 0;
 }
 
 void fxi_gyro_finish_file(void)
 {
-    fxi_gyro_close_open_fd();
-    if (temp.path[0] && fx_z63_app_ready() && !fx_port_media_removed()) (void)fxi_gyro_card_remove(temp.path);
-    temp.path[0] = '\0';
+    discard_file(&raw);
+    discard_file(&csv);
 }
 
 static FxResult open_sidecar(const FxServiceRequest *request, FxServiceReply *reply)
@@ -337,23 +367,25 @@ static FxResult open_sidecar(const FxServiceRequest *request, FxServiceReply *re
     memcpy(&file, request->data, sizeof(file));
     if (!path_ok(file.path) || file.flags != FX_Z63_GYRO_OPEN_FLAGS || file.attributes)
         return FX_ARGUMENT;
-    if (temp.path[0]) return FX_BUSY;
     if (!fxi_gyro_stream_try()) return FX_BUSY;
     uint32_t id;
     int finished = fxi_gyro_clip_finished(&id);
     const GyroClipSlot *slot = &fxi_gyro_clips[id % GYRO_CLIPS];
-    int valid = finished && slot->samples && slot->tick_hz &&
-        fxi_gyro_movie_name(slot->path) &&
-        matches_sidecar(slot->path, file.path, ".tmp", sizeof(".tmp"));
+    GyroTemp *temp = 0;
+    if (finished && slot->samples && slot->tick_hz && fxi_gyro_movie_name(slot->path)) {
+        if (matches_sidecar(slot->path, file.path, ".tmp", sizeof(".tmp"))) temp = &csv;
+        if (matches_sidecar(slot->path, file.path, ".grt", sizeof(".grt"))) temp = &raw;
+    }
     fxi_gyro_stream_give();
-    if (!valid) return FX_ARGUMENT;
+    if (!temp) return FX_ARGUMENT;
+    if (temp->path[0]) return FX_BUSY;
     if (power_status_refuses(POWER_WRITE_FILE)) return FX_INTERRUPTED;
     int32_t fd = fxi_gyro_card_open(file.path, file.flags, file.attributes);
     reply->value[0] = (uint32_t)fd;
     if (fd >= 0) {
-        memcpy(temp.path, file.path, sizeof(temp.path));
-        temp.wrote = temp.failed = 0u;
-        atomic_store_explicit(&fxi_gyro_open_fd, (uint32_t)fd, memory_order_release);
+        memcpy(temp->path, file.path, sizeof(temp->path));
+        temp->wrote = temp->failed = 0u;
+        temp->fd = (uint32_t)fd;
     }
     return FX_OK;
 }
@@ -368,51 +400,54 @@ static FxResult op_file(uint32_t command, const FxServiceRequest *request, FxSer
         if (request->bytes != sizeof(write)) return FX_ARGUMENT;
         memcpy(&write, request->data, sizeof(write));
         if (!write.bytes || write.bytes > FX_Z63_GYRO_WRITE_BYTES) return FX_ARGUMENT;
-        if (write.handle == GYRO_OPEN_FD_NONE ||
-            write.handle != atomic_load_explicit(&fxi_gyro_open_fd, memory_order_acquire))
-            return FX_STALE;
+        GyroTemp *temp = by_fd(write.handle);
+        if (!temp) return FX_STALE;
         uint32_t done = 0u;
         uint32_t rc = fxi_gyro_card_write((int32_t)write.handle, write.data, write.bytes, &done);
         reply->value[0] = rc ? rc : (done == write.bytes ? 0u : (uint32_t)FX_IO);
-        if (reply->value[0]) temp.failed = 1u;
-        else temp.wrote = 1u;
+        if (reply->value[0]) temp->failed = 1u;
+        else temp->wrote = 1u;
         return FX_OK;
     }
     if (command == FX_Z63_GYRO_FILE_CLOSE) {
         FxZ63GyroFileHandle handle;
         if (request->bytes != sizeof(handle)) return FX_ARGUMENT;
         memcpy(&handle, request->data, sizeof(handle));
-        uint32_t expected = atomic_load_explicit(&fxi_gyro_open_fd, memory_order_acquire);
         if (handle.reserved) return FX_ARGUMENT;
-        if (handle.handle == FX_Z63_GYRO_HANDLE_ANY) handle.handle = expected;
-        if (handle.handle != expected || expected == GYRO_OPEN_FD_NONE)
-            return FX_STALE;
-        if (!atomic_compare_exchange_strong_explicit(&fxi_gyro_open_fd, &expected,
-                                                     GYRO_OPEN_FD_NONE,
-                                                     memory_order_acq_rel, memory_order_acquire))
-            return FX_STALE;
+        if (handle.handle == FX_Z63_GYRO_HANDLE_ANY) {
+            int c = csv.path[0] && csv.fd != GYRO_OPEN_FD_NONE;
+            int r = raw.path[0] && raw.fd != GYRO_OPEN_FD_NONE;
+            if (c == r) return FX_STALE;
+            handle.handle = c ? csv.fd : raw.fd;
+        }
+        GyroTemp *temp = by_fd(handle.handle);
+        if (!temp) return FX_STALE;
+        temp->fd = GYRO_OPEN_FD_NONE;
         reply->value[0] = fxi_gyro_card_close((int32_t)handle.handle);
-        if (reply->value[0]) temp.failed = 1u;
+        if (reply->value[0]) temp->failed = 1u;
         return FX_OK;
     }
-    if (atomic_load_explicit(&fxi_gyro_open_fd, memory_order_acquire) != GYRO_OPEN_FD_NONE)
-        return FX_STATE;
     if (command == FX_Z63_GYRO_FILE_REMOVE) {
         FxZ63GyroFilePath file;
         if (request->bytes != sizeof(file)) return FX_ARGUMENT;
         memcpy(&file, request->data, sizeof(file));
-        if (!owned_temp(file.path)) return FX_ARGUMENT;
+        GyroTemp *temp = owned_temp(file.path);
+        if (!temp) return FX_ARGUMENT;
+        if (temp->fd != GYRO_OPEN_FD_NONE) return FX_STATE;
         reply->value[0] = fxi_gyro_card_remove(file.path);
-        temp.path[0] = '\0';
+        temp->path[0] = 0;
         return FX_OK;
     }
     FxZ63GyroFileRename rename_req;
     if (request->bytes != sizeof(rename_req)) return FX_ARGUMENT;
     memcpy(&rename_req, request->data, sizeof(rename_req));
-    if (!owned_temp(rename_req.from) || !temp.wrote || temp.failed ||
-        !matches_sidecar(temp.path, rename_req.to, ".gcsv", sizeof(".gcsv"))) return FX_ARGUMENT;
+    GyroTemp *temp = owned_temp(rename_req.from);
+    if (!temp || !temp->wrote || temp->failed ||
+        !matches_sidecar(temp->path, rename_req.to, temp == &raw ? ".graw" : ".gcsv",
+                         sizeof(".gcsv"))) return FX_ARGUMENT;
+    if (temp->fd != GYRO_OPEN_FD_NONE) return FX_STATE;
     reply->value[0] = fxi_gyro_card_rename(rename_req.from, rename_req.to);
-    if (!reply->value[0]) temp.path[0] = '\0';
+    if (!reply->value[0]) temp->path[0] = '\0';
     return FX_OK;
 }
 
@@ -425,14 +460,16 @@ FxResult fxi_gyro_call(uint32_t command, const FxServiceRequest *request, FxServ
     case FX_Z63_GYRO_VIDEO_PATH:   return op_video_path(request, reply);
     case FX_Z63_GYRO_CLIP_DONE:
         if (request->bytes) return FX_ARGUMENT;
-        if (temp.path[0]) return FX_STATE;
+        if (csv.path[0] || raw.path[0]) return FX_STATE;
         fxi_gyro_reset_capture();
         fxi_gyro_clear_video_path();
         return FX_OK;
     case FX_Z63_GYRO_CLIP_GET:     return op_clip_get(request, reply);
+    case FX_Z63_GYRO_CLIP_RAW_SAMPLES:
     case FX_Z63_GYRO_CLIP_SAMPLES:
     case FX_Z63_GYRO_CLIP_RELEASE: return op_clip_samples_or_release(command, request, reply);
-    case FX_Z63_GYRO_CLIP_META:    return op_clip_meta(request, reply);
+    case FX_Z63_GYRO_CLIP_TIMING:
+    case FX_Z63_GYRO_CLIP_META:    return op_clip_meta(command, request, reply);
     case FX_Z63_GYRO_RATE_CONFIG:  return op_rate_config(request, reply);
     case FX_Z63_GYRO_PUBLISH:      return op_publish(request);
     case FX_Z63_GYRO_FILE_OPEN:

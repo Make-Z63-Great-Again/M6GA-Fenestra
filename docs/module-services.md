@@ -269,3 +269,29 @@ so same-revision `TOUCH_DOWN`→`TOUCH_UP` sequences and concurrent telemetry
 meter updates complete cleanly while stale `TOUCH_UP` / `TOUCH_CANCEL` events
 always release any active pressed state without touching Nikon's Setup menu
 widget hierarchy.
+
+## Z63 C2.01 motion capture, R4
+
+The optional additions to `camera.motion.gyro` v1 use the existing clip ID and
+`FxZ63GyroClipRequest`. Operation 17 with a zero maximum returns
+`FxZ63GyroClipTiming`. Its validity bits distinguish missing observations from
+a valid counter value of zero. File creation, the first and last accepted EVR
+samples and the observed end of recording are counter observations. None is
+an exposure timestamp. Operation 16 reads 1 to 32 records of 24 bytes each
+from the same cursor as operation 12. Use one reader per clip. Records contain
+an absolute counter, six signed 16-bit EVR fields in firmware order and a zero
+reserved word. No acceleration, actuator position or gyro units are implied.
+
+The format-specific size and rational rate are sampled at the first accepted
+sample. Source 3 indicates the C2.01 recording setting, distinct from measured
+PTS and from the EVR sample rate. Unsupported selectors leave the FPS unknown.
+The header's legacy scale is not a measured calibration. A missed lock during
+an identifiable active clip contributes to its loss count. Misses before
+identification remain global. The ring holds at most 65,535 samples across
+pending clips. A client must check dropped counts and timestamp coverage.
+
+The owner can open a matching .tmp and .grt, each with its own handle. Only
+closed successful writes can be renamed to the corresponding .gcsv and .graw
+beside that clip. Closing an ambiguous wildcard handle is refused. Stop and
+detach discard owned temporary files when media is available. Renames are
+independent, so one completed file may survive a failure of the second rename.

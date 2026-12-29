@@ -40,6 +40,7 @@ typedef struct {
 typedef struct {
     _Atomic uint64_t start_ticks;
     _Atomic uint64_t last_ticks;
+    uint64_t open_ticks, stop_ticks;
     _Atomic uint32_t tick_hz, samples, dropped;
     _Atomic uint32_t fps_num, fps_den, fps_source;
     _Atomic uint32_t rec_size, rec_file_type;
@@ -80,7 +81,6 @@ extern __attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_owner;
 extern __attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_generation;
 extern __attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_revision;
 extern __attribute__((visibility("hidden"))) _Atomic uint64_t fxi_gyro_lease;
-extern __attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_open_fd;
 extern __attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_video_path_seq;
 extern __attribute__((visibility("hidden"))) char fxi_gyro_video_path[FX_Z63_GYRO_VIDEO_PATH_BYTES];
 extern __attribute__((visibility("hidden"))) GyroClipSlot fxi_gyro_clips[GYRO_CLIPS];
@@ -135,7 +135,8 @@ __attribute__((visibility("hidden"))) void fxi_gyro_copy_video_path(char out[FX_
 
 /* Platform wrappers in gyro_hooks.c used by gyro_ops.c. */
 __attribute__((visibility("hidden"))) uint32_t fxi_gyro_movie_state(void);
-__attribute__((visibility("hidden"))) void fxi_gyro_close_open_fd(void);
+__attribute__((visibility("hidden"))) void fxi_gyro_missed_sample(uint32_t word);
+__attribute__((visibility("hidden"))) void fxi_gyro_clip_timing(uint32_t id, FxZ63GyroClipTiming *out);
 __attribute__((visibility("hidden"))) int32_t fxi_gyro_card_open(const char *path, uint32_t flags, uint32_t attr);
 __attribute__((visibility("hidden"))) uint32_t fxi_gyro_card_write(int32_t fd, const void *buf, uint32_t bytes, uint32_t *done);
 __attribute__((visibility("hidden"))) uint32_t fxi_gyro_card_close(int32_t fd);
