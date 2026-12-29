@@ -3,6 +3,8 @@
  * camera.video.log_display section of sdk_services/z63_video_color.c). */
 #include "video_color_internal.h"
 #include "log_png.h"
+#include "r3d_ne_addrs.h"
+#include "r3d_ne_png.h"
 
 extern uint64_t fx_z63_log_display_stock_label(const char *s, uint32_t slot, uint32_t group);
 extern void fx_log_stock_index(const uint32_t *id, VcLogIndex *out);
@@ -110,7 +112,30 @@ uint32_t fx_log_fill(void)
     return 0x7013u + 2u * type;
 }
 
-/* Cached IDs can outlive the selection. Always resolve all four. */
+enum { R3D_HUD_FILL = 0x7019u, R3D_HUD_OUTLINE = 0x701au };
+
+__attribute__((weak)) extern int fx_z63_r3d_ne_selected(void);
+
+/* Tail call from the live-view file-type widget only. The stock setter
+ * redraws on an ID change and the renderer caches decoded images by ID. */
+void fx_z63_r3d_ne_hud(uint32_t item, uint32_t front, uint32_t back, uint32_t fill, uint32_t edge)
+{
+    if (item == 0x4bu && front == 1u && back == 0u && fill == 0x15d1u && edge == 0x15d2u &&
+        fx_z63_app_ready() && fx_z63_service_master_allowed() &&
+        fx_z63_r3d_ne_selected && fx_z63_r3d_ne_selected()) {
+        fill = R3D_HUD_FILL;
+        edge = R3D_HUD_OUTLINE;
+    }
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    typedef void (*DrawPair)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+    ((DrawPair)(uintptr_t)Z63_R3D_HUD_DRAW)(item, front, back, fill, edge);
+#else
+    extern void fx_test_r3d_ne_hud_draw(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+    fx_test_r3d_ne_hud_draw(item, front, back, fill, edge);
+#endif
+}
+
+/* Cached IDs can outlive the selection. Always resolve private IDs. */
 static const unsigned char *png(uint32_t id, uint32_t *bytes)
 {
 #define ICON(n, data) case n: *bytes = sizeof(data); return data
@@ -119,6 +144,8 @@ static const unsigned char *png(uint32_t id, uint32_t *bytes)
     ICON(0x7016, slog3_outline);
     ICON(0x7017, log3g10_fill);
     ICON(0x7018, log3g10_outline);
+    ICON(R3D_HUD_FILL, r3d_ne_fill);
+    ICON(R3D_HUD_OUTLINE, r3d_ne_outline);
     default: return 0;
     }
 #undef ICON
