@@ -10,6 +10,17 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+
+def host_weak_flags(cc):
+    if os.name != 'nt':
+        return []
+    flags = ['-D_CRT_SECURE_NO_WARNINGS']
+    # Merge repeated weak imports before COFF emits a different fallback per object.
+    if Path(cc).stem.lower() == 'clang' and shutil.which('lld-link'):
+        flags.extend(['-flto', '-fuse-ld=lld'])
+    return flags
+
+
 HARNESS = r'''
 #include <assert.h>
 #include <stdint.h>

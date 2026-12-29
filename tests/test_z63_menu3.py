@@ -43,7 +43,7 @@ class Z63Menu3Tests(unittest.TestCase):
         cc = shutil.which("clang") or shutil.which("gcc")
         if not cc:
             self.skipTest("no host C compiler")
-        from tests.test_z63_milestone2_host import STUB_PROFILE
+        from tests.test_z63_milestone2_host import STUB_PROFILE, host_weak_flags
         from tests.test_z63_menu_paging import GUI_STUBS
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
@@ -59,6 +59,7 @@ class Z63Menu3Tests(unittest.TestCase):
             subprocess.run(
                 [
                     cc, "-std=c11", "-Wall", "-Wextra", "-Wno-unused-function",
+                    *host_weak_flags(cc),
                     f"-I{tdir}", f"-I{ROOT}", f"-I{CORE_INC}",
                     f"-I{ROOT / 'src/platform/common'}", f"-I{INC_DIR}",
                     str(ROOT / "src/memory.c"),

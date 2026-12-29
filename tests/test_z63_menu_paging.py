@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.test_z63_milestone2_host import STUB_PROFILE
+from tests.test_z63_milestone2_host import STUB_PROFILE, host_weak_flags
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,7 +48,7 @@ class Z63MenuPagingHostTests(unittest.TestCase):
             exe = tdir / ('menu_paging.exe' if os.name == 'nt' else 'menu_paging')
             cmd = [
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
-                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                *host_weak_flags(cc),
                 *(['-DFX_CARD_PORT_INPUTS'] if card_inputs else []),
                 f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
                 f'-I{ROOT / "src/platform/common"}',

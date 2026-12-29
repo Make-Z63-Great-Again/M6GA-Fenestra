@@ -7,7 +7,7 @@ from pathlib import Path
 
 from tests.test_z63_menu3 import CORE_INC, INC_DIR, ROOT
 from tests.test_z63_menu_paging import GUI_STUBS
-from tests.test_z63_milestone2_host import STUB_PROFILE
+from tests.test_z63_milestone2_host import STUB_PROFILE, host_weak_flags
 
 
 class PhotoAreaNativeTests(unittest.TestCase):
@@ -20,6 +20,7 @@ class PhotoAreaNativeTests(unittest.TestCase):
             exe = Path(tmp) / 'photo_area.exe'
             subprocess.run([
                 cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+                *host_weak_flags(cc),
                 f'-I{tmp}', f'-I{ROOT}', f'-I{CORE_INC}', f'-I{ROOT / "src/platform/common"}', f'-I{INC_DIR}',
                 ROOT / 'src/memory.c', ROOT / 'src/native_menu.c',
                 *(INC_DIR / (name + '.c') for name in (
