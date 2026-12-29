@@ -139,8 +139,10 @@ static void og_refresh_idle_latch(void) {
         og_i_latch(want, 1u);
 }
 
-uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+/* These hooks run inside Nikon's live-view tasks even with no Open Gate
+ * owner. Keep the policy snapshot off their stacks on that path. A detached
+ * owner still needs the original restore path before invoking Nikon. */
+static __attribute__((noinline)) void og_prepare_replan(void) {
     if (atomic_load_explicit(&og_i_state.hook.detached, memory_order_acquire))
         (void)og_i_policy_restore();
     FxZ63OpenGatePolicy p;
@@ -156,11 +158,19 @@ uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
         }
         og_i_fix_leave();
     }
+}
+
+uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    if (atomic_load_explicit(&og_i_state.hook.valid, memory_order_acquire) ||
+        atomic_load_explicit(&og_i_state.hook.detached, memory_order_acquire))
+        og_prepare_replan();
     return stock_applier(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
-uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+static __attribute__((noinline)) uint64_t og_configured_plan(
+    uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     if (atomic_load_explicit(&og_i_state.hook.detached, memory_order_acquire))
         (void)og_i_policy_restore();
     FxZ63OpenGatePolicy p;
@@ -214,6 +224,14 @@ uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
     return result;
 }
 
+uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    if (!atomic_load_explicit(&og_i_state.hook.valid, memory_order_acquire) &&
+        !atomic_load_explicit(&og_i_state.hook.detached, memory_order_acquire))
+        return stock_plan(a0, a1, a2, a3, a4, a5, a6, a7);
+    return og_configured_plan(a0, a1, a2, a3, a4, a5, a6, a7);
+}
+
 uint64_t fx_z63_opengate_nraw_header(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                      uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint64_t result = stock_nraw_header(a0, a1, a2, a3, a4, a5, a6, a7);
@@ -262,8 +280,9 @@ uint64_t fx_z63_opengate_prores_raw_container(uint64_t a0, uint64_t a1, uint64_t
     return og_prores_container(stock_prores_raw_cont, a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
-uint64_t fx_z63_opengate_dims(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+static __attribute__((noinline)) uint64_t og_configured_dims(
+    uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     FxZ63OpenGatePolicy p;
     int have = og_i_policy_load(&p);
     uint32_t path = have ? og_i_plan_path((uintptr_t)a0, &p) : 0u;
@@ -277,6 +296,13 @@ uint64_t fx_z63_opengate_dims(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
         og_i_st16(out + 2u, 4040u);
     og_i_fix_leave();
     return result;
+}
+
+uint64_t fx_z63_opengate_dims(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    if (!atomic_load_explicit(&og_i_state.hook.valid, memory_order_acquire))
+        return stock_dims(a0, a1, a2, a3, a4, a5, a6, a7);
+    return og_configured_dims(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
 static void og_sens_apply_6k(void) {
@@ -408,13 +434,8 @@ uint64_t fx_z63_opengate_leaf_ee00(uint64_t a0, uint64_t a1, uint64_t a2, uint64
     return result;
 }
 
-uint64_t fx_z63_opengate_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    uintptr_t in = (uintptr_t)a0;
-    uint64_t result = stock_classify(a0, a1, a2, a3, a4, a5, a6, a7);
+static __attribute__((noinline)) uint64_t og_classify_policy(uintptr_t in, uint32_t in0, uint64_t result) {
     uint64_t mapped = result;
-    uint32_t in0 = in ? og_i_ld32(in) : 0u;
-    uint32_t in4 = in ? og_i_ld32(in + 4u) : 0u;
     FxZ63OpenGatePolicy p;
     if (og_i_policy_load(&p)) {
         uint32_t kind = fx_z63_opengate_plan_kind();
@@ -426,6 +447,18 @@ uint64_t fx_z63_opengate_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
             (void)atomic_fetch_add_explicit(&og_i_cls_hits, 1u, memory_order_relaxed);
         }
     }
+    return mapped;
+}
+
+uint64_t fx_z63_opengate_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uintptr_t in = (uintptr_t)a0;
+    uint64_t result = stock_classify(a0, a1, a2, a3, a4, a5, a6, a7);
+    uint64_t mapped = result;
+    uint32_t in0 = in ? og_i_ld32(in) : 0u;
+    uint32_t in4 = in ? og_i_ld32(in + 4u) : 0u;
+    if (atomic_load_explicit(&og_i_state.hook.valid, memory_order_acquire))
+        mapped = og_classify_policy(in, in0, result);
     atomic_store_explicit(&og_i_cls_in0, in0, memory_order_relaxed);
     atomic_store_explicit(&og_i_cls_in4, in4, memory_order_relaxed);
     atomic_store_explicit(&og_i_cls_stock, (uint32_t)result, memory_order_relaxed);

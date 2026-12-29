@@ -493,6 +493,16 @@ int main(void) {
     g_route_word = 0x14000000u;
 
     /* 2. Fail closed before POLICY */
+    g_plan_ret = 0x123456789abcdef0ull;
+    assert(fx_z63_opengate_plan(0,1,2,3,4,5,6,7) == g_plan_ret);
+    g_plan_ret = 0u;
+    assert(fx_z63_opengate_replan(0,1,2,3,4,5,6,7) == 0x42u);
+    assert(fx_z63_opengate_dims(0,1,2,3,4,5,6,7) == 1u);
+    uint32_t cold_cls[] = {47u, 53u};
+    assert(fx_z63_opengate_classify((uintptr_t)cold_cls,1,2,3,4,5,6,7) == g_classify_ret);
+    assert(og_i_cls_in0 == 47u && og_i_cls_in4 == 53u);
+    assert(og_i_cls_stock == g_classify_ret && og_i_cls_out == g_classify_ret);
+    assert(og_i_cls_hits == 0u);
     assert(fx_z63_opengate_policy_revision() == 0u);
     assert(fx_z63_opengate_plan_kind() == 0u);
     assert(fx_z63_opengate_policy_rate_allowed(FX_Z63_OG_FILE_NRAW, FX_Z63_OG_KIND_6K, FX_Z63_OG_RATE_24) == 0);
@@ -1053,6 +1063,29 @@ class OpenGateModuleServiceTests(unittest.TestCase):
                 self.assertIn('fx_z63_og_prores_row_store_gate', sym_out)
                 self.assertIn('fx_z63_og_prores_raw_row_store_gate', sym_out)
                 self.assertNotIn('fx_z63_imenu_dial_cur_gate', sym_out)
+
+    def test_unconfigured_live_view_wrappers_have_small_stack_frames(self) -> None:
+        # A policy snapshot is larger than this entire wrapper budget. These
+        # routes are installed in live view even without an Open Gate owner.
+        clang = CLANG if Path(CLANG).is_file() else shutil.which('clang')
+        self.assertIsNotNone(clang, 'clang not found')
+        frames = {}
+        with tempfile.TemporaryDirectory(prefix='ms-og-stack-') as tmp:
+            for stem in ('opengate_hooks', 'opengate_svc'):
+                obj = Path(tmp) / (stem + '.o')
+                subprocess.run([
+                    clang, '-target', 'aarch64-none-elf', '-fPIE', '-ffreestanding',
+                    '-DFX_FREESTANDING', '-mgeneral-regs-only', '-Oz', '-fstack-usage',
+                    *(f'-I{p}' for p in INCLUDES), '-c', str(MS / (stem + '.c')), '-o', str(obj),
+                ], check=True, timeout=60)
+                for line in obj.with_suffix('.su').read_text().splitlines():
+                    func, size, kind = line.split('\t')
+                    frames[func.rsplit(':', 1)[-1]] = (int(size), kind)
+        for suffix in ('plan', 'replan', 'dims', 'plan_kind', 'classify'):
+            with self.subTest(entry=suffix):
+                size, kind = frames['fx_z63_opengate_' + suffix]
+                self.assertEqual(kind, 'static')
+                self.assertLessEqual(size, 192)
 
     def test_host_behavior(self) -> None:
         clang = CLANG if Path(CLANG).is_file() else shutil.which('clang')
