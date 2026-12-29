@@ -2,6 +2,9 @@
 #define Z63_MENU_SLIDER_H
 
 #include "../z63_features.h"
+#include "menu3_projection.h"
+#pragma weak fx_z63_m3_proj_collect
+#pragma weak fx_z63_m3_proj_list_meta
 #include "../z63_c201_addrs.h"
 #include "../z63_menu_registry.h"
 #include "fenestra_startup_ui.h"
@@ -126,6 +129,48 @@ static inline int fx_z63_collect_cat_slots(FxZ63FeatureState *fs, uint32_t place
     menu2_unlock(m);
     *count = n;
     return 1;
+}
+
+/* A retained OWN page is shared by all parents. Never carry another child's
+ * text, links or actions into a new binding while either registry is busy. */
+static inline int fx_z63_collect_page_rows(FxZ63FeatureState *fs, uint32_t place,
+                                          FxZ63Menu2Slot **slots, uint32_t *count,
+                                          FxZ63Menu3RenderRow *rows, uint32_t *n3) {
+    FxZ63Menu2State *m = &fs->menu2;
+    int ready = fx_z63_collect_cat_slots(fs, place, slots, Z63_MENU2_SLOTS, count);
+    *n3 = 0u;
+    if (place != FX_Z63_MENU_PLACE_OWN_PAGE) return ready;
+    if (ready && m->own_parent_row && fx_z63_m3_proj_collect) {
+        *n3 = fx_z63_m3_proj_collect(m->own_origin & 0xffffu, m->own_origin >> 16,
+                                    m->own_parent_row, rows, 8u);
+        if (*n3 == UINT32_MAX) {
+            atomic_store_explicit(&m->dirty, 1u, memory_order_release);
+            ready = 0;
+        }
+    }
+    if (!ready) {
+        if (m->bound_owner == m->own_page_owner && m->bound_origin == m->own_origin &&
+            m->bound_parent_row == m->own_parent_row) return 0;
+        *count = *n3 = 0u;
+    }
+    m->bound_owner = m->own_page_owner;
+    m->bound_origin = m->own_origin;
+    m->bound_parent_row = m->own_parent_row;
+    return 1;
+}
+
+/* On a timeout build the correct row IDs from the clicked list, then retry
+ * the marks. An unregistered handle has no fallback and cannot loop. */
+static inline int fx_z63_read_list_meta(FxZ63Menu2State *m, uint32_t *total, uint32_t *sel) {
+    if (fx_z63_m3_proj_list_meta && fx_z63_m3_proj_list_meta(m->list_m3_handle, total, sel)) {
+        m->list_m3_count = *total;
+        return 1;
+    }
+    if (*total == UINT32_MAX) {
+        *total = m->list_m3_count;
+        atomic_store_explicit(&m->dirty, 1u, memory_order_release);
+    }
+    return 0;
 }
 
 static inline void fx_z63_prepare_m2_slider(const FxPortHal *hal, FxNativePage *page,

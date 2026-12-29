@@ -7,12 +7,10 @@
 #include "fenestra_memory.h"
 #include "fenestra_native_ui_callbacks.h"
 
-#pragma weak fx_z63_m3_proj_collect
 #pragma weak fx_z63_m3_proj_fill_own_row
 #pragma weak fx_z63_m3_proj_enabled
 #pragma weak fx_z63_m3_proj_action
 #pragma weak fx_z63_m3_proj_take_dirty
-#pragma weak fx_z63_m3_proj_list_meta
 #pragma weak fx_z63_m3_proj_list_pick
 #pragma weak fx_z63_m3_proj_bind_slot
 
@@ -98,6 +96,7 @@ uint32_t fx_z63_dispatch_m2_locked(FxZ63FeatureState *fs, const FxNativePage *cu
         fx_z63_menu2_push_event_locked(sl, 1u, sl->value);
     } else if (sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) {
         if (cur != &fs->own_menu.page) fs->menu2.own_origin = cur->identity;
+        fs->menu2.own_parent_row = 0u;
         fs->menu2.own_page_owner = sl->owner;
         fs->menu2.own_title_id = Z63_TEXT_M2_BASE + slot * Z63_TEXT_M2_STRIDE;
         fs->menu_page[OWN_INDEX] = 0u;
@@ -153,8 +152,10 @@ static uint32_t m2_row_action(void *p) {
 
 static uint32_t list_total_cur(FxZ63FeatureState *fs) {
     uint32_t total = 0u, sel = 0u;
-    if (fs->menu2.list_m3_handle && fx_z63_m3_proj_list_meta)
-        return fx_z63_m3_proj_list_meta(fs->menu2.list_m3_handle, &total, &sel) ? total : 0u;
+    if (fs->menu2.list_m3_handle) {
+        (void)fx_z63_read_list_meta(&fs->menu2, &total, &sel);
+        return total;
+    }
     return fs->menu2.slots[fs->menu2.list_slot_idx].list_total;
 }
 
@@ -216,7 +217,7 @@ static FxNativeMenuProfile z63_profile(FxPortState *s, const FxNativePage *paren
 
 static void list_focus_sync(FxZ63FeatureState *fs, FxNativePage *page) {
     uint32_t total = 0u, sel = fs->menu2.slots[fs->menu2.list_slot_idx].list_selected;
-    if (fs->menu2.list_m3_handle && (!fx_z63_m3_proj_list_meta || !fx_z63_m3_proj_list_meta(fs->menu2.list_m3_handle, &total, &sel))) return;
+    if (fs->menu2.list_m3_handle && !fx_z63_read_list_meta(&fs->menu2, &total, &sel)) return;
     fx_z63_mark_list_rows(fx_port_hal(), page, sel);
 }
 
@@ -354,11 +355,9 @@ int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page) {
     uint32_t cap = FX_NATIVE_ROWS - first;
     if (cap < 3u) return 0;
     FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
-    uint32_t count;
-    if (!fx_z63_collect_cat_slots(fs, k_cats[c].place, slots, Z63_MENU2_SLOTS, &count)) return 1;
+    uint32_t count, m3_count;
     FxZ63Menu3RenderRow m3_own[8];
-    uint32_t m3_count = (c == OWN_INDEX && fs->menu2.own_parent_row && fx_z63_m3_proj_collect)
-        ? fx_z63_m3_proj_collect(fs->menu2.own_origin & 0xffffu, fs->menu2.own_origin >> 16, fs->menu2.own_parent_row, m3_own, 8u) : 0u;
+    if (!fx_z63_collect_page_rows(fs, k_cats[c].place, slots, &count, m3_own, &m3_count)) return 1;
     uint32_t total = count + m3_count, step = total > cap ? cap - 2u : cap, last = total ? (total - 1u) / step : 0u;
     if (fs->menu_page[c] > last) fs->menu_page[c] = (uint8_t)last;
     uint32_t start = fs->menu_page[c] * step, end = start + step;

@@ -199,6 +199,8 @@ typedef struct {
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     /* Navigation survives slot removal, which clears list_parent to reject stale selections. */
     uint32_t own_origin, list_origin, own_parent_row, list_m3_handle;
+    /* Last rendered child and list length, owned by the GUI thread. */
+    uint32_t bound_owner, bound_origin, bound_parent_row, list_m3_count;
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
 

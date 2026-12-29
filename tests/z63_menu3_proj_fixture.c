@@ -177,11 +177,17 @@ static FxResult call_m3(uint64_t tok, uint32_t op, const void *data, uint32_t by
     return fx_z63_menu3_call(&own, tok, op, &req, rep);
 }
 
+extern int fxi_m3_lock(void);
+extern void fxi_m3_unlock(void);
+static unsigned g_busy_on_refresh;
 static unsigned g_refreshes;
 static uint32_t g_update_during_refresh;
 void fx_port_refresh_page(FxPortState *s, FxNativePage *p) {
     assert(s == &g_port && p == g_current);
     ++g_refreshes;
+    if (g_busy_on_refresh) assert(fxi_m3_lock());
+    (void)fx_z63_prepare_menu_page(s, p);
+    if (g_busy_on_refresh) { fxi_m3_unlock(); g_busy_on_refresh = 0u; }
     if (g_update_during_refresh) {
         FxServiceReply rep;
         FxZ63Menu3SetValue update = {g_update_during_refresh, 1};
@@ -221,6 +227,19 @@ static void check_single_refresh(FxNativePage *page, uint32_t row) {
     assert(g_refreshes == 1u);
     fx_z63_refresh_pending_menu(&g_port);
     assert(g_refreshes == 1u);
+}
+
+static void check_busy_refresh(FxNativePage *page, uint32_t row) {
+    (void)fx_z63_menu3_take_dirty();
+    atomic_store(&g_fs.menu2.dirty, 0u);
+    g_busy_on_refresh = 1u;
+    g_refreshes = 0u;
+    assert(fire_row_sel(page, row));
+    assert(g_refreshes == 1u && !g_busy_on_refresh);
+    if (page == &g_fs.own_menu.page) assert(g_fs.own_menu.rows[0].word[0] != Z63_TEXT_EMPTY);
+    fx_z63_refresh_pending_menu(&g_port);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_refreshes == 2u && !g_fs.menu2.dirty);
 }
 
 /* A category toggle must not replace the native Image Quality entry. */
@@ -539,12 +558,28 @@ int main(void) {
     assert(fx_z63_m3_proj_action(r2d[2].word[6]) == 1 && g_fs.menu2.list_m3_handle != 0u);
     int handled = 0;
     g_nav[0].next = FX_PORT_MENU_STAY_SELECTOR; /* Use ordinary selection for the list. */
+    (void)fx_z63_menu3_take_dirty();
+    atomic_store(&g_fs.menu2.dirty, 0u);
+    assert(fxi_m3_lock());
     FxNativePage *lp = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &handled);
+    fxi_m3_unlock();
+    assert(lp && ((const FxNativeDescriptor *)lp->descriptor)->count == 2u && g_fs.menu2.dirty);
+    g_current = lp;
+    lp->unknown[2] = (uintptr_t)&g_core;
+    g_check_n = 0u;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_check_n == 2u && g_check_on[0] && !g_check_on[1]);
+    g_check_n = 0u;
     g_nav[0].next = FX_PORT_MENU_BACK_SELECTOR;
     assert(handled && lp && ((const FxNativeDescriptor *)lp->descriptor)->count == 2u);
     assert(fx_z63_lookup_text_lang(&g_port, 0, Z63_TEXT_LIST_BASE + 1, &txt, &tbytes) == 1);
     assert(txt[0] == 'P' && txt[1] == '2');
+    check_busy_refresh(lp, 1u);
+    assert(g_check_n == 2u && !g_check_on[0] && g_check_on[1]);
     check_single_refresh(lp, 1u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_M3_EV_LIST_PICK && ev.value == 8u);
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_LIST_PICK && ev.value == 8u);
@@ -662,6 +697,11 @@ int main(void) {
         assert(ev.kind == FX_Z63_M3_EV_CHOICE && ev.value == (phase ? 0u : 2u));
         assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
     }
+    check_busy_refresh(own, 0u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_M3_EV_CHOICE && ev.value == 1u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
     g_current = p117b;
     fx_z63_menu3_set_parent_row(0x31bau);
 

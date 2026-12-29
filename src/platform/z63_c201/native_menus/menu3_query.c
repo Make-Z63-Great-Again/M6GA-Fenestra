@@ -142,7 +142,8 @@ uint32_t fx_z63_menu3_collect_page_slots(uint32_t g, uint32_t p,
 
 uint32_t fx_z63_menu3_collect_for_parent(uint32_t g, uint32_t p, uint32_t parent_row_id,
                                          FxZ63Menu3RenderRow *out, uint32_t cap) {
-    if (!out || !cap || !parent_row_id || !fxi_m3_lock()) return 0u;
+    if (!out || !cap || !parent_row_id) return 0u;
+    if (!fxi_m3_lock()) return UINT32_MAX; /* Retry, do not replace retained rows. */
     uint32_t saved = fxi_m3_tab.parent_row_id;
     fxi_m3_tab.parent_row_id = parent_row_id;
     uint32_t n = 0u;
@@ -471,7 +472,8 @@ int fx_z63_menu3_row_targets_own_page(uint32_t handle, const uint32_t *page_row_
 }
 
 int fx_z63_menu3_get_list_meta(uint32_t handle, uint32_t *total, uint32_t *selected) {
-    if (!handle || !fxi_m3_lock()) return 0;
+    if (!handle) return 0;
+    if (!fxi_m3_lock()) { if (total) *total = UINT32_MAX; return 0; }
     int ok = 0;
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         const M3Slot *s = &fxi_m3_tab.slots[i];

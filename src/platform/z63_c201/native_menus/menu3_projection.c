@@ -269,6 +269,7 @@ int fx_z63_m3_proj_action(uint32_t row_id) {
         if (!fx_z63_menu3_is_row_active || !fx_z63_menu3_is_row_active(slot->handle, &vis, &en) ||
             !vis || !en) return 0;
         fs->menu2.list_m3_handle = rr.handle; fs->menu2.list_origin = origin;
+        fs->menu2.list_m3_count = rr.option_count;
         fs->menu2.list_page = 0u; fs->menu2.list_parent = 1u; fs->list_built = 0u;
         return 1;
     }

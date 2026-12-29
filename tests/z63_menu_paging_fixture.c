@@ -1290,6 +1290,42 @@ static void reg_mock_slot(uint32_t slot_idx, uint32_t place, int32_t order,
     strcpy(sl->id, id);
 }
 
+static void test_native_busy_owner_switch(void) {
+    setup_common();
+    int handled = 0;
+    init_mock_native_page(0x92u, 2u);
+    put_slot(127u, FX_Z63_MENU_PLACE_NATIVE_AF_ROW, 11u, FX_Z63_MENU2_CONTROL_SUBPAGE, 1, 1u);
+    put_slot(11u, FX_Z63_MENU_PLACE_NATIVE_AF_ROW, 22u, FX_Z63_MENU2_CONTROL_SUBPAGE, 2, 1u);
+    put_slot(126u, FX_Z63_MENU_PLACE_OWN_PAGE, 11u, FX_Z63_MENU2_CONTROL_LIST, 0, 1u);
+    put_slot(12u, FX_Z63_MENU_PLACE_OWN_PAGE, 22u, FX_Z63_MENU2_CONTROL_TOGGLE, 0, 1u);
+    FxNativePage *p = fx_z63_lookup_page(&g_port, 2u, 0x92u, &handled);
+    assert(handled && p && find_text_row(p, slot_text(127u)) == 2);
+    assert(find_text_row(p, slot_text(11u)) == 3);
+    atomic_store(&g_fs.menu2.dirty, 0u);
+    for (uint32_t i = 0; i < 8u; ++i) {
+        uint32_t who = i & 1u, before = g_refreshed;
+        uint32_t previous = slot_text(who ? 126u : 12u), target = slot_text(who ? 12u : 126u);
+        g_fs.menu2.own_parent_row = 0x30ffu; /* Earlier stock-linked M3 child. */
+        assert(invoke_select(p, 2u + who) && !g_fs.menu2.dirty);
+        assert(!g_fs.menu2.own_parent_row);
+        FxNativePage *own = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_OWN, &handled);
+        assert(handled && own && own_title() == slot_text(who ? 11u : 127u));
+        atomic_store(&g_fs.menu2.lock, 1u);
+        prepare_page(own, 99u);
+        assert(g_fs.menu2.dirty);
+        assert(find_text_row(own, previous) < 0);
+        atomic_store(&g_fs.menu2.lock, 0u);
+        fx_z63_refresh_pending_menu(&g_port);
+        assert(find_text_row(own, target) == 0 && find_text_row(own, previous) < 0);
+        assert(!g_fs.menu2.dirty && g_refreshed == before + 1u);
+        check_back(own, p);
+        g_current = p;
+        fx_z63_refresh_pending_menu(&g_port);
+        assert(g_refreshed == before + 1u);
+    }
+    fx_z63_menu_svc_free(&g_fs);
+}
+
 static void test_native_back_routes(void) {
     setup_common();
     int h = 0;
@@ -2565,6 +2601,7 @@ int main(void) {
     test_rebind_subpage_and_list();
     test_setup_native_projection();
     test_native_back_routes();
+    test_native_busy_owner_switch();
     test_protection_and_dynamic_gates();
     test_nr_native_choice();
     test_only_declared_category_rows();
