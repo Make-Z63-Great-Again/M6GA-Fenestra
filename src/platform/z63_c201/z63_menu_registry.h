@@ -1,6 +1,7 @@
 #ifndef Z63_MENU_REGISTRY_H
 #define Z63_MENU_REGISTRY_H
 #include "z63_features.h"
+#include "fenestra_memory.h"
 
 /* FXGT6 preferences for switches whose WLM waits for an explicit toggle event. */
 enum { Z63_GATE_DESQ_INDEX = 42, Z63_GATE_FN3_INDEX = 44, Z63_GATE_VIDRATE_INDEX = 52 };
@@ -137,6 +138,26 @@ static inline int place_ok(const FxZ63Menu2Row *row) {
         return group >= 1u && group <= 15u && FX_Z63_MENU_PLACE_PAGE_ID(place) != 0u;
     }
     return place > 0u && place < 32u && ((Z63_MENU2_SUPPORTED_PLACES >> place) & 1u) != 0u;
+}
+
+/* Publish the whole chunk before notifying the GUI. Only visible text and
+ * list state matter. Discard unused bytes after the UTF-16 terminator. */
+static inline int z63_m2_set_list_chunk(FxZ63Menu2Slot *sl, FxZ63Menu2ListChunk *chunk) {
+    int changed = sl->list_total != chunk->total || sl->list_selected != chunk->selected;
+    for (uint32_t i = 0u; i < chunk->count; ++i) {
+        uint16_t *input = chunk->labels[i];
+        uint32_t length = 0u;
+        while (length + 1u < FX_Z63_MENU2_LIST_LABEL_UTF16 && input[length]) ++length;
+        memset(input + length, 0, sizeof(chunk->labels[i]) - length * sizeof(*input));
+        uint16_t *label = sl->list_labels[chunk->offset + i];
+        if (memcmp(label, chunk->labels[i], sizeof(chunk->labels[i]))) {
+            memcpy(label, chunk->labels[i], sizeof(chunk->labels[i]));
+            changed = 1;
+        }
+    }
+    sl->list_total = chunk->total;
+    sl->list_selected = chunk->selected;
+    return changed;
 }
 
 static inline int row_ok(const FxZ63Menu2Row *row) {

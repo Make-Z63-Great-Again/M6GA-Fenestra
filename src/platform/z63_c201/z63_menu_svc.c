@@ -410,13 +410,8 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token, const FxSe
         }
         memset(sl->list_labels, 0, bytes);
     }
-    for (uint32_t i = 0u; i < chunk.count; ++i) {
-        memcpy(sl->list_labels[chunk.offset + i], chunk.labels[i], sizeof(chunk.labels[i]));
-        sl->list_labels[chunk.offset + i][FX_Z63_MENU2_LIST_LABEL_UTF16 - 1u] = 0u;
-    }
-    sl->list_total = chunk.total;
-    sl->list_selected = chunk.selected;
-    atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
+    int changed = z63_m2_set_list_chunk(sl, &chunk);
+    if (changed || pixel) atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     menu2_unlock(&fs->menu2);
     return FX_OK;
 }

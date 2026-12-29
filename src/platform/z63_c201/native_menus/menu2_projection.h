@@ -13,6 +13,10 @@ typedef struct Z63DynamicPage {
     FxNativeRow rows[Z63_DYNAMIC_ROW_CAP];
 } Z63DynamicPage;
 
+static inline uint32_t z63_m2_slot_index(uint32_t text) {
+    return (text - Z63_TEXT_M2_BASE) / Z63_TEXT_M2_STRIDE;
+}
+
 /* The H.265 list uses its first unused option ID for the right-aligned value. */
 #define Z63_H265_VALUE 2u
 
@@ -53,7 +57,7 @@ static inline uint32_t z63_pixel_list(FxZ63FeatureState *fs) {
 int fx_z63_pixel_idle(FxPortState *s);
 FxNativePage *fx_z63_project_menu_page(FxPortState *s, uint32_t group, uint32_t id);
 void fx_z63_refresh_projection(FxPortState *s, FxNativePage *page);
-void fx_z63_flush_pending_open(FxPortState *s);
+int fx_z63_flush_pending_open(FxPortState *s, int dirty);
 int fx_z63_bind_tone_lut_own_page(FxZ63FeatureState *fs, const FxNativePage *cur);
 int fx_z63_projection_enabled(FxZ63FeatureState *fs, const FxNativePage *page,
                               uint32_t row_id, int *enabled);

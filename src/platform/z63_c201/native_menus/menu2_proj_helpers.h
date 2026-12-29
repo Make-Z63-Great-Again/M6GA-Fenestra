@@ -102,6 +102,46 @@ static inline int pixel_row(FxZ63FeatureState *fs, uint32_t identity, uint32_t s
            fx_z63_pixel_pending && fx_z63_pixel_request;
 }
 
+static inline int native_slot_matches(FxZ63FeatureState *fs, int np, uint32_t idx, FxZ63Menu2Slot *sl) {
+    const Z63NativeBinding *b = &fs->projection.bindings[idx];
+    if (!(b->pages & (1u << np)) || !sl->in_use || !sl->visible ||
+        b->token != sl->token || memcmp(b->id, sl->id, sizeof(b->id))) return 0;
+    if (nr_choice(sl) && (!fx_z63_nlog_nr_menu_level || !fx_z63_nlog_nr_apply ||
+        !fx_z63_nlog_nr_menu_level(sl->owner, sl->generation, &sl->value))) return 0;
+    return slot_belongs_to_page(fs, np, sl);
+}
+
+static inline uint32_t native_link(const FxZ63Menu2Slot *sl) {
+    if (!sl->enabled) return 0u;
+    if (sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) return 1u;
+    if (sl->control == FX_Z63_MENU2_CONTROL_LIST) return 2u;
+    return 0u;
+}
+
+static inline int native_row_state(FxZ63FeatureState *fs, int np, uint32_t slot, int *enabled, uint32_t *link) {
+    *enabled = 0; *link = 0u;
+    if (slot >= Z63_MENU2_SLOTS || !atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) return 0;
+    if (atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) {
+        atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
+        return -1; /* Retry without hiding a valid row for one frame. */
+    }
+    FxZ63Menu2Slot *sl = &fs->menu2.slots[slot];
+    if (pixel_row(fs, projected(fs, np)->page.identity, slot)) {
+        int state = fx_z63_pixel_pending();
+        *enabled = state == 1 || state == 3 || (state == 2 && z63_pixel_list(fs) < Z63_MENU2_SLOTS);
+        *link = *enabled ? 2u : 0u;
+        atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
+        return state != 0;
+    }
+    int visible = native_slot_matches(fs, np, slot, sl);
+    if (visible) {
+        *enabled = sl->enabled && sl->control != FX_Z63_MENU2_CONTROL_STATUS;
+        *link = native_link(sl);
+    }
+    atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
+    return visible;
+}
+
 static inline uint32_t pixel_click(FxZ63FeatureState *fs, const FxNativePage *cur, Z63DynamicPage *d) {
     int state = fx_z63_pixel_pending();
     if (!state || !d) return 0u;

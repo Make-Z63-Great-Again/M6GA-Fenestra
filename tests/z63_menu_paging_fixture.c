@@ -63,7 +63,18 @@ static void quality_align(void *widget, uint32_t mode) {
 }
 static uint8_t g_widget_enabled[Z63_MENU2_SLOTS];
 static int g_config_visible;
-void test_gui_lock(void *p) { (void)p; assert(!g_gui_locked); g_gui_locked = 1; }
+static FxNativePage *g_open_during_lock;
+void test_gui_lock(void *p) {
+    (void)p;
+    assert(!g_gui_locked);
+    if (g_open_during_lock) {
+        /* Navigation finished while the refresh task waited for the GUI. */
+        g_fs.projection.pending_ticks = 30u;
+        atomic_store(&g_fs.projection.pending_open, (uintptr_t)g_open_during_lock);
+        g_open_during_lock = 0;
+    }
+    g_gui_locked = 1;
+}
 void test_gui_unlock(void *p) { (void)p; assert(g_gui_locked); g_gui_locked = 0; }
 void *test_gui_find_row(uint32_t row, void *content) {
     (void)content;
@@ -1887,6 +1898,31 @@ static void test_h265_quality(void) {
     g_hal.ui.text = &typography;
     g_hal.ui.layout = &layout;
     g_nraw_value[3] = 3u;
+    g_current = root;
+    g_rate_aligned = 0u;
+    /* The same open and a queued plugin update can land in one GUI tick. */
+    atomic_store(&g_fs.projection.pending_open, (uintptr_t)root);
+    atomic_store(&g_fs.menu2.dirty, 1u);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_rate_aligned == 1u && !g_gui_locked && !g_fs.projection.pending_open);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_rate_aligned == 1u);
+    /* A transient busy registry is not a request to hide the live option. */
+    assert(g_row_visible[slot] && g_arrow_visible[slot]);
+    atomic_store(&g_fs.menu2.lock, 1u);
+    fx_z63_refresh_projection(&g_port, root);
+    assert(g_row_visible[slot] && g_arrow_visible[slot] && g_fs.menu2.dirty);
+    atomic_store(&g_fs.menu2.lock, 0u);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_rate_aligned == 2u && !g_fs.menu2.dirty);
+    /* A newer open supersedes the stale child before the lock is acquired. */
+    atomic_store(&g_fs.projection.pending_open, (uintptr_t)&g_fs.list_menu.page);
+    g_open_during_lock = root;
+    atomic_store(&g_fs.menu2.dirty, 1u);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_rate_aligned == 3u && !g_fs.projection.pending_open);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_rate_aligned == 3u && !g_gui_locked);
     g_rate_aligned = 0u;
     FxZ63MenuHandle req = {chunk.handle, 0u};
     for (uint32_t n = 0; n < 5u; ++n) {
@@ -1895,7 +1931,9 @@ static void test_h265_quality(void) {
         fx_z63_refresh_projection(&g_port, root);
         assert(g_rate_aligned == n + 1u && g_rate_value[6] == g_nraw_value[6]);
         assert(g_rate_value[2] == slot_text(slot) + Z63_H265_VALUE && !g_gui_locked);
+        atomic_store(&g_fs.menu2.dirty, 0u);
         assert(invoke_select(root, 10u));
+        assert(!g_fs.menu2.dirty); /* Do not refresh the outgoing parent. */
         FxNativePage *list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &h);
         assert(h && list && g_fs.menu2.list_origin == root->identity);
         const FxNativeDescriptor *ld = (const FxNativeDescriptor *)list->descriptor;
@@ -1914,12 +1952,27 @@ static void test_h265_quality(void) {
         assert(g_fs.menu2.slots[slot].event_count == 0u);
         uint32_t pick = (n + 1u) % 5u;
         assert(((const FxNativeEvent *)((const uintptr_t *)ld->events)[pick])[0].next == 0x10au);
+        uint32_t redraws = g_refreshed;
         assert(invoke_select(list, pick));
+        assert(g_refreshed == redraws); /* Native navigation returns to the parent. */
         assert(menu_call(FX_Z63_MENU2_EVENT, &req, sizeof(req), &reply) == FX_OK);
         FxZ63Menu2Event event;
         memcpy(&event, reply.data, sizeof(event));
         assert(event.handle == chunk.handle && event.value == pick && event.event == 1u);
         assert(g_fs.menu2.slots[slot].list_selected == pick);
+        chunk.selected = pick;
+        assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+        assert(!g_fs.menu2.dirty); /* Identical plugin acknowledgement. */
+        chunk.labels[0][FX_Z63_MENU2_LIST_LABEL_UTF16 - 2u] ^= 1u;
+        assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+        assert(!g_fs.menu2.dirty); /* Padding after the terminator cannot change a label. */
+        chunk.labels[0][FX_Z63_MENU2_LIST_LABEL_UTF16 - 2u] ^= 1u;
+        chunk.labels[0][0] ^= 1u;
+        assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+        assert(atomic_exchange(&g_fs.menu2.dirty, 0u)); /* A real change still redraws. */
+        chunk.labels[0][0] ^= 1u;
+        assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+        assert(atomic_exchange(&g_fs.menu2.dirty, 0u));
     }
     chunk.selected = 2u; /* A 45% preference arriving from the WLM, without a click. */
     assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);

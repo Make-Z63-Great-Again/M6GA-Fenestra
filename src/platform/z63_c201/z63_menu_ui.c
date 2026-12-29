@@ -35,10 +35,6 @@ static int menu_index(FxZ63FeatureState *fs, const FxNativePage *page) {
     return page == &fs->own_menu.page ? (int)OWN_INDEX : -1;
 }
 
-static uint32_t slot_index(uint32_t text) {
-    return (text - Z63_TEXT_M2_BASE) / Z63_TEXT_M2_STRIDE;
-}
-
 static uint32_t dev_mode_toggle_action(void *p) {
     (void)p; FxPortState *s = fx_port_state(); FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return 1u;
@@ -140,16 +136,18 @@ static uint32_t m2_row_action(void *p) {
         if (ok) fx_port_refresh_page(s, (FxNativePage *)cur); return ok;
     }
     if (atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) return 0u;
-    uint32_t slot = slot_index(text);
+    uint32_t slot = z63_m2_slot_index(text);
     int place_match = slot < Z63_MENU2_SLOTS &&
                       (fs->menu2.slots[slot].place == k_cats[c].place ||
                        (c == 3 && fs->menu2.slots[slot].place == FX_Z63_MENU_PLACE_CAT_DEBUG));
     uint32_t result = place_match &&
                       (c != OWN_INDEX || fs->menu2.slots[slot].owner == fs->menu2.own_page_owner) &&
                       fx_z63_dispatch_m2_locked(fs, cur, slot);
+    int opening = result && (fs->menu2.slots[slot].control == FX_Z63_MENU2_CONTROL_SUBPAGE ||
+                             fs->menu2.slots[slot].control == FX_Z63_MENU2_CONTROL_LIST);
     atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
     if (result && atomic_load(&fs->gate.dirty)) fx_z63_wake_gate_writer(s);
-    if (result) fx_port_refresh_page(s, (FxNativePage *)cur);
+    if (result && !opening) fx_port_refresh_page(s, (FxNativePage *)cur);
     return result;
 }
 
@@ -203,8 +201,11 @@ static uint32_t list_item_action(void *p) {
         sl->value = item;
         fx_z63_menu2_push_event_locked(sl, 1u, item);
     }
+    /* The H.265 row event returns to its parent. Repainting the checked
+     * child here would submit a stale list frame during that transition. */
+    int staying = active && sl->place != FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
     atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
-    if (active) fx_port_refresh_page(s, (FxNativePage *)cur);
+    if (staying) fx_port_refresh_page(s, (FxNativePage *)cur);
     return 1u;
 }
 
@@ -323,9 +324,11 @@ static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, 
 void fx_z63_refresh_pending_menu(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
-    fx_z63_flush_pending_open(s);
-    uint32_t m3_dirty = fx_z63_m3_proj_take_dirty ? fx_z63_m3_proj_take_dirty() : 0u;
-    if (!atomic_exchange_explicit(&fs->menu2.dirty, 0u, memory_order_acq_rel) && !m3_dirty) return;
+    /* Consume only notifications present before painting. New updates, including
+     * lock-contention retries from prepare_extra_rows, belong to the next tick. */
+    uint32_t dirty = fx_z63_m3_proj_take_dirty ? fx_z63_m3_proj_take_dirty() : 0u;
+    dirty |= atomic_exchange_explicit(&fs->menu2.dirty, 0u, memory_order_acq_rel);
+    if (fx_z63_flush_pending_open(s, dirty != 0u) || !dirty) return;
     FxNativePage *page = fx_port_hal()->ui.current_page();
     if (page == &fs->list_menu.page || menu_index(fs, page) >= 0) fx_port_refresh_page(s, page);
     else fx_z63_refresh_projection(s, page);
@@ -528,7 +531,7 @@ uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *page, uint32_t row
             if (fx_z63_m3_proj_enabled) (void)fx_z63_m3_proj_enabled(Z63_ROW_M3_BASE + (text - Z63_TEXT_M3_BASE) / Z63_TEXT_M3_STRIDE, enabled);
             return 0u;
         }
-        uint32_t idx = slot_index(text);
+        uint32_t idx = z63_m2_slot_index(text);
         *enabled = text == Z63_TEXT_LIST_PREV || text == Z63_TEXT_LIST_NEXT;
         if (idx < Z63_MENU2_SLOTS) {
             const FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
