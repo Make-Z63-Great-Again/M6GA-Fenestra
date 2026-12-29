@@ -60,7 +60,7 @@ static int save_record(FxPortState *s, FxZ63FeatureState *fs) {
             if (!fx_z63_gate_record_decode(fs->gate.on_card, fs->gate.on_card_bytes, &old_master, &mask)
                 && (mask & Z63_GATE_DEBUG_MODULE)) return Z63_GATE_ERR_STORE;
         } else {
-            uint8_t disk = read_dev_choice();
+            uint8_t disk = read_dev_choice(&fs->gate);
             if (disk == Z63_DEV_UNCERTAIN || fx_port_media_removed()) {
                 atomic_store(&fs->gate.save_error, 1u);
                 return Z63_GATE_ERR_STORE;

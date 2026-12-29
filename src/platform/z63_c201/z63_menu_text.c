@@ -22,7 +22,7 @@ int fx_z63_skip_font_fallback(FxPortState *s, const void *request) {
 }
 
 #ifndef FX_PORT_VERSION_STR
-#define FX_PORT_VERSION_STR "v0.5.2-beta.15"
+#define FX_PORT_VERSION_STR "v0.5.2-beta.16"
 #endif
 
 #ifdef FX_CORE_PORT_DYNAMIC_DRIVE
@@ -336,7 +336,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
     }
     if (off < 32u && sys_zh[off]) return (int)set_out(sys_zh[off], text, bytes);
     if (off == 53u && atomic_load(&fs->gate.dev_disk))
-        return (int)set_out(li ? u"允許遠端操作與讀取記憶體。此卡會記住開關設定。"
+        return (int)set_out(li ? u"可由電腦操作及查看記憶體。此卡保存開關設定。"
                                : u"允许远程操作与读取内存。此卡会记住开关设置。", text, bytes);
     return resolve_help_label(off, li, text, bytes);
 }

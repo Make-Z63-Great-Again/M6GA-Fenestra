@@ -413,7 +413,7 @@ int fx_z63_gate_save_to_card(FxPortState *s);
 int fx_z63_gate_safe_format(FxPortState *s, int toggle);
 int fx_z63_gate_set_master(FxPortState *s, int on);
 int fx_z63_gate_set_dev_mode(FxPortState *s, int on);
-enum { Z63_DEV_NONE = 0, Z63_DEV_OFF, Z63_DEV_ON, Z63_DEV_UNCERTAIN };
+enum { Z63_DEV_NONE = 0, Z63_DEV_OFF, Z63_DEV_ON, Z63_DEV_UNCERTAIN, Z63_DEV_PRESET };
 enum { Z63_DEV_UNREAD = 0, Z63_DEV_CHECKED, Z63_DEV_RETRY };
 #define Z63_GATE_DEBUG_MODULE (UINT64_C(1) << 41)
 void fx_z63_dev_profile_poll(FxPortState *s);

@@ -698,12 +698,29 @@ def _m6ga_body_sha256(original: bytes) -> str:
     return hashlib.sha256(original[:-2]).hexdigest()
 
 
+def developer_card_mask(target, file):
+    """Opt-in test builds match a checked switch record, never a USB command."""
+    if file is None:
+        return None
+    if target != 'z63-c201' or file.is_symlink() or not file.is_file() or file.stat().st_size != 24:
+        raise ValueError('expected a Z63 C2.01 test card with an FXGT6 switch record')
+    raw = file.read_bytes()
+    magic, master, mask, crc = struct.unpack('<8sIQI', raw)
+    if (magic != b'FXGT6' + bytes(3) or master != 1 or zlib.crc32(raw[:20]) != crc
+            or not mask & (1 << 41) or mask & ((1 << 21) | (1 << 30)) or mask >> 54):
+        raise ValueError('require valid active FXGT6, bridge selected, no transient permission bits')
+    return mask
+
+
 def build_port(target, firmware, core_dir, destination, *, native_capture=True, sensor_trace=False, event_trace=False,
-               overwrite=False, timeout=180, m6ga_body_identity=False, port_version=None):
+               overwrite=False, timeout=180, m6ga_body_identity=False, port_version=None, developer_card=None):
     firmware = firmware.resolve(strict=True)
     profile, original = load(target, firmware)
     app_id = _m6ga_body_sha256(original) if m6ga_body_identity else profile['sha256']
     port_defines = ['FX_CORE_PORT_DYNAMIC_DRIVE=1']
+    test_mask = developer_card_mask(target, developer_card)
+    if test_mask is not None:
+        port_defines.append(f'FX_Z63_TEST_CARD_MASK=0x{test_mask:016x}ULL')
     services = z63_port_services.discover(original) if target == 'z63-c201' else []
     if services:
         port_defines.append(f'FX_Z63_SERVICE_COUNT={len(services)}u')
@@ -949,6 +966,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         pie=True,
         m6ga_body_identity=m6ga_body_identity,
         port_version=port_version,
+        developer_card_mask=None if test_mask is None else hex(test_mask),
         core_sha256=core['core_sha256'],
         core_abi_sha256=core['core_abi_sha256'],
         boot_sha256=sha(payload),

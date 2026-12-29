@@ -123,6 +123,8 @@ def main():
     port.add_argument('--sensor-trace', action='store_true', help='ZR only: include passive SPI sensor trace hooks')
     port.add_argument('--event-trace', action='store_true', help='ZR only: include passive event trace hooks')
     port.add_argument('--m6ga-body-identity', action='store_true', help='Z6III: stamp CRC16-stripped EG body SHA-256 identity (matches M6GA-Loader)')
+    port.add_argument('--z63-developer-card', type=Path, metavar='GATE.CFG',
+                      help='personal Z63 test build only: default Developer Mode on for this exact active FXGT6 configuration')
     port.add_argument('--port-version', default=None, help='optional embedded Port version string (FX_PORT_VERSION_STR)')
 
     args = p.parse_args()
@@ -264,7 +266,8 @@ def main():
                                   overwrite=args.overwrite,
                                   timeout=args.timeout,
                                   m6ga_body_identity=args.m6ga_body_identity,
-                                  port_version=args.port_version))
+                                  port_version=args.port_version,
+                                  developer_card=args.z63_developer_card))
         print(json.dumps(report, indent=2))
         return
     if args.command == 'export-sdk':

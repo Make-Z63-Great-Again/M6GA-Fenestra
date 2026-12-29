@@ -26,6 +26,28 @@ takes precedence. The existing settings writer saves menu changes. Check the
 save error before removing power. Closing a PTP session or unloading the
 module revokes current access without silently rewriting the menu choice.
 
+### Personal development builds
+
+To select the initial preference in a local C2.01 test build, pass
+`--z63-developer-card <copy-of-GATE.CFG>` to `card-port`. The build
+accepts an active, CRC-checked, 24-byte FXGT6 record with the bridge module
+selected and no volatile access bits. The build receipt records the selected
+mask. Omitting the option retains the ordinary disabled default.
+
+After startup, an exact matching configuration and confirmed absence of both
+the preference and its temporary file allow first-time initialization. The
+normal settings writer saves the initial choice on the card. An existing OFF
+record wins. Incorrect length, bad checksum, a pending temporary file without
+a final record, unavailable media and failed reads do not authorize the
+default. Closing the master switch or resetting the settings also revokes
+access. Control requests cannot change this preference remotely.
+
+The match is by configuration, not by unique camera or card identity. Keep
+this test build private. Other cards with identical settings could also
+initialize Developer Mode if given this build. Only install the two normal
+startup files through the authorized card interface, preserving camera
+settings and media. Retain verified local copies before an update.
+
 ## Safety boundary
 
 - No operation writes memory, Flash, NOR, NAND, NVM, firmware or native code.

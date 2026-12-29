@@ -51,7 +51,11 @@ uint32_t test_card_dir_close(int32_t fd) { (void)fd; return 1u; }
 static int32_t mock_open(const char *p, uint32_t f, uint32_t a) {
     (void)f; (void)a;
     if (p && strstr(p, "S_236BBD.DEV")) { ++dev_opens; return dev_err ? dev_err : dev_len ? 44 : (int32_t)UINT32_C(0x80000010); }
-    if (p && strstr(p, "S_236BBD.DTP")) return dev_fail_open ? -1 : 45;
+    if (p && strstr(p, "S_236BBD.DTP")) {
+        if (dev_fail_open) return -1;
+        if (!f && !dev_tmp_len) return (int32_t)UINT32_C(0x80000010);
+        return 45;
+    }
     if (strstr(p, "GATE.")) ++gate_opens;
     snprintf(last_path, sizeof(last_path), "%s", p);
     if (p && strstr(p, "GATE.NEW")) return g_fail_save ? -1 : 42;
@@ -230,6 +234,31 @@ static void dev_boot(void) {
     dev_tmp_len = 0; dev_opens = dev_reads = dev_writes = 0;
     dev_err = dev_fail_open = dev_fail_write = dev_fail_promote = 0;
 }
+#ifdef FX_Z63_TEST_CARD_MASK
+static void test_dev_default(void) {
+    dev_len = 0; dev_boot();
+    unsigned cfg = gate_writes;
+    fx_z63_dev_profile_poll(&g_port);
+    assert(g_fs.gate.dev_mode && g_fs.gate.dirty && !dev_writes);
+    assert(!fx_z63_gate_save_to_card(&g_port) && dev_len == 16 && dev_file[8] == 1);
+    assert(!g_fs.gate.dirty && !memcmp(g_mock_file,g_fs.gate.on_card,24) && gate_writes == cfg);
+    dev_boot(); fx_z63_dev_profile_poll(&g_port);
+    assert(g_fs.gate.dev_mode && !g_fs.gate.dirty);
+    assert(!fx_z63_gate_dev_menu(&g_port, 0) && !fx_z63_gate_save_to_card(&g_port));
+    dev_boot(); fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    dev_len = 0; dev_boot(); dev_tmp_len = 16;
+    fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    dev_boot(); g_fs.gate.on_card[12] ^= 1; fix_crc(g_fs.gate.on_card, 24);
+    fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    dev_boot(); dev_file[8] = 1; dev_len = 9;
+    fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    dev_len = 0; dev_boot(); assert(!fx_z63_gate_set_master(&g_port, 0));
+    assert(!fx_z63_gate_save_to_card(&g_port) && dev_len == 16 && dev_file[8] == 0);
+    assert(!fx_z63_gate_set_master(&g_port, 1));
+    fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    printf("TEST CARD DEFAULT PASS\n");
+}
+#endif
 static void test_dev_profile(void) {
     /* No I/O at all until every boot condition is satisfied. */
     dev_record(1); dev_boot(); ready = 0;
@@ -1203,6 +1232,10 @@ static void test_file_and_callbacks(void) {
 }
 
 int main(void) {
+#ifdef FX_Z63_TEST_CARD_MASK
+    test_dev_default();
+    return 0;
+#endif
     test_gate();
     test_dev_profile();
     test_portable_switches();
@@ -1221,6 +1254,12 @@ int main(void) {
 
 class Z63Milestone2HostTests(unittest.TestCase):
     def test_gate_menu2_file_and_callbacks(self) -> None:
+        self._gate_with_flags([])
+
+    def test_selected_developer_card(self) -> None:
+        self._gate_with_flags(['-DFX_Z63_TEST_CARD_MASK=0x390ac081004092ULL'])
+
+    def _gate_with_flags(self, flags) -> None:
         cc = shutil.which('clang')
         if not cc:
             self.skipTest('clang not installed')
@@ -1231,7 +1270,7 @@ class Z63Milestone2HostTests(unittest.TestCase):
             src.write_text(HARNESS + MAIN_TEST, encoding='utf-8')
             exe = tdir / ('harness.exe' if os.name == 'nt' else 'harness')
             cmd = [
-                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
+                cc, *flags, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
                 f'-I{ROOT / "src/platform/common"}',
