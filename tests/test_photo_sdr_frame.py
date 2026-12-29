@@ -49,6 +49,32 @@ static uint64_t start(Frame *f)
     assert(t && pt_sdr_token_valid(t));
     return t;
 }
+/* The writer carries a packed card/directory/file/type key. The preview
+ * builder has resolved the type to a container before computing its tags. */
+static void check_dcf(Frame *f, int paired)
+{
+    const uint32_t ids[] = {0, (100u << 19) | (1u << 5),
+        (1u << 29) | (151u << 19) | (3843u << 5),
+        (2u << 29) | (999u << 19) | (9999u << 5)};
+    uintptr_t ctx = key(f->c), owner = key(f->tag);
+    for (unsigned i = 0; i < sizeof ids / sizeof ids[0]; ++i) {
+        for (unsigned k = 0; k < 16; ++k) {
+            f->tag[0] = ids[i] | k;
+            assert(pt_sdr_project(ctx, owner, PT_SDR_FILE_TONE) ==
+                   (k == 1 ? 3 : (k == 2 && paired)));
+            assert(pt_sdr_project(ctx, owner, PT_SDR_FILE_COLOR) == (k == 1));
+        }
+        f->tag[0] = ids[i] | 1;
+        f->tag[1] = ctx + 0x40;
+        assert(!pt_sdr_project(ctx, owner, PT_SDR_FILE_TONE));
+        assert(!pt_sdr_project(ctx, owner, PT_SDR_FILE_COLOR));
+        f->tag[1] = ctx;
+    }
+    f->tag[0] = 1;
+    for (unsigned k = 0; k < 10; ++k)
+        assert(pt_sdr_project(ctx, k, PT_SDR_EMBEDDED) ==
+               (k == 3 ? 3 : (k == 1 && paired)));
+}
 static void check(Frame *f, uint64_t t)
 {
     assert(pt_sdr_token_valid(t));
@@ -142,14 +168,17 @@ int main(void)
     assert(!pt_sdr_project(key(f->c),1,PT_SDR_ISP_COLOR));
     assert(!pt_sdr_project(key(f->c),key(f->j),PT_SDR_ISP_TONE));
     uint64_t good=start(f);
+    check_dcf(f,0);
     assert(pt_sdr_project(key(f->c),key(f->tag),PT_SDR_FILE_TONE)==3);
     f->tag[0]=2;
     assert(!pt_sdr_project(key(f->c),key(f->tag),PT_SDR_FILE_TONE));
     pt_sdr_retire(good);
+    assert(!pt_sdr_project(key(f->c),3,PT_SDR_EMBEDDED));
     assert(!pt_sdr_job_token(key(f->j)) && !pt_sdr_token_valid(good));
     setup(f,7,0);
     assert(pt_sdr_track(key(f->c),7,0));
     uint64_t paired=start(f);
+    check_dcf(f,1);
     f->tag[0]=2;
     assert(pt_sdr_project(key(f->c),key(f->tag),PT_SDR_FILE_TONE)==1);
     assert(!pt_sdr_project(key(f->c),key(f->tag),PT_SDR_FILE_COLOR));

@@ -7,6 +7,7 @@
 #define PT_SDR_FILE_TONE 4
 #define PT_SDR_CACHE_COLOR 5
 #define PT_SDR_CACHE_TONE 6
+#define PT_SDR_EMBEDDED 7
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>

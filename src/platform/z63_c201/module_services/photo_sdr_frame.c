@@ -199,8 +199,14 @@ int pt_sdr_project(uintptr_t context, uintptr_t owner, uint32_t field)
         return lookup(t)->sequence != 0u && lookup(t)->token == t;
     if (!pt_sdr_token_valid(t)) return 0;
     if (field == PT_SDR_TONE) return 1;
+    /* The in-memory playback builder passes the resolved container in
+     * w21 (HIF 3, NEF 1). It has no file writer pointer. */
+    if (field == PT_SDR_EMBEDDED)
+        return owner == 3u ? 3 : (owner == 1u && !lookup(t)->combo);
     if (!owner || pointer(owner, 8) != context) return 0;
-    uint32_t kind = u32(owner, 0);
+    /* Match the stock DCF type selector. The other bits identify the
+     * storage slot, directory and file number, even on the first shot. */
+    uint32_t kind = u32(owner, 0) & 0xfu;
     /* Bit zero projects the tone. Bit one additionally selects sRGB for
      * the rendered HIF. Leave the paired NEF's profile preference intact. */
     if (field == PT_SDR_FILE_TONE) return kind == 1u ? 3 : (kind == 2u && !lookup(t)->combo);
