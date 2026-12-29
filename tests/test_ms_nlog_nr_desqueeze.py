@@ -557,6 +557,9 @@ static void test_desqueeze(void) {
     assert(fx_z63_desq_routes_check(&detail) == 0u && detail == 0);
     check_stock_playback();
 
+    /* No desqueeze owner has ever published a window. Preserve the first stock mask. */
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+    assert(fx_z63_desq_mask_bits(2u) == 0u);
     /* Reject bad reserved / invalid rows */
     FxDesqueezeSet req = {0};
     req.reserved[0] = 1u;
