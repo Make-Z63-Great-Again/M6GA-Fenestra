@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "menu3_registry.h"
+#include "video_native_pages_addrs.h"
 
 static int grade_result = 1;
 static uint32_t last_grade;
@@ -89,7 +90,55 @@ static void check_fixed_targets(uint64_t token) {
     assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &q, sizeof(q) - 1u, &rep) == FX_ARGUMENT && !rep.bytes);
 }
 
+static int confirm_grade(uint32_t owner, uint32_t generation, uint32_t grade, const void *ticket) {
+    assert(owner == 1u && generation == 1u && grade == 1u && ticket);
+    return 2; /* FX_VIDEO_MENU_COMMITTED */
+}
+
+/* A writer can complete after another task has begun a registry transaction.
+ * Both commit and rollback must agree with the resulting live registration. */
+static void grade_batch(void) {
+    const uint64_t owner = 1u, other = 2u;
+    FxZ63Menu3Mutex row = {
+        .size = sizeof(row), .version = FX_Z63_MENU3_VERSION,
+        .group = Z63_VN_MENU_GROUP, .page_id = Z63_VN_PAGE_FILE,
+        .group_key = Z63_VN_M3_GROUP_GRADES, .option_id = Z63_VN_FILE_EXTRA_BASE,
+    };
+    for (unsigned mode = 0u; mode < 6u; ++mode) {
+        FxServiceReply rep;
+        FxZ63Menu3GradePick pick = {.commit = confirm_grade};
+        uint64_t batch = mode >= 3u ? other : owner;
+        int abort_batch = mode != 2u && mode != 4u;
+        fx_z63_menu3_reset();
+        assert(fx_z63_menu3_prepare_grade(0u, NULL) == 0);
+        assert(call_m3(owner, FX_Z63_MENU3_MUTEX_OPTION, &row, sizeof(row), &rep) == FX_OK);
+        uint32_t handle = (uint32_t)rep.value[0];
+        assert(fx_z63_menu3_prepare_grade(1u, &pick) == 1);
+        assert(call_m3(batch, FX_Z63_MENU3_BATCH_BEGIN, NULL, 0u, &rep) == FX_OK);
+        assert(fx_z63_menu3_prepare_grade(0u, NULL) < 0);
+        assert(fx_z63_menu3_dispatch_grade(row.option_id, 0, &pick) == 1);
+        if (mode == 1u || mode == 2u)
+            assert(call_m3(owner, FX_Z63_MENU3_UNREGISTER, &handle, sizeof(handle), &rep) == FX_OK);
+        if (mode == 3u || mode == 4u) fx_z63_menu3_detach_token(owner);
+        if (mode == 5u) fx_z63_menu3_detach_token(other);
+        else assert(call_m3(batch, abort_batch ? FX_Z63_MENU3_BATCH_ABORT : FX_Z63_MENU3_BATCH_COMMIT,
+                            NULL, 0u, &rep) == FX_OK);
+        int present = mode < 2u || mode == 5u;
+        assert((fx_z63_menu3_prepare_grade(1u, NULL) > 0) == present);
+        assert(fx_z63_menu3_active_mutex(row.group, row.page_id, row.group_key) ==
+               (present ? row.option_id : 0u));
+        if (present) {
+            FxZ63Menu3Event ev;
+            assert(call_m3(owner, FX_Z63_MENU3_POLL_EVENT, NULL, 0u, &rep) == FX_OK);
+            memcpy(&ev, rep.data, sizeof(ev));
+            assert(ev.handle == handle && ev.kind == FX_Z63_M3_EV_MUTEX_SELECT);
+        }
+        assert(call_m3(owner, FX_Z63_MENU3_POLL_EVENT, NULL, 0u, &rep) == FX_EMPTY);
+    }
+}
+
 int main(void) {
+    grade_batch();
     FxServiceReply rep;
     const uint64_t A = 0x101u, B = 0x202u;
     fx_z63_menu3_reset();

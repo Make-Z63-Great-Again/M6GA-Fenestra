@@ -6,6 +6,35 @@
 /* Registry-only builds have no GUI. Never try to open a page to probe it. */
 extern void fx_z63_m3_proj_target(const FxZ63Menu3TargetQuery *, FxZ63Menu3TargetInfo *) __attribute__((weak));
 
+int fxi_m3_valid_native(uint32_t group, uint32_t page_id) {
+    /* Reject Extensions category pages (AGENTS.md §0: switches/status only). */
+    if (!group || group > 15u || !page_id || page_id > 0xffffu) return 0;
+    if (group == 2u && page_id >= 0x7000u && page_id < 0x7080u) return 0;
+    return 1;
+}
+
+int fxi_m3_valid_conds(const FxZ63Menu3Cond c[FX_Z63_MENU3_COND_MAX]) {
+    for (uint32_t i = 0u; i < FX_Z63_MENU3_COND_MAX; ++i)
+        if (c[i].kind >= FX_Z63_M3_COND_KIND_COUNT || (c[i].flags & ~3u)) return 0;
+    return 1;
+}
+
+M3Slot *fxi_m3_alloc_slot(FxPlatformOwner *owner, uint64_t token, uint32_t kind) {
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        if (fxi_m3_tab.slots[i].in_use) continue;
+        M3Slot *sl = &fxi_m3_tab.slots[i];
+        memset(sl, 0, sizeof(*sl));
+        if (!fxi_m3_tab.next_handle) fxi_m3_tab.next_handle = 1u;
+        sl->in_use = 1u; sl->kind = kind; sl->handle = fxi_m3_tab.next_handle++;
+        sl->owner = owner ? owner->owner : 0u;
+        sl->generation = owner ? owner->generation : 0u;
+        sl->token = token; sl->visible = sl->enabled = 1u;
+        sl->list_idx = M3_NO_INDEX; sl->extra_idx = M3_NO_INDEX;
+        return sl;
+    }
+    return 0;
+}
+
 static int ok_hdr(const void *data, uint32_t bytes, uint32_t expect,
                   uint32_t group, uint32_t page_id, int need_native,
                   const FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX]) {

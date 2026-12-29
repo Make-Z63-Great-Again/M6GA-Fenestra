@@ -452,7 +452,7 @@ class RateConsumers(RateReplay):
             cpu.reg_write(X0, 0)
             cpu.reg_write(rec.PC, cpu.reg_read(rec.LR))
 
-        for pc in (0x403ee108, 0x403ffcd0, 0x403ffcd4, 0x403ffcec, 0x403c0ffc, 0x403ada94,
+        for pc in (0x40590708, 0x40590fc0, 0x403ee108, 0x403ffcd0, 0x403ffcd4, 0x403ffcec, 0x403c0ffc, 0x403ada94,
                    0x4058fe68, 0x405907dc, 0x40590c28, 0x403c2f78, 0x403bf168,
                    0x403e5e70, 0x40403ad0, 0x403fba54, 0x403e6ea8, 0x403c2d14):
             u.hook_add(UC_HOOK_CODE, stub_fw, begin=pc, end=pc)
@@ -499,6 +499,8 @@ class RateConsumers(RateReplay):
                 result = settings[a]
             elif pc == 0x403e6ea8:
                 confirmation.append('sync')
+            elif pc in (0x40590708, 0x40590fc0):
+                writes.append(pc)  # direct stock fallback bypasses native grade admission
             elif pc == 0x403ffcd4:
                 writes.append(pc)
                 self.assertEqual(a, file)
@@ -543,6 +545,88 @@ class RateConsumers(RateReplay):
                 self.assertTrue(marked.isdisjoint(range(0x7200, 0x7208)))
 
         return pick, settings, (file, prores, h265), marked, reject, confirmation, writes
+
+    def grade_interrupt(self, stop, page, row, nested=False, detach=False):
+        """Run the native GUI, then take Menu3 on a separate stack or reenter HQ."""
+        u = self.cpu
+        done = PIE + self.pie_extent - 4096
+        callback = PIE + self.symbols['vn_file_pick' if page == 0x116 else 'vn_tone_pick'][0]
+        start = PIE + self.symbols['video_page'][0]
+        for i, arg in enumerate((page, row, 0x2db, 0x713 if page == 0x116 else 0x714, self.picker_parent)):
+            u.reg_write(X0 + i, arg)
+        u.reg_write(rec.LR, done)
+        self.run_to(start, callback, 2500000)
+        nav = u.reg_read(X0)
+        pause = PIE + self.symbols[stop][0] if stop else callback
+        if pause != callback:
+            self.run_to(callback, pause, 2500000)
+        gui = u.context_save()
+        u.reg_write(rec.SP, STACK - 0x4000)
+        u.reg_write(rec.LR, done)
+        if detach:
+            self.call("detach_grades", count=2500000)
+        elif nested:
+            u.reg_write(X0, nav)
+            self.run_to(callback, done, 30000000)
+        else:
+            self.run_to(PIE + self.symbols['fxi_m3_lock'][0], done, 50000)
+            self.assertEqual(u.reg_read(X0), 1)
+        u.context_restore(gui)
+        self.run_to(pause, done, 30000000)
+        self.assertEqual(u.reg_read(X0), 0)
+        if not nested and not detach:
+            u.reg_write(rec.LR, done)
+            self.run_to(PIE + self.symbols['fxi_m3_unlock'][0], done, 50000)
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_grade_detach_before_dispatch(self):
+        _, settings, keys, _, _, confirmation, writes = self.native_picker(restore=True)
+        self.grade_interrupt('fx_z63_menu3_dispatch_grade', 0x116, 11823, detach=True)
+        self.assertEqual((writes, confirmation, settings[keys[0]]), ([0x403ffcd4, 0x403ffcec], [], 3))
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_grade_locked_hq_is_not_unregistered(self):
+        pick, settings, keys, _, _, confirmation, writes = self.native_picker(restore=True)
+        initial = settings.copy()
+        self.grade_interrupt(None, 0x116, 0x31b9)
+        self.assertEqual((writes, confirmation, settings), ([], [], initial))
+        self.tick(0)
+        self.assertEqual(self.active_grade, 11822)
+        pick(0x116, 0x31b9, 0x2db, 0x713)
+        self.assertEqual(confirmation, [0, 'sync'])
+        self.tick(0)
+        self.assertEqual(self.active_grade, 0)
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_grade_late_registry_contention(self):
+        pick, settings, keys, _, _, confirmation, writes = self.native_picker(restore=True)
+        for grade, row in enumerate((0x31b9, 11821, 11822, 11823)):
+            for tone in (False, True):
+                settings[keys[0]] = 3
+                if tone:
+                    pick(0x116, row, 0x2b3, 0x117)
+                writes.clear()
+                confirmation.clear()
+                self.grade_interrupt('fx_z63_menu3_dispatch_grade', 0x117 if tone else 0x116,
+                                     0x30fc if tone else row)
+                self.assertEqual((writes, confirmation, settings[keys[0]]),
+                                 ([0x403ffcec if tone else 0x403ffcd4], [grade, 'sync'], 4))
+                self.tick(0)
+                self.assertEqual(self.active_grade, row if grade else 0)
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_grade_hq_reentry_during_writer(self):
+        pick, settings, keys, _, _, confirmation, writes = self.native_picker(restore=True)
+        for tone in (False, True):
+            settings[keys[0]] = 3
+            if tone:
+                pick(0x116, 0x31b9, 0x2b3, 0x117)
+            writes.clear()
+            confirmation.clear()
+            self.grade_interrupt('fx_z63_video_grade_reserved', 0x117 if tone else 0x116,
+                                 0x30fc if tone else 0x31b9, nested=True)
+            self.assertEqual((writes, confirmation, settings[keys[0]]),
+                             ([0x403ffcec if tone else 0x403ffcd4], [0, 'sync'], 4))
 
     @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
     def test_grade_busy_precedes_stock_setters(self):

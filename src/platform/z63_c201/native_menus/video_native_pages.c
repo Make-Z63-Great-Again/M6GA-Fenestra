@@ -96,6 +96,11 @@ static int vn_grades_avail(void *owner) {
 
 /* During registration or detach HQ can still have a saved non-HQ writer. */
 static int vn_pick_grades(void *owner, int grade) {
+    if (grade < 0) return 0;
+    if (!s_vn_cbs.grades_apply && fx_z63_menu3_prepare_grade) {
+        int present = fx_z63_menu3_prepare_grade((uint32_t)grade, 0);
+        if (present <= 0 || grade == 0) return present;
+    }
     if (vn_grades_avail(owner)) return 1;
     if (grade != 0 || !fx_z63_menu3_lookup_mutex_by_option) return 0;
     for (uint32_t i = 0u; i < 3u; ++i)
@@ -254,8 +259,8 @@ static void vn_file_pick(FxNativePage **nav) {
     int rate = fxi_vn_rate_id(id);
     if (rate && !vn_rate_labels(*nav)) return;
     uint32_t type = grade >= 0 ? 4u : fxi_vn_stock_file_type(fxi_vn_rate_parent(id));
-    int grades = grade >= 0 && vn_pick_grades(owner, grade);
-    if (!type || (grade > 0 && !grades)) return;
+    int grades = vn_pick_grades(owner, grade);
+    if (!type || grades < 0 || (grade > 0 && !grades)) return;
     uint32_t prior_type = grades ? vn_file_type(owner) : 0u;
     uint32_t prior_tone = grades ? fxi_vn_stock_get(&s_vn_cbs, Z63_VN_KEY_TONE_PRORES) : 0u;
     if (grades && (!prior_type || prior_type > 6u || prior_tone > 2u)) return;
@@ -373,7 +378,7 @@ static void vn_tone_pick(FxNativePage **nav) {
     int logs = parent == Z63_VN_STOCK_HV10 ? vn_logs_mask(owner) : 0;
     int grade = fxi_vn_grade(parent);
     int grades = vn_pick_grades(owner, grade);
-    if (!fxi_vn_admit(parent, row, logs, grades, 0))
+    if (grades < 0 || !fxi_vn_admit(parent, row, logs, grades, 0))
         return;
     uint32_t key = (parent == Z63_VN_STOCK_HV10)
         ? Z63_VN_KEY_TONE_H265 : Z63_VN_KEY_TONE_PRORES;

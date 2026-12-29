@@ -54,7 +54,10 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t group, uint32_t page_id, uint32_t 
 /* Synchronous only. The registry passes the same object back to its creator. */
 typedef struct {
     int (*commit)(uint32_t owner, uint32_t generation, uint32_t grade, const void *ticket);
+    uint32_t owner, generation, grade;
 } FxZ63Menu3GradePick;
+/* Negative on contention or invalid selection, zero only for unregistered HQ. */
+int fx_z63_menu3_prepare_grade(uint32_t grade, FxZ63Menu3GradePick *ticket);
 int fx_z63_menu3_dispatch_grade(uint32_t option_id, int is_stock, const FxZ63Menu3GradePick *ticket);
 int fx_z63_menu3_dispatch_shortcut(uint32_t context, uint32_t key_role);
 int fx_z63_menu3_dispatch_list_pick(uint32_t target_kind, uint32_t group, uint32_t page_id,

@@ -390,7 +390,17 @@ Binding a table does not select a new grade. The module registers its controls
 after the table is accepted. Detaching drops the binding and a new generation
 must bind again.
 
-For registered ProRes choices, the native page validates the stock setter
+For registered ProRes choices, the native page checks the menu binding
+and reserves the video service before changing stock settings. A busy
+registry cannot be treated as an unregistered HQ choice. The registry lock
+is released before stock calls. If the registry is busy after the writer
+accepts a grade, its checkmark and event are applied on the next registry
+acquisition outside a batch, provided the same binding still exists.
+Aborting a batch restores both the binding and its pending confirmation.
+A concurrent detach from a different owner also clears its saved binding,
+so a later rollback cannot restore a module that has already stopped.
+
+The native page validates the stock setter
 and readback, commits the writer grade, then invokes the original confirmation
 and synchronization for a changed file type. The direct file picker uses
 the original single key. The tone picker uses the stock ordered pair. HQ

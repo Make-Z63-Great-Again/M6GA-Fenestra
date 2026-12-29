@@ -9,6 +9,7 @@
 #pragma weak fx_z63_video_grade_end
 #pragma weak fx_z63_video_grade_reserved
 #pragma weak fx_z63_menu3_dispatch_grade
+#pragma weak fx_z63_menu3_prepare_grade
 #pragma weak fx_z63_m3_proj_bind_mutex_label
 
 
@@ -79,9 +80,15 @@ static void vn_notify_stock_tone(void *owner, uint32_t row, uint32_t tone) {
 
 static int vn_reserve_grade(int grade, int grades, FxZ63Menu3GradePick *pick) {
     pick->commit = 0;
-    if (grade < 0 || !grades || s_vn_cbs.grades_apply || !fx_z63_video_grade_begin ||
+    if (grade < 0 || s_vn_cbs.grades_apply || !fx_z63_video_grade_begin ||
         !fx_z63_video_grade_end || !fx_z63_video_grade_reserved || !fx_z63_menu3_dispatch_grade) return 1;
+    if (!fx_z63_menu3_prepare_grade) return 0;
+    if (!grades) return grade == 0 && fx_z63_menu3_prepare_grade(0u, 0) == 0;
     if (!fx_z63_video_grade_begin(pick)) return 0;
+    if (fx_z63_menu3_prepare_grade((uint32_t)grade, pick) != 1) {
+        fx_z63_video_grade_end(pick);
+        return 0;
+    }
     pick->commit = fx_z63_video_grade_reserved;
     return 1;
 }
