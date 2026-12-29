@@ -1,7 +1,6 @@
 /* camera.motion.gyro v1 firmware wrappers, EVR/video hooks, init and tick. */
 #include "gyro_internal.h"
 #include "gyro_ratio.h"
-#include "gyro_motion.h"
 #include "../../common/port_media.h"
 
 /* --- Firmware wrappers (PIE-safe typed calls on target; host test hooks) --- */
@@ -46,15 +45,11 @@ uint32_t fxi_gyro_card_rename(const char *from, const char *to)
     if (fx_port_media_removed()) return (uint32_t)FX_INTERRUPTED;
     return ((uint32_t (*)(const char *, const char *))(uintptr_t)Z63_GYRO_CARD_RENAME_FN)(from, to);
 }
-/* Keep all retained buffers in pool 0. The stock allocator takes a
- * second argument, which the common Port wrapper supplies on every call. */
-extern void *fx_port_allocate(uint32_t bytes);
-static void *stock_pool_alloc(uint32_t bytes) { return fx_port_allocate(bytes); }
 #else
 __attribute__((weak)) void *fx_test_gyro_alloc(uint32_t bytes)
 {
     static FxZ63GyroSample raw[FX_Z63_GYRO_RING_CAP];
-    static FxZ63GyroMotionWire motion[FX_Z63_GYRO_RING_CAP];
+    static FxZ63GyroMotionWire motion[GYRO_MOTION_CAP];
     static FxZ63GyroResultWire results[GYRO_RESULT_CAP];
     if (bytes == sizeof(raw)) return raw;
     if (bytes == sizeof(motion)) return motion;
@@ -168,6 +163,7 @@ static void capture_format(GyroClipSlot *slot)
     slot->fps_source = FX_Z63_GYRO_FPS_SRC_SETTING;
 }
 
+#include "gyro_motion.h"
 #include "gyro_results.h"
 
 static void capture_sample(uint64_t evr_obj, uint32_t mode)
@@ -423,11 +419,16 @@ void fx_z63_gyro_set_enabled(int on)
             atomic_store_explicit(&ring->items, items, memory_order_release);
         }
         if (!ring->motion)
-            ring->motion = stock_pool_alloc(FX_Z63_GYRO_RING_CAP * sizeof(*ring->motion));
+            ring->motion = optional_fifo(GYRO_MOTION_CAP, GYRO_SMALL_MOTION,
+                                         sizeof(*ring->motion), &ring->motion_mask);
         ring->result_enabled = 0u;
         if (ring->motion && result_routes_ready()) {
-            if (!ring->results)
-                ring->results = stock_pool_alloc(GYRO_RESULT_CAP * sizeof(*ring->results));
+            if (!ring->results) {
+                uint32_t slots = ring->motion_mask == GYRO_SMALL_MOTION - 1u ?
+                                 GYRO_SMALL_RESULTS : GYRO_RESULT_CAP;
+                ring->results = optional_fifo(slots, GYRO_SMALL_RESULTS,
+                                              sizeof(*ring->results), &ring->result_mask);
+            }
             ring->result_enabled = ring->results != NULL;
         }
         fxi_gyro_reset_capture();

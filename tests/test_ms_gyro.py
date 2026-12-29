@@ -97,6 +97,7 @@ static uint32_t g_last_written_len = 0u;
 static int g_master_on = 1, g_ready, g_gate, g_alloc_ok;
 static uint32_t g_create_word = 0x14000010u, g_movie_open_word = 0x94000010u;
 static int g_alloc_calls, g_short_write, g_stop_during_write;
+static int compact_motion, compact_results;
 static uint32_t g_result_word;
 extern _Atomic uint32_t fxi_gyro_clip;
 extern void fx_z63_gyro_result_hook(uint32_t, uint64_t, const uint8_t *, uint64_t, uint32_t, uint64_t);
@@ -105,11 +106,14 @@ int fx_test_video_gate(uint32_t id) { assert(id == 5u); return g_gate; }
 void *fx_test_gyro_alloc(uint32_t bytes) {
     static _Alignas(8) uint8_t store[4096u * 24u];
     static FxZ63GyroMotionWire history_rows[4096];
-    static FxZ63GyroResultWire results[1024];
+    static FxZ63GyroResultWire results[1024], small_results[512];
+    static FxZ63GyroMotionWire small_history[2048];
     assert(g_master_on && g_ready && g_gate);
     ++g_alloc_calls;
-    if (bytes == sizeof(history_rows)) return g_alloc_ok > 1 ? history_rows : NULL;
-    if (bytes == sizeof(results)) return g_alloc_ok > 2 ? results : NULL;
+    if (bytes == sizeof(history_rows)) return g_alloc_ok > 1 && !compact_motion ? history_rows : NULL;
+    if (bytes == sizeof(small_history)) return g_alloc_ok > 1 && compact_motion ? small_history : NULL;
+    if (bytes == sizeof(results)) return g_alloc_ok > 2 && !compact_results ? results : NULL;
+    if (bytes == sizeof(small_results)) return g_alloc_ok > 2 && compact_results ? small_results : NULL;
     assert(bytes == sizeof(store));
     return g_alloc_ok ? store : NULL;
 }
@@ -213,7 +217,12 @@ static void start_recorder(void) {
     assert(fx_z63_recording_phase() == FX_Z63_RECORDING_ACTIVE);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    compact_motion = argc == 2 && !strcmp(argv[1], "compact");
+    compact_results = argc == 2;
+    /* Full raw allocation failed once. A later raw-only attach rejects both
+     * optional sizes. Only the successful allocations survive reattach. */
+    int history_allocs = 5 + compact_motion;
     FxServiceReply a;
     FxPlatformOwner no_cap = {.owner = 1u, .generation = 1u, .capabilities = 0u};
     FxPlatformOwner own = {.owner = 2u, .generation = 1u, .capabilities = FX_SDK_BINDING};
@@ -269,7 +278,7 @@ int main(void) {
     g_alloc_ok = 2; /* history available and post-call routes absent */
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_OK);
     fx_z63_gyro_debug_snapshot(snap);
-    assert(snap[0] && snap[1] && snap[2] && snap[3] && g_alloc_calls == 4);
+    assert(snap[0] && snap[1] && snap[2] && snap[3] && g_alloc_calls == history_allocs);
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 12u, 0, 0) == FX_BUSY);
     assert(call_gyro(&own, 99u, FX_Z63_GYRO_STATUS, 0, 0u, &a) == FX_STALE);
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 12u, 0, 0) == FX_OK);
@@ -335,6 +344,9 @@ int main(void) {
     g_ticks = 24000000ULL;
     assert(fxi_gyro_stream_try());
     put_sample(0, 0, 0); /* lock collision before the first valid sample */
+    /* With history alone a contended result callback must not advertise
+     * a lost result on v1. The portable writer rejects that combination. */
+    fx_z63_gyro_result_hook(1, g_evr_base, NULL, 0, fxi_gyro_clip, 11u);
     fxi_gyro_stream_give();
     put_sample(10, -20, 30);
     put_sample(90, 90, 90); /* duplicate timestamp */
@@ -640,7 +652,8 @@ int main(void) {
     }
     fx_z63_recording_stopped();
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_TIMING, 0, 0u, &a) == FX_OK);
-    assert(a.value[2] == 4095u && a.value[3] == 4u);
+    assert(a.value[2] == (compact_motion ? 2047u : 4095u));
+    assert(a.value[2] + a.value[3] == 4099u);
     memcpy(&timing, a.data, sizeof(timing));
     FxZ63GyroClipRequest req5 = {timing.id, 8u};
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_MOTION, &req5, sizeof(req5), &a) == FX_OK);
@@ -827,7 +840,7 @@ int main(void) {
     assert(call_gyro(&own, 12u, FX_Z63_GYRO_CLIP_GET, 0, 0u, &a) == FX_OK && !a.bytes);
     g_ready = 0;
     assert(call_gyro(&own, 12u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) != FX_OK);
-    assert(g_open_calls == 3 && g_alloc_calls == 4);
+    assert(g_open_calls == 3 && g_alloc_calls == history_allocs);
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 12u, 0, 0) == FX_OK);
     g_ready = 1;
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 13u, 0, 0) == FX_OK);
@@ -863,7 +876,7 @@ int main(void) {
     g_alloc_ok = 3;
     g_result_word = 0x94000010u;
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 14u, 0, 0) == FX_OK);
-    assert(g_alloc_calls == 5);
+    assert(g_alloc_calls == 6 + compact_results);
     for (unsigned pass = 0; pass < 2; ++pass) {
         start_recorder();
         ++g_ticks;
@@ -882,8 +895,9 @@ int main(void) {
         fx_z63_recording_stopped();
         ++g_ticks;
         assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_TIMING, 0, 0u, &a) == FX_OK);
-        assert(a.value[1] == 2u && (a.value[2] >> 32) == (pass ? 2u : 1023u));
-        assert((uint32_t)a.value[2] == 1u && (a.value[3] >> 32) == (pass ? 1u : 3u));
+        uint32_t kept = pass ? 2u : (compact_results ? 511u : 1023u);
+        assert(a.value[1] == 2u && (a.value[2] >> 32) == kept);
+        assert((uint32_t)a.value[2] == 1u && (a.value[3] >> 32) + kept == (pass ? 3u : 1026u));
         memcpy(&timing, a.data, sizeof(timing));
         FxZ63GyroClipRequest events = {timing.id, 5u};
         assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_RESULTS, &events, sizeof(events), &a) == FX_ARGUMENT);
@@ -1076,9 +1090,11 @@ class GyroModuleServiceTests(unittest.TestCase):
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
-            run = subprocess.run([str(exe)], capture_output=True, text=True)
-            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
-            self.assertIn('PASS', run.stdout)
+            for profile in ([], ['small-results'], ['compact']):
+                with self.subTest(profile=profile):
+                    run = subprocess.run([str(exe), *profile], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
+                    self.assertIn('PASS', run.stdout)
 
 
 if __name__ == '__main__':

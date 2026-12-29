@@ -13,11 +13,24 @@
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 #define FX_Z63_GYRO_RING_CAP 65536u
+#define GYRO_MOTION_CAP 16384u
+#define GYRO_RESULT_CAP 8192u
 #else
 #define FX_Z63_GYRO_RING_CAP 4096u
+#define GYRO_MOTION_CAP 4096u
+#define GYRO_RESULT_CAP 1024u
 #endif
 
-#define GYRO_RESULT_CAP (FX_Z63_GYRO_RING_CAP / 4u)
+/* Keep the raw FIFO intact when a contiguous optional allocation fails.
+ * The host fixture uses smaller full queues and scales the result fallback. */
+#define GYRO_SMALL_MOTION 2048u
+#define GYRO_SMALL_RESULTS (GYRO_RESULT_CAP > 1024u ? 1024u : 512u)
+#define GYRO_POWER_OF_TWO(n) ((n) != 0u && !((n) & ((n) - 1u)))
+_Static_assert(GYRO_POWER_OF_TWO(FX_Z63_GYRO_RING_CAP) && GYRO_POWER_OF_TWO(GYRO_MOTION_CAP) &&
+               GYRO_POWER_OF_TWO(GYRO_RESULT_CAP) &&
+               GYRO_POWER_OF_TWO(GYRO_SMALL_MOTION) && GYRO_POWER_OF_TWO(GYRO_SMALL_RESULTS),
+               "gyro queue masks");
+#undef GYRO_POWER_OF_TWO
 #define GYRO_OPEN_FD_NONE     FX_Z63_GYRO_HANDLE_ANY
 #define GYRO_CLIPS            8u
 #define GYRO_CLIP_HAS_PATH    1u
@@ -42,7 +55,9 @@ typedef struct {
     uint32_t motion_head, motion_tail;
     uint64_t last_history;
     FxZ63GyroResultWire *results;
-    uint32_t result_head, result_tail, result_enabled;
+    uint32_t result_head, result_tail;
+    _Atomic uint32_t result_enabled;
+    uint32_t motion_mask, result_mask; /* allocated slots minus one, zero if absent */
 } FxZ63GyroRing;
 
 typedef struct {

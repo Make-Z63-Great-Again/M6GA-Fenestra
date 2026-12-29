@@ -221,10 +221,9 @@ static FxResult op_clip_samples_or_release(uint32_t command, const FxServiceRequ
         if (csv.path[0] || raw.path[0]) return FX_STATE;
         while (fxi_gyro_ring_pop_clip(&fxi_gyro.ring, id, &sample)) {}
         GyroClipSlot *slot = &fxi_gyro_clips[id % GYRO_CLIPS];
-        fxi_gyro.ring.motion_tail = (fxi_gyro.ring.motion_tail + slot->motion_rows -
-                                      slot->motion_read) % FX_Z63_GYRO_RING_CAP;
-        fxi_gyro.ring.result_tail = (fxi_gyro.ring.result_tail + slot->result_rows -
-                                      slot->result_read) % GYRO_RESULT_CAP;
+        FxZ63GyroRing *ring = &fxi_gyro.ring;
+        ring->motion_tail = (ring->motion_tail + slot->motion_rows - slot->motion_read) & ring->motion_mask;
+        ring->result_tail = (ring->result_tail + slot->result_rows - slot->result_read) & ring->result_mask;
         fxi_gyro_clip_clear(id);
         uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
         atomic_store_explicit(&fxi_gyro_clip_oldest, (id + 1u) & GYRO_CLIP_MASK,
@@ -239,7 +238,7 @@ static FxResult op_clip_samples_or_release(uint32_t command, const FxServiceRequ
         if (results ? !ring->result_enabled : !ring->motion) return FX_CAPABILITY;
         const uint32_t stride = results ? sizeof(*ring->results) : sizeof(*ring->motion);
         const uint32_t limit = results ? FX_Z63_GYRO_MAX_RESULTS : FX_Z63_GYRO_MAX_MOTION_SAMPLES;
-        const uint32_t cap = results ? GYRO_RESULT_CAP : FX_Z63_GYRO_RING_CAP;
+        const uint32_t mask = results ? ring->result_mask : ring->motion_mask;
         const uint8_t *data = results ? (const uint8_t *)ring->results : (const uint8_t *)ring->motion;
         const uint32_t rows = results ? slot->result_rows : slot->motion_rows;
         uint32_t *cursor = results ? &slot->result_read : &slot->motion_read;
@@ -248,10 +247,11 @@ static FxResult op_clip_samples_or_release(uint32_t command, const FxServiceRequ
             return FX_ARGUMENT;
         count = rows - *cursor;
         if (count > wanted.max_samples) count = wanted.max_samples;
-        uint32_t first = count < cap - *tail ? count : cap - *tail;
+        uint32_t contiguous = mask + 1u - *tail;
+        uint32_t first = count < contiguous ? count : contiguous;
         memcpy(reply->data, data + *tail * stride, first * stride);
         if (count > first) memcpy(reply->data + first * stride, data, (count - first) * stride);
-        *tail = (*tail + count) % cap;
+        *tail = (*tail + count) & mask;
         *cursor += count;
         reply->value[0] = count;
         reply->bytes = count * stride;

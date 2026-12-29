@@ -339,11 +339,19 @@ before any reads. Always release a clip, including after a partial read.
   and have independent cursors. A successful zero count ends each section.
   Lock misses and queue losses are tracked separately from raw sample loss.
   Operation 13 discards unread rows on all cursors.
-- The Port keeps its allocations for reuse. A 65,536-entry raw ring takes
-  1.5 MiB, a history ring of the same capacity takes 6 MiB, and 16,384 result
-  slots take 2.75 MiB. Each queue reserves one slot. Failure to allocate an
-  optional queue leaves the earlier format usable. The total 10.25 MiB and
-  the duration of post-recording export need on-device validation.
+- The Port retains the queues for reuse. Pool 0 is shared with the stock
+  movie path. Check its 2 MiB total and 1 MiB contiguous reserve before
+  and after allocating a queue. An unknown budget admits no allocation.
+  Keep 65,536 raw slots (1.5 MiB), up to 16,384 history slots (1.5 MiB)
+  and up to 8,192 result slots (1.375 MiB). Each queue reserves one slot.
+  If full history cannot fit, try 2,048 slots (192 KiB) and, when available,
+  1,024 results (176 KiB). Full history can also use 1,024 results.
+  Missing results leave history v1 available, without counting unobserved
+  callbacks as lost results. Missing history leaves the full raw queue.
+  Always check both overflow counts, even with complete raw samples.
+  The raw header measures EVR observations, including repeated publications.
+  Use history flags and timestamps to identify fresh observations.
+  Actual memory pressure and post-recording latency need on-device validation.
 - The portable module uses the raw temporary slot for .gvt to .gvr first.
   It commits each completed file independently. It can continue with .grt
   and .tmp once ownership of .gvt has been released. An unsuccessful media

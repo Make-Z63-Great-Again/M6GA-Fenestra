@@ -116,6 +116,41 @@ static void motion_context(FxZ63GyroMotionWire *row, uint64_t obj, uint32_t mode
     row->flags |= GYRO_M_AUX;
 }
 
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+#include "core/module_memory.h"
+/* The stock movie path allocates from the same pool. Protect the Port's
+ * existing free-space margins and recheck after a concurrent allocation.
+ * Only a new, unpublished buffer may be returned to the allocator. */
+extern void *fx_port_allocate(uint32_t bytes);
+extern void fx_port_release(void *memory);
+static void *stock_pool_alloc(uint32_t bytes)
+{
+    uint32_t left, largest;
+    module_memory_pool(&left, &largest);
+    if (left < PORT_MEMORY_RESERVE + bytes + 32u ||
+        largest < PORT_MEMORY_RESERVE_PIECE + bytes + 32u) return NULL;
+    void *p = fx_port_allocate(bytes);
+    if (!p) return NULL;
+    module_memory_pool(&left, &largest);
+    if (left >= PORT_MEMORY_RESERVE && largest >= PORT_MEMORY_RESERVE_PIECE) return p;
+    fx_port_release(p);
+    return NULL;
+}
+#endif
+
+/* One bounded retry on attach only. Buffers and their masks are retained
+ * across leases. No allocations or size changes on the capture path. */
+static void *optional_fifo(uint32_t slots, uint32_t small, uint32_t stride, uint32_t *mask)
+{
+    void *p = stock_pool_alloc(slots * stride);
+    if (!p && slots > small) {
+        slots = small;
+        p = stock_pool_alloc(slots * stride);
+    }
+    *mask = p ? slots - 1u : 0u;
+    return p;
+}
+
 /* Stream lock held. Publish a complete group or account for the whole loss.
  * A separate FIFO keeps legacy reads and the new history cursor independent. */
 static void capture_motion(GyroClipSlot *slot, const FxZ63GyroSample *sample,
@@ -173,8 +208,7 @@ static void capture_motion(GyroClipSlot *slot, const FxZ63GyroSample *sample,
         slot->motion_stamp = ring->last_history = history[0].stamp;
     }
     unsigned need = n ? n : 1u;
-    unsigned free_rows = (ring->motion_tail + FX_Z63_GYRO_RING_CAP - 1u -
-                          ring->motion_head) % FX_Z63_GYRO_RING_CAP;
+    unsigned free_rows = (ring->motion_tail - 1u - ring->motion_head) & ring->motion_mask;
     if (need > free_rows) {
         slot->motion_lost += need;
         return;
@@ -200,7 +234,7 @@ static void capture_motion(GyroClipSlot *slot, const FxZ63GyroSample *sample,
                 dest->flags |= GYRO_M_GAP;
             previous = h->stamp;
         }
-        ring->motion_head = (ring->motion_head + 1u) % FX_Z63_GYRO_RING_CAP;
+        ring->motion_head = (ring->motion_head + 1u) & ring->motion_mask;
         ++slot->motion_rows;
     }
 }

@@ -69,7 +69,10 @@ static void result_eis(FxZ63GyroResultWire *row, uint64_t source, const uint8_t 
 void fx_z63_gyro_result_hook(uint32_t kind, uint64_t source, const uint8_t *output,
                              uint64_t alternate, uint32_t entry_clip, uint64_t entry_lease)
 {
-    if (!stream_active() || !entry_lease || kind < 1u || kind > 3u ||
+    /* A history-only lease cannot lose results. Counting a lock miss here
+     * would advertise an invalid v1 result count and suppress the GVR. */
+    if (!atomic_load_explicit(&fxi_gyro.ring.result_enabled, memory_order_acquire) ||
+        !stream_active() || !entry_lease || kind < 1u || kind > 3u ||
         entry_lease != atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire)) return;
     FxZ63RecordingSnapshot take = fxi_gyro_movie_snapshot();
     if (take.phase != 2u) return;
@@ -86,7 +89,7 @@ void fx_z63_gyro_result_hook(uint32_t kind, uint64_t source, const uint8_t *outp
     if (fxi_gyro_clip_id(word) != fxi_gyro_clip_id(entry_clip) ||
         (word & GYRO_CLIP_SKIP) || !(word & (GYRO_CLIP_HAS_PATH | GYRO_CLIP_HAS_SAMPLES))) goto done;
     GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(word) % GYRO_CLIPS];
-    uint32_t next = (ring->result_head + 1u) % GYRO_RESULT_CAP;
+    uint32_t next = (ring->result_head + 1u) & ring->result_mask;
     uint64_t ticks = fw_ticks();
     if (!output || next == ring->result_tail || ticks == UINT64_MAX) {
         if (slot->result_lost != UINT32_MAX) ++slot->result_lost;
