@@ -481,6 +481,21 @@ static void test_photo_queues(void) {
     r.flags |= FX_Z63_PT_R_RAW_UNCROPPED;
     assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_OK);
     assert(JPEG()==1u && rb_desc_ptr!=d && !memcmp(&primary[6],&src,sizeof(src)));
+    /* OFF and ON can both precede the next worker poll. Retire the old crop once. */
+    g_gate = 0;
+    fx_z63_photo_tools_sdr_revoke();
+    g_gate = 1;
+    assert(!fx_z63_pt_state.raw_uncropped && JPEG()==1u && rb_desc_ptr==d);
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,&cfg,sizeof(cfg),&rep)==FX_CAPABILITY);
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_CAPABILITY);
+    for (int fresh = 0; fresh < 2; ++fresh) {
+        assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_STATUS,0,0,&rep)==FX_OK);
+        memcpy(&status,rep.data,sizeof(status));
+        assert(!!(status.flags & FX_Z63_PT_F_ADMITTED) == fresh);
+    }
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,&cfg,sizeof(cfg),&rep)==FX_OK);
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_OK);
+    assert(JPEG()==1u && rb_desc_ptr!=d);
     ctx[0x26c/4]=1u; assert(JPEG()==1u && rb_desc_ptr==d); ctx[0x26c/4]=0u;
     g_effective_area=1u; assert(JPEG()==1u && rb_desc_ptr==d);
     assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_CAPABILITY);
@@ -1311,7 +1326,7 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                         self.assertIn('fx_z63_photo_tools_routeb_' + op, calls)
 
     def test_host_services_and_compat_guards(self) -> None:
-        from tests.test_z63_milestone2_host import STUB_PROFILE
+        from tests.test_z63_milestone2_host import STUB_PROFILE, host_weak_flags
         cc = _tool('clang', CLANG_FALLBACK)
         if not cc:
             self.skipTest('clang not installed')
@@ -1322,7 +1337,7 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
             exe = Path(tmp) / ('harness.exe' if os.name == 'nt' else 'harness')
             cmd = [
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', f'-I{tmp}', '-DFX_CARD_PORT_INPUTS=1', '-DFX_Z63_ROUTE_B_PRODUCTION=1',
-                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                *host_weak_flags(cc),
                 *(f'-I{p}' for p in MS_INCLUDES),
                 f'-I{ROOT / "src/platform/common"}',
                 str(src),

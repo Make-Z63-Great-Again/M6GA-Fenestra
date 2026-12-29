@@ -1,4 +1,8 @@
 #include "port_worker.h"
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+#include "port_hal.h"
+#include "port_media.h"
+#endif
 #include "../../internal/native_resources_internal.h"
 #include "fenestra_memory.h"
 #include "fenestra_platform.h"
@@ -253,7 +257,14 @@ static void run(void *context) {
             else park(w,loop_ticket,fx_native_scene_needs_poll(owner)?1u:UINT32_MAX);
             continue;
         }
-        if(atomic_load_explicit(&w->shutdown,memory_order_acquire)){
+        uint32_t stop=atomic_load_explicit(&w->shutdown,memory_order_acquire);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+        if(stop==1u && atomic_load(&w->phase)==FX_PORT_WORKER_ACTIVE && !fx_port_media_removed()) {
+            const FxPortFeatureHooks *hooks=fx_port_hal()->features;
+            if(hooks && hooks->defer_worker_stop && hooks->defer_worker_stop(owner))stop=0u;
+        }
+#endif
+        if(stop){
             worker_step_shutdown(w,owner);
             if(atomic_load_explicit(&w->phase,memory_order_acquire)==FX_PORT_WORKER_LOADING){
                 platform=&((FxPortServices *)w->service.backend.context)->platform;

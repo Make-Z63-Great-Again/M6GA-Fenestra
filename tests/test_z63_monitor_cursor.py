@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.test_z63_menu_paging import GUI_STUBS, ROOT, STUB_PROFILE
+from tests.test_z63_menu_paging import GUI_STUBS, ROOT, STUB_PROFILE, host_weak_flags
 
 DRIVER = r'''
 #define main paging_main
@@ -64,7 +64,7 @@ class MonitorCursorTest(unittest.TestCase):
             (t / 'platform_port_profile.h').write_text(STUB_PROFILE + GUI_STUBS, encoding='utf-8')
             (t / 'cursor.c').write_text(DRIVER, encoding='utf-8')
             exe = t / 'cursor.exe'
-            subprocess.run(['clang', '-std=c11', '-O1', '-D_CRT_SECURE_NO_WARNINGS',
+            subprocess.run(['clang', '-std=c11', '-O1', *host_weak_flags('clang'),
                             *[f'-I{i}' for i in (t, ROOT, ROOT / 'include', z.parent / 'common')],
                             t / 'cursor.c', ROOT / 'src/memory.c', ROOT / 'src/native_menu.c',
                             z / 'native_menus/native_page_override.c', z / 'native_menus/menu2_projection.c',

@@ -482,7 +482,8 @@ void fx_port_menu_text(int32_t language, int32_t id, const uint16_t **text, uint
     }
     if ((uint32_t)language >= FX_PORT_LANGUAGES) language = 0;
     int32_t count = *(volatile int32_t *)(uintptr_t)FX_PORT_TEXT_COUNT_ADDR;
-    uint32_t index = (count > 0 && (uint32_t)id < (uint32_t)count) ? (uint32_t)id : 0u;
+    /* The runtime limit can exceed the stock table while Setup is being attached. */
+    uint32_t index = ((uint32_t)id < FX_PORT_TEXT_BASE && id < count) ? (uint32_t)id : 0u;
     const uint32_t *offsets = ((const uint32_t *const *)(uintptr_t)(*(volatile uintptr_t *)(uintptr_t)FX_PORT_TEXT_OFFSETS_ROOT))[language];
     const uint8_t *pool = ((const uint8_t *const *)(uintptr_t)(*(volatile uintptr_t *)(uintptr_t)FX_PORT_TEXT_POOL_ROOT))[language];
     if (!offsets || !pool) { static const uint16_t empty[] = u""; *text = empty; *bytes = 0u; return; }

@@ -295,6 +295,7 @@ typedef struct FxZ63FeatureState {
     _Atomic uintptr_t pixel_origin;
     _Atomic uint32_t pixel_timeout, pixel_stopping;
     uint32_t debug_attempt;
+    _Atomic uint32_t pixel_result;
     uint64_t debug_session;
     uint64_t scene_slots, scene_attempted, stopping_slots, isolated_slots;
     uint64_t idle_since[2];
@@ -330,6 +331,11 @@ typedef FxResult (*FxZ63DemandStart)(FxPortState *, uint32_t, uint32_t, FxDemand
 void fx_z63_demand_tick(FxPortState *s, FxZ63DemandStart start);
 void fx_z63_demand_loader_tick(FxPortState *s, FxZ63FeatureState *fs);
 void fx_z63_demand_shutdown(FxPortState *s, FxZ63FeatureState *fs);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+int fx_z63_app_ready(void);
+void fx_z63_set_loader_exited(uint32_t v);
+void fx_card_port_cancel_shutdown(void);
+#endif
 void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs);
 
 /* Accessor helper */
@@ -523,6 +529,7 @@ extern FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxN
                                                FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                                                const FxServiceRequest *q, FxServiceReply *a);
 extern void fx_z63_module_services_stop_all(void);
+extern int fx_photo_defer_stop(FxPlatformOwner *owner);
 extern void fx_z63_module_services_tick(void);
 
 #endif

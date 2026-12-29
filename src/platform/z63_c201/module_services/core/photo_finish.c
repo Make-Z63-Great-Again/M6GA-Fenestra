@@ -16,6 +16,8 @@ enum { SEATS = 8u, SHOTS = 16u, HANDLED = 8u,
 enum { FREE, READY, OFFERED, TAKEN, FINISHED };
 typedef struct {
     _Atomic uint64_t token;
+    _Atomic(FxPlatformOwner *) owner;
+    _Atomic uint32_t writing, stopping, offered_ms;
     _Atomic uint32_t phase, copying, report;   /* report: number of a refused picture not told yet, 0 none */
     _Atomic uint32_t order, limit, age, lease, changed;
     FxPhotoPicture picture, refused;
@@ -40,12 +42,14 @@ static Seat *seat_of(uint64_t token)
     for (uint32_t i = 0u; i < SEATS; ++i) if (atomic_load(&seats[i].token) == token) return &seats[i];
     return 0;
 }
-static FxResult sit(uint64_t token)
+static FxResult sit(FxPlatformOwner *owner, uint64_t token)
 {
     if (seat_of(token)) return FX_OK;
     for (uint32_t i = 0u; i < SEATS; ++i) {
         uint64_t none = 0u;
         if (atomic_load(&seats[i].copying) || !atomic_compare_exchange_strong(&seats[i].token, &none, token)) continue;
+        atomic_store(&seats[i].stopping, 0u);
+        atomic_store(&seats[i].owner, owner);
         atomic_store(&seats[i].report, 0u);
         return FX_OK;
     }
@@ -56,7 +60,24 @@ static void leave(uint64_t token)
     Seat *s = seat_of(token);
     if (!s) return;
     atomic_store(&s->phase, FREE);
+    atomic_store(&s->owner, 0);
     atomic_store(&s->token, 0u);
+}
+
+/* The same worker checks STOP between calls. Only finish an already modified lease. */
+int fx_photo_defer_stop(FxPlatformOwner *owner)
+{
+    if (!owner) return 0;
+    int pending = 0;
+    for (uint32_t i = 0u; i < SEATS; ++i) {
+        Seat *s = &seats[i];
+        if (atomic_load(&s->owner) != owner) continue;
+        atomic_store(&s->stopping, 1u);
+        if (atomic_load(&s->phase) != TAKEN || !atomic_load(&s->writing)) continue;
+        if (clock_ms() - atomic_load(&s->offered_ms) < atomic_load(&s->limit)) pending = 1;
+        else atomic_store(&s->writing, 0u);
+    }
+    return pending;
 }
 
 static FxResult enlist(Seat *s, const FxServiceRequest *q, FxServiceReply *a)
@@ -112,7 +133,11 @@ static FxResult copy_rows(Seat *s, FxPlatformOwner *owner, const FxPhotoRows *r,
     const uint64_t plane[2] = {r->y, r->c};
     for (uint32_t p = 0u; p < 2u; ++p)
         if (plane[p] && fx_platform_module_range(owner, plane[p], (uint32_t)bytes, !to_picture) != FX_OK) return FX_BOUNDS;
-    if (to_picture) now.written = 1u;
+    if (to_picture) {
+        if (atomic_load(&s->stopping) && !atomic_load(&s->writing)) return FX_INTERRUPTED;
+        atomic_store(&s->writing, 1u);
+        now.written = 1u;
+    }
     for (uint32_t p = 0u; p < 2u; ++p) {
         if (!plane[p]) continue;
         const uint64_t step = p ? now.c_stride : now.y_stride;
@@ -136,7 +161,7 @@ static FxResult rows(Seat *s, FxPlatformOwner *owner, const FxServiceRequest *q,
 
 FxResult fx_photo_finish(uint32_t op, FxPlatformOwner *owner, uint64_t token, const FxServiceRequest *q, FxServiceReply *a)
 {
-    if (op == FX_RESOURCE_ATTACH) return sit(token);
+    if (op == FX_RESOURCE_ATTACH) return sit(owner, token);
     if (op != FX_RESOURCE_CALL) { leave(token); return FX_OK; }
     Seat *s = seat_of(token);
     if (!s) return FX_STALE;
@@ -214,13 +239,16 @@ static uint32_t turn(Seat *s, const FxPhotoPicture *p)
 {
     uint32_t phase = READY, changed = 0u;
     if (atomic_load(&s->phase) != READY) return 0u;
+    atomic_store(&s->writing, 0u);
+    if (atomic_load(&s->stopping)) return 0u;
     s->picture = *p;
     do s->picture.lease = atomic_fetch_add(&leases, 1u) + 1u; while (!s->picture.lease);
     atomic_store(&s->changed, 0u);
     atomic_store(&s->report, 0u);
     atomic_store(&s->lease, s->picture.lease);
-    if (!atomic_compare_exchange_strong(&s->phase, &phase, OFFERED)) return 0u;
     const uint32_t from = clock_ms(), limit = atomic_load(&s->limit);
+    atomic_store(&s->offered_ms, from);
+    if (!atomic_compare_exchange_strong(&s->phase, &phase, OFFERED)) return 0u;
     for (;;) {
         phase = atomic_load(&s->phase);
         if (phase == FINISHED) {

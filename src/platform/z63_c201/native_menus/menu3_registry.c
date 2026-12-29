@@ -244,7 +244,10 @@ static FxResult op_set_val(uint64_t token, const FxServiceRequest *q) {
                 }
             }
             sl->active = (uint32_t)sv.value;
-            if (changed) fxi_m3_tab.dirty = 1u;
+            /* The native R3D pick preselects the row before the plugin confirms the parent badge. */
+            if (changed || (sl->group == Z63_VN_MENU_GROUP && sl->page_id == Z63_VN_PAGE_FILE &&
+                            sl->key0 == Z63_VN_M3_GROUP_SINGLE && sl->key1 == Z63_VN_FILE_SINGLE_ID))
+                fxi_m3_tab.dirty = 1u;
         } else if (sl->kind == FX_Z63_MENU3_VALUE_SLIDER) {
             int32_t v = sv.value < sl->min_val ? sl->min_val : (sv.value > sl->max_val ? sl->max_val : sv.value);
             if (sl->value != v) {

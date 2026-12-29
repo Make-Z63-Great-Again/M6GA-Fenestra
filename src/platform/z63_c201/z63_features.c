@@ -455,7 +455,6 @@ static void z63_on_loader_tick(FxPortState *s) {
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
 /* Flush on the loader before a slow STOP can consume the entire I/O window. */
 static void save_shutdown_switches(FxPortState *s, uint32_t ep) {
-    extern int fx_z63_app_ready(void);
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (fs && atomic_load(&fs->gate.booted) && atomic_load(&fs->gate.dirty) &&
         !fx_port_media_removed() && fx_z63_app_ready() && fx_card_port_card_mounted() &&
@@ -481,8 +480,6 @@ static void z63_on_shutdown_stop(FxPortState *s) {
 
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
 int fx_z63_resume(void) {
-    extern void fx_card_port_cancel_shutdown(void);
-    extern void fx_z63_set_loader_exited(uint32_t);
     FxPortState *s = fx_port_state();
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || !fx_card_port_card_mounted() || s->warm_count >= UINT32_MAX - 1u) return 0;
@@ -516,6 +513,7 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .row_value = fx_z63_row_value,
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     .on_shutdown_begin = save_shutdown_switches,
+    .defer_worker_stop = fx_photo_defer_stop,
 #endif
     .on_shutdown_stop = z63_on_shutdown_stop,
     .on_loader_ready = z63_on_loader_ready,

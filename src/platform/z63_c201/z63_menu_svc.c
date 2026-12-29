@@ -11,7 +11,7 @@
 static Z63DynamicPage *retouch_page(FxZ63FeatureState *fs) {
     for (unsigned i = 0; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
         Z63DynamicPage *d = fs->projection.dynamic[i];
-        if (d && d->projected.page.identity == Z63_RETOUCH_ID) return d;
+        if (d && z63_pixel_retouch(d->projected.page.identity)) return d;
     }
     return 0;
 }
@@ -90,6 +90,7 @@ void fx_z63_menu_svc_free(FxZ63FeatureState *fs) {
     for (uint32_t i = 0u; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
         struct Z63DynamicPage *page = atomic_exchange(&fs->projection.dynamic[i], 0);
         if (page && page->pixel_labels) fx_port_release(page->pixel_labels);
+        if (page && page->pixel_i_events) fx_port_release(page->pixel_i_events);
         if (page) fx_port_release(page);
     }
 }
@@ -114,9 +115,9 @@ void fx_z63_menu2_push_event(FxZ63Menu2Slot *slot, uint32_t event, uint32_t valu
     menu2_unlock(&fs->menu2);
 }
 
-static void insert_sorted(FxZ63Menu2Slot *sl, FxZ63Menu2Slot **out, uint32_t *n, uint32_t cap) {
+static void insert_sorted(FxZ63Menu2State *m, FxZ63Menu2Slot *sl, FxZ63Menu2Slot **out, uint32_t *n, uint32_t cap) {
     uint32_t pos = *n;
-    while (pos > 0u && (int32_t)sl->order < (int32_t)out[pos - 1u]->order) {
+    while (pos && menu2_before(m, sl, out[pos - 1u])) {
         if (pos < cap) out[pos] = out[pos - 1u];
         --pos;
     }
@@ -154,7 +155,7 @@ uint32_t fx_z63_menu2_collect_locked(FxZ63Menu2State *m, uint32_t place, FxZ63Me
         FxZ63Menu2Slot *sl = &m->slots[m->by_place[i]];
         if (sl->place != place) break;
         /* The stock SDR row owns this slot. Never append a fallback third row. */
-        if (sl->in_use && sl->visible && !fx_z63_menu2_sdr_choice(sl)) insert_sorted(sl, out, &n, cap);
+        if (sl->in_use && sl->visible && !fx_z63_menu2_sdr_choice(sl)) insert_sorted(m, sl, out, &n, cap);
     }
     return n;
 }
@@ -178,7 +179,7 @@ uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
     for (uint32_t i = place_start(m, FX_Z63_MENU_PLACE_OWN_PAGE); i < m->place_count; ++i) {
         FxZ63Menu2Slot *sl = &m->slots[m->by_place[i]];
         if (sl->place != FX_Z63_MENU_PLACE_OWN_PAGE) break;
-        if (sl->in_use && sl->visible && sl->owner == owner) insert_sorted(sl, out, &n, cap);
+        if (sl->in_use && sl->visible && sl->owner == owner) insert_sorted(m, sl, out, &n, cap);
     }
     menu2_unlock(&fs->menu2);
     return n;
@@ -200,19 +201,7 @@ uint32_t fx_z63_menu2_gate_code(FxZ63FeatureState *fs, const char *id) {
 
 /* Registration order is transient. A row must never alias a persisted switch. */
 int fx_z63_menu2_gate(FxZ63FeatureState *fs, uint32_t code, const int *set) {
-    uint32_t i = code - Z63_MENU2_GATE_BASE;
-    if (i >= Z63_MENU2_SLOTS || i == Z63_GATE_NRAW_OPENGATE_INDEX) return Z63_GATE_ERR_NOT_FOUND;
-    FxZ63Menu2State *m = &fs->menu2;
-    if (!menu2_lock(m, 200u)) return Z63_GATE_ERR_STATE;
-    uint64_t bit = UINT64_C(1) << (i & 63u);
-    int result = Z63_GATE_ERR_NOT_FOUND;
-    if (m->gate_used[i >> 6] & bit) {
-        uint64_t *word = &m->gate_live[i >> 6];
-        if (set) *word = *set ? (*word | bit) : (*word & ~bit);
-        result = (*word & bit) != 0u;
-    }
-    menu2_unlock(m);
-    return result;
+    return menu2_gate_for_owner(fs, code, set, 0);
 }
 
 int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs) {

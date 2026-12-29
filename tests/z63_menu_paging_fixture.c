@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "src/platform/z63_c201/z63_features.h"
+#include "src/platform/z63_c201/z63_gate_record.h"
 #include "src/platform/common/port_bootpkg.h"
 #include "src/platform/z63_c201/native_menus/native_page_override.h"
 #include "src/platform/z63_c201/native_menus/menu2_projection.h"
@@ -317,12 +318,13 @@ static void prepare_page(FxNativePage *page, uintptr_t content) {
     assert(page->content == content);
 }
 
-static uint32_t invoke_select(FxNativePage *page, uint32_t row) {
+static uint32_t select_scrolled(FxNativePage *page, uint32_t row, uint16_t first) {
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
     assert(row < d->count);
     assert(page->identity);
-    page->selected = (uint16_t)row;
-    page->tail = 0u;
+    assert(first <= row);
+    page->selected = (uint16_t)(row - first);
+    page->tail = first;
     g_current = page;
     const FxNativeEvent *handler = (const FxNativeEvent *)((const uintptr_t *)d->events)[row];
     assert((handler->event & 65535u) == 1u);
@@ -331,6 +333,10 @@ static uint32_t invoke_select(FxNativePage *page, uint32_t row) {
     if (handler->condition && !((uint32_t (*)(void *))handler->condition)(0)) return 0u;
     assert(handler->callback != 0u);
     return ((uint32_t (*)(void *))handler->callback)(0);
+}
+
+static uint32_t invoke_select(FxNativePage *page, uint32_t row) {
+    return select_scrolled(page, row, 0u);
 }
 
 static void save_builtins(const FxNativePage *page, FxNativeRow out[SYSTEM_BUILTINS]) {
@@ -806,21 +812,26 @@ static void test_rebind_subpage_and_list(void) {
     assert(own_title() == Z63_TEXT_EMPTY);
 }
 
-static uint32_t register_row(const char *id, uint32_t place, uint32_t options) {
+static uint32_t register_for(const char *id, uint32_t place, uint32_t options,
+                             uint32_t owner_id, uint64_t token) {
     FxZ63Menu2Row row = {.size = sizeof(row), .version = FX_Z63_MENU2_VERSION, .place = place,
         .control = options ? FX_Z63_MENU2_CONTROL_CHOICE : FX_Z63_MENU2_CONTROL_TOGGLE,
         .option_count = options, .enabled = 1u, .visible = 1u};
     strcpy(row.id, id);
     for (uint32_t i = 0u; i < options; ++i) row.options[i][0] = (uint16_t)('0' + i);
     row.help_zh[0] = 'H';
-    FxPlatformOwner owner = {.owner = 7u, .generation = 3u};
+    FxPlatformOwner owner = {.owner = owner_id, .generation = 3u};
     FxServiceRequest q = {.bytes = sizeof(row)};
     FxServiceReply a = {0};
     uint64_t cookie = 1u;
     q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
     memcpy(q.data, &row, sizeof(row));
-    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner, 42u, &cookie, &q, &a) == FX_OK);
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner, token, &cookie, &q, &a) == FX_OK);
     return (uint32_t)a.value[0];
+}
+
+static uint32_t register_row(const char *id, uint32_t place, uint32_t options) {
+    return register_for(id, place, options, 7u, 42u);
 }
 
 #include "src/platform/z63_c201/module_services/ms_addrs.h"
@@ -871,6 +882,105 @@ static FxResult start_requested(FxPortState *s, uint32_t i, uint32_t ticket, FxD
     return FX_OK;
 }
 
+static void test_switch_position_on_takeover(void) {
+    setup_common();
+    FxZ63Menu2State *m = &g_fs.menu2;
+    const uint32_t place = FX_Z63_MENU_PLACE_CAT_ASSIST;
+    m->catalog_count = 8u;
+    for (unsigned i = 0; i < 8; ++i) {
+        m->slots[i].in_use = m->slots[i].enabled = m->slots[i].visible = 1u;
+        m->slots[i].place = i < 6 ? FX_Z63_MENU_PLACE_CAT_PHOTO : place;
+        m->slots[i].control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        m->slots[i].order = 100u;
+    }
+    m->boot_bits[6] = 45; m->boot_bits[7] = 46;
+    FxZ63Menu2Slot *shown[2];
+    assert(fx_z63_menu2_place_slots(&g_fs, place, shown, 2u) == 2u && shown[0] == &m->slots[6]);
+    uint32_t live = register_row("grid.gate", place, 0u) - 1u;
+    assert(fx_z63_menu2_place_slots(&g_fs, place, shown, 2u) == 2u);
+    assert(shown[0] == &m->slots[live] && shown[1] == &m->slots[7]);
+    assert(fx_z63_toggle_locked(&g_fs, (uint32_t)(shown[0] - m->slots)));
+    assert(m->slots[6].value && !m->slots[7].value && g_fs.gate.next_mask == (UINT64_C(1) << 45));
+    uint64_t cookie = 1u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, 0, 42u, &cookie, 0, 0) == FX_OK);
+    assert(fx_z63_menu2_place_slots(&g_fs, place, shown, 2u) == 2u && shown[0] == &m->slots[6]);
+}
+
+static void test_recycled_switch_row(void) {
+    setup_common();
+    FxZ63Menu2State *m = &g_fs.menu2;
+    const uint32_t place = FX_Z63_MENU_PLACE_CAT_ASSIST;
+    m->catalog_count = 2u;
+    for (uint32_t i = 0; i < 2u; ++i) {
+        put_slot(i, place, 0u, FX_Z63_MENU2_CONTROL_TOGGLE, 100, 1u);
+        m->boot_bits[i] = 45u + i;
+    }
+    g_fs.gate.catalog_mask = UINT64_C(3) << 45;
+    /* Place both switches immediately after the Previous row on page two. */
+    for (uint32_t i = 0; i < FX_NATIVE_ROWS - 2u; ++i)
+        put_slot(10u + i, place, 0u, FX_Z63_MENU2_CONTROL_STATUS, 10, 1u);
+    put_slot(50u, place, 0u, FX_Z63_MENU2_CONTROL_STATUS, 200, 1u);
+    uint32_t live = register_for("first.gate", place, 0u, 1u, 42u) - 1u;
+    int handled = 0, enabled = 1;
+    FxNativePage *page = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_CAT_ASSIST, &handled);
+    assert(handled && page);
+    prepare_page(page, 0x1234u);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(invoke_select(page, find_text_row(page, Z63_TEXT_LIST_NEXT)));
+    assert(find_text_row(page, slot_text(live)) == 1 && find_text_row(page, slot_text(1)) == 2);
+
+    /* The loader releases A and starts B before the UI consumes the dirty flag. */
+#ifdef FX_CARD_PORT_INPUTS
+    unsigned before = wakes;
+#endif
+    uint64_t cookie = 1u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, 0, 42u, &cookie, 0, 0) == FX_OK);
+    assert(register_for("second.gate", place, 0u, 2u, 43u) == live + 1u);
+    assert(m->dirty && find_text_row(page, slot_text(live)) == 1);
+    FxZ63Menu2Slot *shown[Z63_MENU2_SLOTS];
+    assert(fx_z63_menu2_place_slots(&g_fs, place, shown, Z63_MENU2_SLOTS) == FX_NATIVE_ROWS + 1u);
+    assert(shown[FX_NATIVE_ROWS - 1u] == &m->slots[live]);
+    handled = 0;
+    fx_z63_row_value(&g_port, page, Z63_ROW_M2_BASE + 1u, &enabled, &handled);
+    assert(handled && !enabled);
+    assert(!select_scrolled(page, 1u, 1u));
+    assert(!g_fs.gate.next_mask && !g_fs.gate.dirty && !g_fs.switch_pending && !m->slots[live].event_count);
+#ifdef FX_CARD_PORT_INPUTS
+    assert(wakes == before);
+#endif
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(find_text_row(page, slot_text(0)) == 1 && find_text_row(page, slot_text(live)) == 2);
+    assert(invoke_select(page, 0u) && find_text_row(page, slot_text(live)) < 0);
+    assert(invoke_select(page, find_text_row(page, Z63_TEXT_LIST_NEXT)));
+    assert(find_text_row(page, slot_text(0)) == 1 && find_text_row(page, slot_text(live)) == 2);
+    fx_z63_row_value(&g_port, page, Z63_ROW_M2_BASE + 2u, &enabled, &handled);
+    assert(handled && enabled);
+
+    /* An unrelated registration must not block clicks on valid bindings. */
+    register_row("other.gate", FX_Z63_MENU_PLACE_CAT_OTHER, 0u);
+    assert(m->dirty);
+    /* Alternate focus and double-click without draining B's event queue. */
+    const uint8_t clicks[] = {1, 2, 2, 1, 2, 1, 1, 2};
+    uint64_t expected = 0u;
+    for (uint32_t i = 0; i < sizeof(clicks); ++i) {
+        uint32_t row = clicks[i], index = row - 1u;
+        expected ^= UINT64_C(1) << (45u + index);
+        assert(select_scrolled(page, row, 1u) && fx_native_page_row_index(page) == row);
+        assert(g_fs.gate.next_mask == expected && g_fs.gate.dirty);
+        assert(atomic_exchange(&g_fs.switch_pending, 0u) == (1u << index));
+        assert(m->slots[0].value == ((expected >> 45) & 1u));
+        assert(m->slots[1].value == ((expected >> 46) & 1u) && m->slots[live].value == m->slots[1].value);
+        uint8_t raw[Z63_GATE_V7_BYTES];
+        uint64_t saved = 0u;
+        int master = 0;
+        uint32_t bytes = encode_grants(&g_fs, 1, raw);
+        assert(fx_z63_gate_record_decode(raw, bytes, &master, &saved) == Z63_GATE_OK);
+        assert(master && saved == (Z63_GATE_DEFAULT_MASK | expected));
+    }
+    assert(!expected && m->slots[live].event_count == 4u);
+    for (uint32_t i = 0; i < 4u; ++i) assert(m->slots[live].events[i].value == !(i & 1u));
+}
+
 static void test_static_switches(void) {
     setup_common();
     static const struct { const char *stem, *key; uint32_t place; } cases[] = {
@@ -917,12 +1027,12 @@ static void test_static_switches(void) {
     fx_z63_pixel_request(1);
     fx_z63_demand_tick(&g_port, start_requested);
     fx_z63_demand_tick(&g_port, start_requested);
-    assert(attempts == 2 && fx_z63_pixel_pending() == 3);
+    assert(attempts == 2 && fx_z63_pixel_pending() == 3 && g_fs.pixel_result == FX_BUDGET);
     fx_z63_pixel_request(1);
     fx_z63_demand_tick(&g_port, start_requested);
     fx_z63_pixel_request(0); fx_z63_pixel_request(1);
     fx_z63_demand_tick(&g_port, start_requested);
-    assert(attempts == 3 && g_port.deferred_slots == 8);
+    assert(attempts == 3 && g_port.deferred_slots == 8 && g_fs.pixel_result == FX_OK);
     test_session = 75; cancel_request = 1;
     fx_z63_demand_tick(&g_port, start_requested);
     assert(attempts == 4 && g_port.deferred_slots == 8);
@@ -1661,12 +1771,28 @@ static FxResult start_pixel(FxPortState *s, uint32_t i, uint32_t ticket, FxDeman
     return FX_OK;
 }
 
-static void test_pixel_reentry(void) {
+static void test_pixel_reentry(uint32_t group, uint32_t id, uint16_t count) {
     setup_common();
     /* A successful menu attach keeps the claim until teardown. */
     g_port.menu_claiming = 1u;
     g_port.menu_attached = 1u;
-    init_mock_native_page(0x33bu, 11u);
+    init_mock_native_page(id, count);
+    int idx = find_mock_native(id);
+    g_stock_native[idx].identity = (id << 16) | group;
+    g_stock_native_desc[idx].flags = group == 3u ? 0x80000808u : 0x1002u;
+    uintptr_t cb[5] = {(uintptr_t)stock_open};
+    g_stock_native[idx].callbacks = (uintptr_t)cb;
+    /* This fixture maps all four select gestures to event 1. The photo i menu
+     * also has its own Back, dial and touch events beyond Setup's table. */
+    FxNativeEvent retouch[30] = {0};
+    if (group == 3u) {
+        retouch[0] = (FxNativeEvent){1u, (uintptr_t)fx_port_noop, 0u, FX_PORT_MENU_STAY_SELECTOR};
+        retouch[1] = (FxNativeEvent){3u, (uintptr_t)fx_port_noop, 0u, 0x606u};
+        retouch[6] = retouch[11] = retouch[0];
+        retouch[19] = (FxNativeEvent){1u, (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop, FX_PORT_MENU_STAY_SELECTOR};
+        retouch[29].event = 2u;
+        g_stock_native_events[idx][count - 1u] = (uintptr_t)retouch;
+    }
     uint8_t catalog[FX_BOOTPKG_MENU_ROW_BYTES] = {0};
     strcpy((char *)catalog, "pixshift");
     strcpy((char *)catalog + 16, "org.m6ga.pixel_shift");
@@ -1688,17 +1814,62 @@ static void test_pixel_reentry(void) {
         .place = FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x33bu), .control = FX_Z63_MENU2_CONTROL_LIST};
     FxServiceReply reply = {0};
     int h = 0;
-    FxNativePage *p = fx_z63_lookup_page(&g_port, 2u, 0x33bu, &h);
+    if (group == 3u) {
+        /* An incomplete donor must never expose the original retouch action. */
+        retouch[19].event = 0u;
+        FxNativePage *invalid = fx_z63_lookup_page(&g_port, group, id, &h);
+        assert(!invalid || ((const FxNativeDescriptor *)invalid->descriptor)->count == count);
+        retouch[19].event = 1u;
+        h = 0;
+    }
+    FxNativePage *p = fx_z63_lookup_page(&g_port, group, id, &h);
     assert(p && h);
+    if (group == 3u) {
+        h = 0;
+        assert(!fx_z63_lookup_page(&g_port, 2u, id, &h) && !h);
+        assert(!fx_z63_lookup_page(&g_port, group, 0x60fu, &h) && !h);
+    }
     assert(!fx_z63_pixel_idle(0) && !fx_z63_pixel_idle(&g_port));
     assert(g_port.reclaim_slots == 1u);
     void *labels = 0;
-    p->content = 1u; /* Nikon retains the projected parent across visits. */
+    if (group == 3u) p->surface = 1u;
+    else p->content = 1u; /* Nikon retains the projected parent across visits. */
     for (uint32_t round = 1u; round <= 100u; ++round) {
-        assert(fx_z63_lookup_page(&g_port, 2u, 0x33bu, &h) == p);
-        assert(((FxNativeDescriptor *)p->descriptor)->count == 12u);
-        assert(find_text_row(p, slot_text(0) + Z63_PIXEL_TITLE) == 11);
-        assert(fx_z63_pixel_pending() == 1 && !invoke_select(p, 11u));
+        assert(fx_z63_lookup_page(&g_port, group, id, &h) == p);
+        assert(((FxNativeDescriptor *)p->descriptor)->count == count + 1u);
+        assert(find_text_row(p, slot_text(0) + Z63_PIXEL_TITLE) == count);
+        if (round == 1u) {
+            const FxNativeDescriptor *desc = (const FxNativeDescriptor *)p->descriptor;
+            assert(!memcmp((void *)desc->rows, g_stock_native_rows[idx], count * sizeof(FxNativeRow)));
+            assert(!memcmp((void *)desc->events, g_stock_native_events[idx], count * sizeof(uintptr_t)));
+            g_current = p;
+            reset_visibility_log();
+            test_gui_lock(0);
+            assert(((uint64_t (*)(FxNativePage *))((uintptr_t *)p->callbacks)[0])(p) == 73u);
+            test_gui_unlock(0);
+            assert(g_vis_called[0] && g_row_visible[0] && g_widget_enabled[0] && g_arrow_visible[0]);
+            assert(fx_native_page_rows(p) == (void *)(uintptr_t)1u);
+            assert(g_port.deferred_slots == 1u && g_fs.pixel_ticket == PX_IDLE);
+            if (group == 3u) {
+                const FxNativeEvent *ev = (const FxNativeEvent *)((uintptr_t *)desc->events)[count];
+                assert(ev[0].next == FX_PORT_MENU_STAY_SELECTOR && ev[0].callback != retouch[0].callback);
+                assert(!memcmp(&ev[1], &retouch[1], sizeof(*ev)));
+                assert(ev[6].callback == ev[0].callback && ev[11].callback == ev[0].callback);
+                assert(ev[19].condition == retouch[19].condition && ev[19].callback == ev[0].callback);
+                assert(ev[29].event == 2u);
+                g_fs.gate.next_mask = 0u;
+                fx_z63_refresh_projection(&g_port, p);
+                assert(!g_row_visible[0] && !g_widget_enabled[0] && !invoke_select(p, count));
+                assert(g_fs.pixel_ticket == PX_IDLE);
+                g_fs.gate.next_mask = g_fs.gate.enabled_mask;
+                fx_z63_refresh_projection(&g_port, p);
+                assert(!invoke_select(p, count) && (g_fs.pixel_ticket & 3u) == PX_REQUEST);
+                g_current = &g_core.page;
+                fx_z63_refresh_pending_menu(&g_port);
+                assert(!g_destination && fx_z63_pixel_pending() == 1);
+            }
+        }
+        assert(fx_z63_pixel_pending() == 1 && !invoke_select(p, count));
         assert((g_fs.pixel_ticket & 3u) == PX_REQUEST);
         assert(!fx_z63_pixel_idle(&g_port));
         owner.generation = round;
@@ -1725,8 +1896,21 @@ static void test_pixel_reentry(void) {
         g_destination = 0u;
         FxNativePage *list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &h);
         assert(list && m->list_slot_idx == 2u && m->list_origin == p->identity);
+        if (group == 3u) {
+            check_back(list, p);
+            g_destination = 0u;
+            /* Already loaded: do not hand group 3 a group-2 LIST selector. */
+            assert(!invoke_select(p, count));
+            g_current = &g_core.page;
+            fx_z63_refresh_pending_menu(&g_port);
+            assert(!g_destination);
+            assert(!invoke_select(p, count));
+            fx_z63_refresh_pending_menu(&g_port);
+            assert(g_destination == ((Z63_PAGE_LIST << 16) | 2u) && m->list_origin == p->identity);
+            g_destination = 0u;
+        }
         assert(!fx_z63_pixel_idle(&g_port)); /* projected Retouch */
-        g_current = fx_port_stock_page(2u, 0x33bu);
+        g_current = fx_port_stock_page(group, id);
         assert(!fx_z63_pixel_idle(&g_port));
         g_current = list;
         assert(!fx_z63_pixel_idle(&g_port));
@@ -1785,7 +1969,7 @@ static void test_pixel_reentry(void) {
         m->lock = 0u;
         g_fs.pixel_stopping = 1u;
         assert(g_port.menu_claiming && g_port.menu_attached);
-        assert(fx_z63_pixel_idle(&g_port) && !invoke_select(p, 11u));
+        assert(fx_z63_pixel_idle(&g_port) && !invoke_select(p, count));
         g_current = &g_core.page;
         if (round % 2u) {
             assert(menu_call_as(&owner, token, FX_Z63_MENU2_UNREGISTER, &req, sizeof(req), &reply) == FX_OK);
@@ -2302,6 +2486,8 @@ static void test_menu_help_binding(void) {
 }
 
 int main(void) {
+    test_switch_position_on_takeover();
+    test_recycled_switch_row();
     test_static_switches();
     test_128_rows_with_builtins();
     test_sliders_and_merged_system_menu();
@@ -2318,7 +2504,8 @@ int main(void) {
     test_native_capacity_and_gates();
     test_native_instance_and_open();
     test_retouch_demand();
-    test_pixel_reentry();
+    test_pixel_reentry(2u, 0x33bu, 11u);
+    test_pixel_reentry(3u, 0x60eu, 17u);
     test_retouch_list_refresh();
     test_dynamic_native_page();
     test_native_replaces_category_slot();

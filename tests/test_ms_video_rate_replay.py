@@ -32,6 +32,8 @@ SHIM = r'''
 FxResult check_grades(uint32_t count);
 #include "native_menus/video_native_pages_addrs.h"
 int fx_z63_app_ready(void) { return 1; }
+/* The shared projector can free Retouch rows. A video title must never use that path. */
+void fx_port_release(void *ptr) { (void)ptr; __builtin_trap(); }
 static int master_off;
 int fx_z63_port_master_on(void) { return !master_off; }
 FxResult lose_capability(void) {

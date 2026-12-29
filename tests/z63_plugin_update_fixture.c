@@ -185,4 +185,19 @@ int main(void) {
     fx_z63_switch_tick(&port,&fs); ticks+=300; fx_z63_switch_tick(&port,&fs);
     ticks+=3100; fx_z63_switch_tick(&port,&fs);
     assert(fs.isolated_slots==1 && fs.switch_failed==1 && fs.reclaim_count==3 && starts==4);
+    /* A live ON arms the same retouch entry as boot. Do not allocate until a click. */
+    fs.isolated_slots=fs.switch_failed=0; fs.catalog_pixel=1; fs.catalog_reclaim=1;
+    fs.gate.next_mask=1; fs.gate.enabled_mask=fs.menu2.boot_mask=0;
+    port.deferred_slots=port.reclaim_slots=0; workers[0]=0;
+    fs.switch_pending=1; fx_z63_switch_tick(&port,&fs);
+    assert(starts==4 && !fs.switch_pending && fs.pixel_slot==1 && fs.pixel_ticket==PX_IDLE);
+    assert(fs.menu2.boot_mask==1 && fs.gate.enabled_mask==1 && fs.switch_enable==1);
+    assert(port.deferred_slots==1 && port.reclaim_slots==1 && !workers[0]);
+    fs.gate.next_mask=0; fs.switch_pending=1; fx_z63_switch_tick(&port,&fs);
+    assert(!fs.switch_pending && !fs.switch_enable && !fs.gate.enabled_mask && !fs.menu2.boot_mask);
+    workers[0]=(FxPortModuleWorker *)&port; phase=FX_PORT_WORKER_QUIESCED;
+    fs.gate.next_mask=1; fs.switch_pending=1; fx_z63_switch_tick(&port,&fs);
+    assert(starts==4 && fs.gate.enabled_mask==1 && !fs.switch_pending && port.deferred_slots==1);
+    fs.scan_wait=fs.switch_pending=1; fx_z63_switch_tick(&port,&fs);
+    assert(starts==5 && fs.pixel_ticket==PX_STARTED && !port.deferred_slots);
 }

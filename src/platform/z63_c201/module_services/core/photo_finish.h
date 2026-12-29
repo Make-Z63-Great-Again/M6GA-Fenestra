@@ -11,6 +11,7 @@
 
 /* The module's side. op: FX_RESOURCE_ATTACH, _CALL or another, which ends the use. Up to eight users at once. */
 FxResult fx_photo_finish(uint32_t op, FxPlatformOwner *owner, uint64_t token, const FxServiceRequest *q, FxServiceReply *a);
+int fx_photo_defer_stop(FxPlatformOwner *owner);
 FxResult fx_photo_log_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a);
 void fx_photo_log_stop(void);
 

@@ -40,6 +40,12 @@ static inline int category(uint32_t place) {
            (place >= FX_Z63_MENU_PLACE_CAT_ASSIST && place <= FX_Z63_MENU_PLACE_CAT_OTHER);
 }
 
+/* Registration order changes as WLMs start and stop. Break ties by catalog position. */
+static inline int menu2_before(const FxZ63Menu2State *m, const FxZ63Menu2Slot *a, const FxZ63Menu2Slot *b) {
+    if (a->order != b->order) return (int32_t)a->order < (int32_t)b->order;
+    return fx_z63_switch_index(m, (uint32_t)(a - m->slots)) < fx_z63_switch_index(m, (uint32_t)(b - m->slots));
+}
+
 /* Keep one position when the WLM takes over its switch. Never move a native row. */
 static inline void bind_switch(FxZ63Menu2State *m, uint32_t idx, uint32_t visible) {
     uint32_t bound = fx_z63_switch_index(m, idx);
@@ -122,6 +128,82 @@ static inline int menu2_lock(FxZ63Menu2State *m, uint32_t spins) {
 
 static inline void menu2_unlock(FxZ63Menu2State *m) {
     atomic_store_explicit(&m->lock, 0u, memory_order_release);
+}
+
+/* The menu and gate bindings use different tokens. A recycled gate code alone
+ * cannot identify the plugin acknowledging a switch. */
+static inline int menu2_writeback_locked(FxZ63FeatureState *fs, uint32_t code, uint32_t on,
+                                         const FxPlatformOwner *owner) {
+    FxZ63Menu2State *m = &fs->menu2;
+    for (uint32_t i = m->catalog_count; i < Z63_MENU2_SLOTS; ++i) {
+        FxZ63Menu2Slot *sl = &m->slots[i];
+        if (!sl->in_use || sl->gate_code != code) continue;
+        if (owner && (sl->owner != owner->owner || sl->generation != owner->generation))
+            return Z63_GATE_ERR_GATED;
+        uint32_t index = fx_z63_switch_index(m, i);
+        if (index == UINT32_MAX && !sl->preference_bit) return Z63_GATE_OK;
+        if (sl->event_count && sl->value != on) return Z63_GATE_ERR_GATED;
+        uint32_t bit = index != UINT32_MAX ? m->boot_bits[index] : sl->preference_bit;
+        if (bit >= 64u) return Z63_GATE_ERR_INVALID;
+        uint64_t mask = UINT64_C(1) << bit;
+        fs->gate.restore_mask &= ~mask;
+        sl->value = on;
+        if (index != UINT32_MAX) m->slots[index].value = on;
+        if (on) fs->gate.next_mask |= mask;
+        else fs->gate.next_mask &= ~mask;
+        if (sl->preference_bit) {
+            if (on) fs->gate.enabled_mask |= mask;
+            else fs->gate.enabled_mask &= ~mask;
+        }
+        fs->gate.dirty = m->dirty = 1u;
+        return Z63_GATE_OK;
+    }
+    return Z63_GATE_ERR_NOT_FOUND;
+}
+
+static inline int menu2_gate_for_owner(FxZ63FeatureState *fs, uint32_t code, const int *set,
+                                       const FxPlatformOwner *owner) {
+    uint32_t i = code - Z63_MENU2_GATE_BASE;
+    if (i >= Z63_MENU2_SLOTS || i == Z63_GATE_NRAW_OPENGATE_INDEX) return Z63_GATE_ERR_NOT_FOUND;
+    FxZ63Menu2State *m = &fs->menu2;
+    if (!menu2_lock(m, 200u)) return Z63_GATE_ERR_STATE;
+    uint64_t bit = UINT64_C(1) << (i & 63u);
+    int result = Z63_GATE_ERR_NOT_FOUND;
+    if (m->gate_used[i >> 6] & bit) {
+        uint64_t *word = &m->gate_live[i >> 6];
+        result = set ? menu2_writeback_locked(fs, code, *set != 0, owner) : Z63_GATE_OK;
+        if (result == Z63_GATE_OK) {
+            if (set) *word = *set ? (*word | bit) : (*word & ~bit);
+            result = (*word & bit) != 0u;
+        }
+    }
+    menu2_unlock(m);
+    return result;
+}
+
+/* A fixed feature code may differ from the live row code (e.g. compose.gate). */
+static inline int menu2_conflicting_click_locked(const FxZ63Menu2State *m, uint32_t bit, uint32_t on) {
+    for (uint32_t i = m->catalog_count; i < Z63_MENU2_SLOTS; ++i) {
+        const FxZ63Menu2Slot *sl = &m->slots[i];
+        if (!sl->in_use || !sl->event_count || sl->value == on) continue;
+        uint32_t index = fx_z63_switch_index(m, i);
+        if (index != UINT32_MAX && m->boot_bits[index] == bit) return 1;
+    }
+    return 0;
+}
+
+/* free_slot clears pages before a different registration can reuse this text ID.
+ * Reserve one bit above the native pages. A slot belongs to just one category. */
+_Static_assert(Z63_NATIVE_PAGE_COUNT + Z63_DYNAMIC_PAGE_MAX < 32u, "category binding mask");
+#define Z63_CATEGORY_BOUND (1u << (Z63_NATIVE_PAGE_COUNT + Z63_DYNAMIC_PAGE_MAX))
+
+static inline int menu_row_bound_locked(FxZ63FeatureState *fs, uint32_t place, uint32_t idx) {
+    if (idx >= Z63_MENU2_SLOTS) return 0;
+    const FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
+    if (place == FX_Z63_MENU_PLACE_OWN_PAGE)
+        return sl->place == place && sl->owner == fs->menu2.own_page_owner;
+    return (fs->projection.bindings[idx].pages & Z63_CATEGORY_BOUND) &&
+           (sl->place == place || (place == FX_Z63_MENU_PLACE_CAT_SYSTEM && sl->place == FX_Z63_MENU_PLACE_CAT_DEBUG));
 }
 
 static inline int place_ok(const FxZ63Menu2Row *row) {

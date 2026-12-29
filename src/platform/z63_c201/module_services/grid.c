@@ -2,13 +2,21 @@
 #include "firmware.h"
 #include "ms_addrs.h"
 #include "grid.h"
+#include "live_view.h"
 #include "fenestra_memory.h"
+#include "fenestra_native_ui_dispatch.h"
 #include <stdatomic.h>
 
 static _Atomic uint32_t s_grid_want_unlock;
 static _Atomic uint32_t s_grid_published;
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
+
+enum {
+    GRID_LOCKED = 0u, GRID_UNLOCKED = 1u,
+    GRID_PHOTO_PENDING = 2u, GRID_VIDEO_PENDING = 4u,
+    GRID_RESTORE_PENDING = GRID_UNLOCKED | GRID_PHOTO_PENDING | GRID_VIDEO_PENDING
+};
 
 extern void *fx_port_allocate(uint32_t bytes);
 
@@ -242,13 +250,49 @@ uint32_t fx_grid_read_stock(uint32_t mode) {
 
 int fx_grid_set_unlock(int enable) {
     if (enable) {
-        atomic_store_explicit(&s_grid_want_unlock, 1u, memory_order_release);
+        /* GRID_SET_UNLOCK has published both selectors. Wake the original UI
+         * once even if it entered an indefinite wait before the plugin ran. */
+        uint32_t state = GRID_LOCKED;
+        if (atomic_compare_exchange_strong_explicit(&s_grid_want_unlock, &state, GRID_RESTORE_PENDING,
+                                                    memory_order_release, memory_order_relaxed)) {
+            const FxNativeUiDispatchProfile *ui = &fx_native_ui_dispatch_profile;
+            void *group = ((void *(*)(void))ui->event_group)();
+            if (group && *(const uintptr_t *)group)
+                ((void (*)(void *, uint32_t))ui->event_set)(group, ui->wake_mask);
+        }
         (void)grid_try_publish();
         return 1;
     }
-    atomic_store_explicit(&s_grid_want_unlock, 0u, memory_order_release);
+    atomic_store_explicit(&s_grid_want_unlock, GRID_LOCKED, memory_order_release);
     grid_unpublish();
     return 1;
+}
+
+/* d16 and g17 may first become visible on different UI polls. */
+void fx_z63_grid_ui_refresh(void) {
+    uint32_t state = atomic_load_explicit(&s_grid_want_unlock, memory_order_acquire);
+    if (state <= GRID_UNLOCKED) return;
+    if (!fx_z63_service_master_allowed()) {
+        atomic_compare_exchange_strong(&s_grid_want_unlock, &state, GRID_UNLOCKED);
+        return;
+    }
+    const uint32_t view = fx_z63_live_view();
+    const uint32_t mode = view == Z63_VIEW_VIDEO;
+    const uint32_t bit = mode ? GRID_VIDEO_PENDING : GRID_PHOTO_PENDING;
+    if (view == Z63_VIEW_UNKNOWN || !(state & bit) || !fw_float() || !fx_z63_grid_visible()) return;
+
+    uint32_t remaining = state & ~bit;
+    if (!atomic_compare_exchange_strong(&s_grid_want_unlock, &state, remaining)) return;
+    uint32_t selected;
+    if (!fx_grid_override(mode, &selected) || selected == stock_property(k_grid_bind[mode].prop)) return;
+    uint32_t eligible = ((uint32_t (*)(void))(uintptr_t)Z63_GRID_STOCK_ELIGIBLE)() & 1u;
+    if (!eligible || fx_z63_live_view() != view || !fx_z63_grid_visible()) {
+        /* Retry only in this session. Never re-arm a stopped or replaced request. */
+        atomic_compare_exchange_strong(&s_grid_want_unlock, &remaining, state);
+        return;
+    }
+    if (atomic_load(&s_grid_want_unlock) == remaining && fx_z63_service_master_allowed())
+        ((void (*)(uint32_t))(uintptr_t)Z63_GRID_STOCK_REFRESH)(eligible);
 }
 
 int fx_grid_is_unlocked(void) {

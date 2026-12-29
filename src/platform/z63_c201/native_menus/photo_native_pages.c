@@ -454,9 +454,10 @@ FxNativePage *fx_z63_photo_native_project(void *owner, uint32_t page_id) {
         !atomic_load_explicit(&s_pnp.active, memory_order_acquire))
         return is_custom ? 0 : (fx_z63_page_original ? fx_z63_page_original(2u, page_id) : 0);
 
+    /* A non-null override owns the events and bypasses native radio wrapping. */
     if (!is_custom && page_id != FX_Z63_PHOTO_TONE_PAGE &&
         (!s_pnp.cbs.menu_allowed || !s_pnp.cbs.menu_allowed(owner)))
-        return fx_z63_page_original ? fx_z63_page_original(2u, page_id) : 0;
+        return 0;
 
     if (page_id == FX_Z63_PHOTO_IMAGE_PAGE &&
         stock_page_ptr_ok(s_pnp.stock_image, Z63_PNP_IDENTITY_IMAGE,

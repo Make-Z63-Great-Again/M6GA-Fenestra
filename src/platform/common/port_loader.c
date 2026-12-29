@@ -75,9 +75,9 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     int acct_ok = 0;
     FxPortServices *services = w ? fx_port_allocate((uint32_t)sizeof(*services)) : 0;
     uint32_t heap_before = s->session_heap_left;
-    /* Refillable blocks use the ordinary heap, never drain the boot-only priority allowance. */
-    void *session = services ? ((reclaimable || late) ? fx_port_allocate(session_bytes)
-                                                      : fx_port_allocate_session(s, session_bytes)) : 0;
+    /* The first activation shares one capped allowance across boot and live switches. */
+    void *session = services ? (reclaimable ? fx_port_allocate(session_bytes)
+                                             : fx_port_allocate_session(s, session_bytes)) : 0;
     mod_r = FX_BUDGET;
     if (!session) goto unclaimed;
     memset(w, 0, bytes);
@@ -207,6 +207,20 @@ static int load_one_entry(FxPortState *s, FxPortCardDir *dir, const FxModuleDire
     return 0;
 }
 
+static FxResult read_boot_entry(FxPortState *s, FxBootPkg *pkg, uint32_t i, int retry) {
+    FxLoadTiming *lt = fx_port_core_load_timing(s);
+    uint64_t start = fx_load_ticks_now();
+    FxResult r = retry ? fx_port_bootpkg_drop_preload(pkg) : FX_OK;
+    if (r == FX_OK) r = fx_port_bootpkg_advance(pkg, i);
+    lt->io_ticks += fx_load_ticks_now() - start;
+    lt->bootpkg_bytes = pkg->position;
+    if (r != FX_OK) {
+        record_load(s, i, retry ? 0 : pkg->entries[i].stem, r);
+        if (r != FX_INTERRUPTED || !fx_startup_service_shutting_down(fx_port_core_startup(s))) set_load_error(s, r);
+    }
+    return r;
+}
+
 static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBootPkg *pkg) {
     FxLoadTiming *lt = fx_port_core_load_timing(s);
     FxStartupService *startup = fx_port_core_startup(s);
@@ -244,14 +258,7 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
                 if (!fx_startup_service_shutting_down(startup)) set_load_error(s, FX_BUSY);
                 break;
             }
-            uint64_t read_start = fx_load_ticks_now();
-            r = fx_port_bootpkg_advance(pkg, i);
-            lt->io_ticks += fx_load_ticks_now() - read_start;
-            lt->bootpkg_bytes = pkg->position;
-            if (r != FX_OK) {
-                if (r != FX_INTERRUPTED || !fx_startup_service_shutting_down(startup)) set_load_error(s, r);
-                break;
-            }
+            if (read_boot_entry(s, pkg, i, 0) != FX_OK) break;
         }
         FxDiscoveredModule entry;
         uint64_t t_pre = fx_load_ticks_now();
@@ -271,19 +278,15 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
         }
         uint32_t data_sz = 0u;
         const uint8_t *data = fx_port_bootpkg_entry_data(pkg, i, &data_sz);
+        uint32_t prior_error = atomic_load(&s->error);
         FxResult mod_r = start_worker_module(s, i, &entry, data, data_sz);
         if (mod_r == FX_BUDGET && pkg->preload_pad && !wait_workers_ready(s, i) &&
-            !fx_startup_service_shutting_down(startup) && fx_port_bootpkg_drop_preload(pkg) == FX_OK) {
-            uint64_t read_start = fx_load_ticks_now();
-            r = fx_port_bootpkg_advance(pkg, i);
-            lt->io_ticks += fx_load_ticks_now() - read_start;
-            lt->bootpkg_bytes = pkg->position;
-            if (r == FX_OK) {
-                data = fx_port_bootpkg_entry_data(pkg, i, &data_sz);
-                mod_r = start_worker_module(s, i, &entry, data, data_sz);
-                uint32_t bud = FX_BUDGET;
-                if (mod_r == FX_OK) atomic_compare_exchange_strong(&s->error, &bud, FX_OK);
-            }
+            !fx_startup_service_shutting_down(startup)) {
+            if (read_boot_entry(s, pkg, i, 1) != FX_OK) break;
+            data = fx_port_bootpkg_entry_data(pkg, i, &data_sz);
+            mod_r = start_worker_module(s, i, &entry, data, data_sz);
+            uint32_t bud = FX_BUDGET;
+            atomic_compare_exchange_strong(&s->error, &bud, mod_r == FX_OK ? prior_error : (uint32_t)mod_r);
         }
         record_load(s, i, 0, mod_r);
     }
@@ -323,8 +326,12 @@ FxResult fx_port_start_deferred(FxPortState *s, uint32_t i, uint32_t ticket, FxD
     if (r == FX_OK && (!demand_live(s, epoch) || !valid(s, i, ticket))) r = FX_INTERRUPTED;
     if (r == FX_OK) {
         /* No replay after committing a task. health/stop owns the staging buffer until it is safe. */
+        int restarting = s->workers[i] != 0;
         s->deferred_slots &= ~(UINT64_C(1) << i);
         r = start_worker_module(s, i, &entry, updated ? s->update_data : pkg.raw, entry.bytes);
+        /* A quiesced restart allocates its session before waking the worker. */
+        if (r == FX_BUDGET && (restarting || (!s->workers[i] && !s->owners[i])))
+            s->deferred_slots |= UINT64_C(1) << i;
         if (s->update_slot == i + 1u) s->update_started = fx_load_ticks_now();
         record_load(s, i, 0, r);
         if (r == FX_OK && !updated) { s->pending_bootpkg = pkg.raw; pkg.raw = 0; }

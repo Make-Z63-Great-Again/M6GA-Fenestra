@@ -344,7 +344,7 @@ class StaticGatePackTests(unittest.TestCase):
         self.out.write_bytes(b"previous")
         args = ("--static-gates", "--dir", str(stage), "--out", str(self.out))
         self.pack(*args, fail=True)  # Don't publish a package missing the default sound.
-        wav = Path("SHUTTER_SOUND/HAJIMI.WAV")
+        wav = Path("SHUTSND/HAJIMI.WAV")
         (self.folder / wav).parent.mkdir()
         (self.folder / wav).write_bytes(b"sample")
         raw = self.pack(*args)

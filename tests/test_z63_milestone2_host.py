@@ -10,6 +10,17 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+
+def host_weak_flags(cc):
+    if os.name != 'nt':
+        return []
+    flags = ['-D_CRT_SECURE_NO_WARNINGS']
+    # Merge repeated weak imports before COFF emits a different fallback per object.
+    if Path(cc).stem.lower() == 'clang' and shutil.which('lld-link'):
+        flags.extend(['-flto', '-fuse-ld=lld'])
+    return flags
+
+
 HARNESS = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -750,6 +761,59 @@ static void test_menu2_gate_set_persistence(void) {
     assert(!g_fs.gate.dirty && g_fs.gate.next_mask == next);
 }
 
+static FxResult write_switch(FxPlatformOwner *owner, uint32_t code, uint32_t on) {
+    FxZ63GateRequest req = {code, on};
+    FxServiceRequest q = {.bytes = sizeof(req)};
+    FxServiceReply a = {0};
+    uint64_t cookie = 1;
+    q.arg[2] = FX_Z63_GATE_SET;
+    memcpy(q.data, &req, sizeof(req));
+    return fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, owner, 77, &cookie, &q, &a);
+}
+
+static void test_switch_writeback(int dynamic) {
+    uint8_t rows[2][384];
+    uint64_t launch, cookie = 1;
+    make_switch(rows[0], "desq", "desqueeze");
+    const char *id = dynamic ? "fn3" : "compose";
+    make_switch(rows[1], id, id);
+    rows[0][80] = FX_Z63_MENU_PLACE_CAT_VIDEO;
+    rows[1][80] = FX_Z63_MENU_PLACE_CAT_ASSIST;
+    assert(!fx_z63_gate_record_encode(1, Z63_GATE_DEFAULT_MASK, g_mock_file));
+    g_mock_file_len = Z63_GATE_RECORD_BYTES;
+    cold_gate();
+    assert(!fx_z63_install_switches(&g_port, *rows, 2, &launch) && !launch);
+    FxPlatformOwner old = {.owner = 1, .generation = 2}, live = {.owner = 2, .generation = 2};
+    uint32_t previous = register_switch(&old, "desq.gate", rows[0][80]);
+    uint32_t recycled = fx_z63_gate_lookup_code(&g_fs, "desq.gate");
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &old, 99, &cookie, 0, 0) == FX_OK);
+    uint32_t h = register_switch(&live, dynamic ? "fn3.gate" : "compose.gate", rows[1][80]);
+    uint32_t code = fx_z63_gate_lookup_code(&g_fs, dynamic ? "fn3.gate" : "compose");
+    assert(h == previous && g_fs.menu2.slots[h - 1].gate_code == recycled);
+    assert(fx_z63_toggle_locked(&g_fs, h - 1) && poll_switch(&live, h) == 1);
+    assert(write_switch(&live, code, 1) == FX_OK);
+    assert(!fx_z63_gate_save_to_card(&g_port));
+
+    /* A menu binding can close before its owner's gate binding. */
+    FxResult stale = write_switch(&old, recycled, 0);
+    assert(g_fs.menu2.slots[h - 1].value && g_fs.menu2.slots[1].value);
+    assert(stale == FX_INTERRUPTED && !g_fs.gate.dirty && fx_z63_gate_get_feature(&g_fs, code));
+    old.owner = live.owner;
+    old.generation = 1;
+    assert(write_switch(&old, recycled, 0) == FX_INTERRUPTED && !g_fs.gate.dirty);
+
+    /* OFF is in flight when the user chooses ON again. */
+    assert(fx_z63_toggle_locked(&g_fs, h - 1) && poll_switch(&live, h) == 0);
+    assert(fx_z63_toggle_locked(&g_fs, h - 1));
+    assert(write_switch(&live, code, 0) == FX_INTERRUPTED);
+    assert(fx_z63_gate_get_feature(&g_fs, code));
+    assert(g_fs.menu2.slots[h - 1].value && g_fs.menu2.slots[1].value);
+    assert(!fx_z63_gate_save_to_card(&g_port));
+    assert(poll_switch(&live, h) == 1 && poll_switch(&live, h) == -1);
+    cold_gate();
+    assert(!fx_z63_install_switches(&g_port, *rows, 2, &launch) && launch == 2);
+}
+
 static void test_menu2(void) {
     fx_z63_menu_svc_init(&g_fs);
     uint64_t cookie = 0u;
@@ -1053,6 +1117,8 @@ int main(void) {
     test_switch_restart();
     test_switch_override();
     test_menu2_gate_set_persistence();
+    test_switch_writeback(0);
+    test_switch_writeback(1);
     test_menu2();
     test_power();
     test_file_and_callbacks();
@@ -1466,7 +1532,13 @@ extern uint32_t fx_test_shutter_preview_count(void);
 extern void fx_test_shutter_reset_previews(void);
 
 static uint32_t g_route_word = 0x94000001u; /* bl instruction -> FW_ROUTE_READY */
-static uint8_t g_dma_buf[FX_SHUTTER_CAP];
+static uint8_t g_dma_buf[FX_SHUTTER_CAP + 64u];
+static uint32_t alloc_calls, available_pool, largest_free, first_pool;
+void module_memory_pool(uint32_t *left, uint32_t *largest) { *left = *largest = largest_free; }
+void *fx_test_shutter_alloc(uint32_t bytes, uint32_t pool) {
+    assert(bytes == sizeof g_dma_buf && pool == (first_pool ^ alloc_calls++));
+    return pool == available_pool ? g_dma_buf : NULL;
+}
 static uint8_t g_mod_pcm[1920];
 static int g_master = 1;
 
@@ -1481,11 +1553,7 @@ FxResult fx_platform_module_transfer(FxPlatformOwner *owner, uint64_t addr, void
     memcpy(dst, (const void *)(uintptr_t)addr, bytes);
     return FX_OK;
 }
-/* Override pool_alloc via direct call path? core/shutter_sound.c uses fx_shutter_sound_memory which returns 0 on host.
- * So test NATIVE_SET_LIST, NATIVE_POLL, validation, CLEAR-keeps-menu, stop-unhooks-menu, and PREVIEW safely. */
 int main(void) {
-    (void)g_dma_buf;
-    (void)g_mod_pcm;
     FxPlatformOwner own;
     memset(&own, 0, sizeof(own));
     FxServiceRequest q;
@@ -1549,6 +1617,36 @@ int main(void) {
     fx_test_shutter_reset_previews();
     assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_PREVIEW, &q, &a) == FX_OK);
     assert(fx_test_shutter_preview_count() == 0u);
+
+    /* A full General pool must not hide the second audio allocation path. */
+    FxZ63WavPublish wav = { .module_address = (uintptr_t)g_mod_pcm, .preset = 1u,
+        .sample_rate_hz = 48000u, .channels = 2u, .bytes_per_frame = 4u,
+        .frame_count = sizeof g_mod_pcm / 4u, .pcm_bytes = sizeof g_mod_pcm };
+    q.bytes = sizeof wav;
+    memcpy(q.data, &wav, sizeof wav);
+    available_pool = 2u;
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_PUBLISH, &q, &a) == FX_BUDGET);
+    assert(alloc_calls == 2u);
+    /* Keep General's last contiguous MiB for a late module, even if the clip would fit. */
+    largest_free = 1100000u;
+    first_pool = 1u;
+    alloc_calls = 0u;
+    available_pool = 0u;
+    assert(fx_shutter_sound_memory(FX_SHUTTER_CAP) && alloc_calls == 2u);
+    largest_free = 3000000u;
+    first_pool = 0u;
+    alloc_calls = 0u;
+    available_pool = 1u;
+    g_mod_pcm[0] = 0x5a;
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_PUBLISH, &q, &a) == FX_OK);
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_PUBLISH, &q, &a) == FX_OK && alloc_calls == 2u);
+    const uint8_t *samples = NULL;
+    uint64_t bytes = 9600u;
+    fx_shutter_sound_asked(FX_SHUTTER_WHOLE, 0);
+    assert(fx_shutter_sound_output(&samples, &bytes) && bytes == sizeof g_mod_pcm);
+    assert(!((uintptr_t)samples & 63u) && samples[0] == 0x5a);
+    q.bytes = 0u;
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_CLEAR, &q, &a) == FX_OK);
 
     /* User picks stock row 1 (Type B -> pick=0) */
     fx_test_shutter_native_pick(1u);

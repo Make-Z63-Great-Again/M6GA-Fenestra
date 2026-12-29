@@ -390,6 +390,12 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
     FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
     if (!sl->in_use) return (int)set_out(u"", text, bytes);
     if (idx + 1u == fs->pixel_slot) {
+        if ((fs->pixel_ticket & 3u) == PX_FAILED && fs->pixel_result == FX_BUDGET) {
+            if (sub == Z63_PIXEL_HELP)
+                return (int)set_out(li ? u"記憶體不足。請關閉其他擴展功能後重試。" : u"内存不足。请关闭其他插件后重试。", text, bytes);
+            if (sub == Z63_PIXEL_TITLE)
+                return (int)set_out(li ? u"像素位移合成 (記憶體不足)" : u"像素位移合成 (内存不足)", text, bytes);
+        }
         if (sub == Z63_PIXEL_HELP)
             return (int)set_out(li ? u"開啟後選取掃描照片。" : u"打开后选择扫描照片。", text, bytes);
         if (sub == Z63_PIXEL_TITLE) {
