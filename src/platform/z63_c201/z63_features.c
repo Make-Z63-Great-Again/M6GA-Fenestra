@@ -481,8 +481,6 @@ static void z63_on_shutdown_stop(FxPortState *s) {
 
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
 int fx_z63_resume(void) {
-    extern void fx_card_port_cancel_shutdown(void);
-    extern void fx_z63_set_loader_exited(uint32_t);
     FxPortState *s = fx_port_state();
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || !fx_card_port_card_mounted() || s->warm_count >= UINT32_MAX - 1u) return 0;
@@ -503,6 +501,7 @@ int fx_z63_resume(void) {
     fs->font.attempts = fs->font.retry_ticks = 0u; fs->font.last_error = FX_OK;
     atomic_store(&fs->native_reset, 1u);
     fx_z63_gate_init(fs); fx_card_port_cancel_shutdown(); s->workers_stopped = 0u;
+    fx_z63_rewrite_resume();
     return 1;
 }
 #endif

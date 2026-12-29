@@ -112,7 +112,7 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
         }
         if (q->arg[0] != FX_BIND_CALL) return FX_ARGUMENT;
         uint32_t op = (uint32_t)q->arg[2];
-        if ((q->arg[1] == QUALITY && op != RWHQ_OP_STATUS) || (q->arg[1] == GRADE && op != PRORES_GRADE_STATUS))
+        if ((q->arg[1] == QUALITY && op != RWHQ_OP_STATUS && op != RWHQ_OP_COPIES) || (q->arg[1] == GRADE && op != PRORES_GRADE_STATUS))
             ++seen->changes;
         if (q->arg[1] == QUALITY) a->result = fx_z63_h265_rate_service.shared(FX_RESOURCE_CALL, 0, QUALITY, q, a);
         else if (q->arg[1] == GRADE) a->result = fx_z63_prores_grade_service.call(0, op, q, a);
@@ -306,8 +306,11 @@ class RateReplay(rec.RecorderReplay):
         u = self.cpu
         for i, arg in enumerate(args):
             u.reg_write(X0 + i, arg)
-        u.reg_write(rec.LR, PIE + 0xf000)
-        self.run_to(PIE + self.symbols[name][0], PIE + 0xf000, count)
+        # RecorderReplay reserves the last page outside the linked image.
+        # A fixed 0xf000 sentinel can fall inside rwpr_writer_state.
+        done = PIE + self.pie_extent - 4096
+        u.reg_write(rec.LR, done)
+        self.run_to(PIE + self.symbols[name][0], done, count)
         self.assertEqual(u.reg_read(X0), 0, name)
 
     def word(self, address):
@@ -559,9 +562,9 @@ class RateConsumers(RateReplay):
         self.assertTrue(self.h265(1, 2, 4, 60))  # 4K60 10-bit: 400 -> 240 Mbit/s
         self.writer(False)
         self.reply(True)
-        self.assertNotIn('下限', self.tick(0)[1])
+        self.assertEqual(self.tick(0)[1], '目标240Mb/s')
         self.stop()
-        self.assertNotIn('下限', self.tick(0)[1])
+        self.assertEqual(self.tick(0)[1], '上次目标240Mb/s')
         self.begin()
         self.h265(1, 2, 6, 60)
         pick(0x116, 11822, 0x2b8, 0x713)
@@ -701,7 +704,7 @@ class RateConsumers(RateReplay):
             u.reg_write(rec.SP, STACK)
             u.reg_write(X0 + 19, 0xa03058568)
             self.run_to(start, 0x40c611f8)
-            u.mem_write(0xa02e76640, struct.pack('<Q', PIE + 0xf000))
+            u.mem_write(0xa02e76640, struct.pack('<Q', PIE + self.pie_extent - 4096))
             self.run_to(0x40c614b8, 0x40c69a1c)
             self.assertEqual((u.reg_read(X0), u.reg_read(X0 + 1)), (0x400, grade))
         u.reg_write(rec.SP, STACK)
@@ -746,7 +749,7 @@ class RateConsumers(RateReplay):
                 self.cleaned.append((cpu.reg_read(reg), bytes(cpu.mem_read(STACK + 0x5004, 4))))
             return 0
 
-        self.cpu.hook_add(UC_HOOK_INSN, observe_clean, begin=PIE, end=PIE + 0xffff, aux1=UC_ARM64_INS_SYS)
+        self.cpu.hook_add(UC_HOOK_INSN, observe_clean, begin=PIE, end=PIE + self.pie_extent - 1, aux1=UC_ARM64_INS_SYS)
         # Follow the stock cache maintenance path without the RTOS CPU query.
         self.cpu.mem_write(0x40d3230c, rec.build.branch(0x40d3230c, 0x40d3232c, False))
 

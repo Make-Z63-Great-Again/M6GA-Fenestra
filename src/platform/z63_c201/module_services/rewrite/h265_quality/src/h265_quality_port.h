@@ -54,6 +54,12 @@ void rwhq_recheck(void);
 /* `reply` is always filled, also when the request is refused. */
 FxResult rwhq_call(uint64_t lease, uint32_t operation, const void *data, uint32_t bytes, RwhqStatus *reply);
 
-/* First step of the camera's shutdown, from any task. Nothing can be set afterwards. */
+/* Read-only, lease-scoped diagnostics. Serialized like rwhq_call. */
+uint32_t rwhq_copy_count(void);
+uint32_t rwhq_copy_contention(void);
+FxResult rwhq_copies(uint64_t lease, uint32_t after, RwhqCopies *out);
+
+/* Close from any task. Only an explicit gate-on or successful warm restart reopens. */
 void rwhq_shutdown(void);
+void rwhq_resume(void);
 #endif

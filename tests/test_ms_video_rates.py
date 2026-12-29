@@ -405,6 +405,147 @@ static void test_stock_observation(void) {
 }
 
 #ifdef SIMULATED_WRITER
+static RwhqCopies copies(uint64_t lease, uint32_t after, FxResult expected) {
+    FxServiceRequest q = {.bytes=sizeof after};
+    FxServiceReply a = {0};
+    q.arg[2] = RWHQ_OP_COPIES;
+    memcpy(q.data, &after, sizeof after);
+    assert(fx_z63_h265_rate_service.shared(FX_RESOURCE_CALL, 0, lease, &q, &a) == expected);
+    RwhqCopies c = {0};
+    if (expected == FX_OK) {
+        assert(a.bytes == sizeof c);
+        memcpy(&c, a.data, sizeof c);
+        assert(c.version == RWHQ_COPIES_VERSION && c.count <= RWHQ_COPIES_MAX);
+        assert(c.next == after + c.skipped + c.count);
+    } else assert(!a.bytes);
+    return c;
+}
+
+/* A whole take can fit between successive EL0 polls. Keep a separate, bounded
+ * history, even when current STATUS must not report an old or idle row. */
+static void test_copy_history(void) {
+    const FxZ63ModuleService *rate = &fx_z63_h265_rate_service;
+    const uint64_t encoder = RWHQ_FW_ENCODER_CALL_RETURN;
+    table[49] = (RwhqRow){.valid=1, .width_bits=(3840u << 16) | 10u, .height=2160u,
+                          .fps_num=30000u, .fps_den=1001u, .bps=225000000u};
+    assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+    assert(!copies(7, 0, FX_OK).next);
+    copies(8, 0, FX_STATE);
+    copies(7, 1, FX_STALE);
+    FxServiceRequest q = {0};
+    FxServiceReply a = {0};
+    q.arg[2] = RWHQ_OP_COPIES;
+    assert(rate->shared(FX_RESOURCE_CALL, 0, 7u, &q, &a) == FX_ARGUMENT && !a.bytes);
+    copy_check(encoder, 225000000u); /* idle */
+    uint32_t t1 = fx_z63_recording_begin();
+    copy_check(RWHQ_FW_BUFFER_CALL_RETURN, 225000000u);
+    assert(!copies(7, 0, FX_OK).count);
+    copy_check(encoder, 225000000u);
+    fx_z63_recording_opened(t1, 1u);
+    fx_z63_recording_task_reply(1, 1, 1);
+    fx_z63_recording_stopping();
+    expect_no_row();
+    RwhqCopies c = copies(7, 0, FX_OK);
+    assert(c.count == 1 && c.rows[0].session == t1 && c.rows[0].phase == FX_Z63_RECORDING_PREPARE);
+    assert(c.rows[0].percent == 100 && c.rows[0].target_bps == 225000000u && !c.skipped);
+    fx_z63_recording_stopped();
+    RwhqStatus h = rate_op(RWHQ_OP_STATUS, 0u, FX_OK);
+    rate_op(RWHQ_OP_SET, h.revision, FX_OK);
+    uint32_t t2 = fx_z63_recording_begin();
+    fx_z63_recording_opened(t2, 1u);
+    fx_z63_recording_task_reply(1, 1, 1);
+    copy_check(encoder, 135000000u);
+    fx_z63_recording_stopped();
+    expect_no_row();
+    assert(rate->shared(FX_RESOURCE_CALL, 0, 7u, &(FxServiceRequest){0}, &a) == FX_OK);
+    assert(a.value[0] == RWHQ_COPIES_VERSION && a.value[1] == 2u);
+    c = copies(7, 0, FX_OK);
+    assert(c.count == 2 && c.rows[0].session == t1 && c.rows[1].session == t2);
+    assert(c.rows[1].phase == FX_Z63_RECORDING_ACTIVE && c.rows[1].row == 49u);
+    assert(c.rows[1].target_bps == 135000000u && c.rows[1].percent == 60);
+    assert(copies(7, 1, FX_OK).count == 1 && !copies(7, 2, FX_OK).count);
+    for (uint32_t i = 0; i < RWHQ_COPIES_MAX + 2; ++i) {
+        t2 = fx_z63_recording_begin();
+        copy_check(encoder, 135000000u);
+        fx_z63_recording_stopped();
+    }
+    c = copies(7, 2, FX_OK);
+    assert(c.count == RWHQ_COPIES_MAX && c.skipped == 2 && c.rows[c.count-1].session == t2);
+    assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+    copies(7, 0, FX_STATE);
+    assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+    assert(!copies(7, 0, FX_OK).count);
+    /* A nested non-H.265 copy invalidates the current row, but the
+     * completed H.265 copy remains useful evidence for a short clip. */
+    fx_z63_recording_begin();
+    on_table = h264_copy;
+    copy_check(encoder, 225000000u);
+    expect_no_row();
+    assert(copies(7, 0, FX_OK).count == 1u);
+    on_table = reattach;  /* same numeric lease, different owner generation */
+    copy_check(encoder, 225000000u);
+    expect_no_row();
+    assert(!copies(7, 0, FX_OK).count);
+    on_table = lose_contact;
+    copy_check(encoder, 225000000u);
+    expect_no_row();
+    assert(!copies(7, 0, FX_OK).count);
+    fx_z63_recording_stopped();
+    assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+}
+
+static void test_rate_reopen(void) {
+    const FxZ63ModuleService *rate = &fx_z63_h265_rate_service;
+    const uint64_t encoder = RWHQ_FW_ENCODER_CALL_RETURN;
+    assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+    master = 0;
+    fx_z63_rewrite_shutdown();
+    assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+    master = 1;
+    fx_z63_rewrite_resume();
+    assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+    assert(rate_op(RWHQ_OP_STATUS, 0u, FX_OK).writable);
+    assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+    for (unsigned during = 0; during <= 1; ++during) {
+        assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+        RwhqStatus h = rate_op(RWHQ_OP_STATUS, 0u, FX_OK);
+        assert(h.writable && h.percent == 100u);
+        rate_op(RWHQ_OP_SET, h.revision, FX_OK);
+        if (during) {
+            fx_z63_recording_begin();
+            copy_check(encoder, 135000000u);
+        }
+        master = 0;
+        fx_z63_rewrite_shutdown();
+        master = 1;
+        /* Power removal must stay closed until an explicit successful resume.
+         * A gate re-enable starts with a new lease and a clean history. */
+        assert(rate->shared(FX_RESOURCE_ATTACH, 0, 8u, 0, 0) == FX_STATE);
+        copies(7u, 0u, FX_STATE);
+        fx_z63_rewrite_resume();
+        if (during) {
+            assert(rate->shared(FX_RESOURCE_ATTACH, 0, 8u, 0, 0) == FX_BUSY);
+            fx_z63_recording_stopped();
+        }
+        assert(rate->shared(FX_RESOURCE_ATTACH, 0, 8u, 0, 0) == FX_OK);
+        assert(!copies(8u, 0u, FX_OK).count);
+        assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+        assert(rate->shared(FX_RESOURCE_DETACH, 0, 8u, 0, 0) == FX_OK);
+        assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+        h = rate_op(RWHQ_OP_STATUS, 0u, FX_OK);
+        assert(h.writable && h.percent == 100u);
+        fx_z63_recording_begin();
+        copy_check(encoder, 225000000u);
+        fx_z63_recording_stopped();
+        rate_op(RWHQ_OP_SET, h.revision, FX_OK);
+        fx_z63_rewrite_resume(); /* redundant ON must not discard a fresh edit */
+        fx_z63_recording_begin();
+        copy_check(encoder, 135000000u);
+        fx_z63_recording_stopped();
+        assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+    }
+}
+
 static void test_rate(void) {
     const FxZ63ModuleService *rate = &fx_z63_h265_rate_service;
     const uint64_t encoder = RWHQ_FW_ENCODER_CALL_RETURN;
@@ -551,6 +692,8 @@ int main(void) {
     test_recording();
     test_stock_observation();
 #ifdef SIMULATED_WRITER
+    test_copy_history();
+    test_rate_reopen();
     test_rate();
     test_display_rate_scale();
 #endif

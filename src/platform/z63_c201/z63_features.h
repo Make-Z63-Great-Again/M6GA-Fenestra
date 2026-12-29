@@ -4,6 +4,7 @@
 #include "../common/port_state.h"
 #include "z63_ext_abi.h"
 #include "z63_boot_scan.h"
+#include "module_services/rewrite_port.h"
 
 /* Page IDs in the free [0x7010..0x7019] gap inside [FX_NATIVE_FENESTRA_PAGE .. FX_NATIVE_MANAGER_PAGE_BASE). */
 #define Z63_PAGE_CAT_PHOTO  0x7010u
@@ -523,6 +524,10 @@ extern FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxN
                                                FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                                                const FxServiceRequest *q, FxServiceReply *a);
 extern void fx_z63_module_services_stop_all(void);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+extern void fx_card_port_cancel_shutdown(void);
+extern void fx_z63_set_loader_exited(uint32_t);
+#endif
 extern void fx_z63_module_services_tick(void);
 
 #endif

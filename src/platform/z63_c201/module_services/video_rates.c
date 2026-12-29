@@ -12,11 +12,13 @@
 _Static_assert(H265_RATE_VERSION == RWHQ_VERSION && sizeof H265_RATE_NAME == sizeof RWHQ_BINDING, "H.265 service");
 _Static_assert(sizeof(RwprPolicyRecord) == PRORES_GRADE_POLICY_BYTES && sizeof(RwhqStatus) <= FX_SERVICE_BYTES, "messages");
 
+_Static_assert(sizeof(RwhqCopies) <= FX_SERVICE_BYTES, "rate history reply");
 static _Atomic uint32_t busy;
 static int enter(void) { return !atomic_exchange_explicit(&busy, 1u, memory_order_acquire); }
 static void leave(void) { atomic_store_explicit(&busy, 0u, memory_order_release); }
 
-static _Atomic uint64_t rate_closing;
+static _Atomic uint64_t rate_user, rate_closing;
+static _Atomic uint32_t rate_revoke;
 static _Atomic uint32_t grade_closing;
 static uint32_t grade_reason;
 
@@ -29,6 +31,12 @@ int rwpr_port_can_start(void)
 
 static void finish_closing(void)
 {
+    /* Stop-all can interrupt ATTACH. Revoke under the service lock even
+     * when the old module never gets a chance to close its binding. */
+    if (atomic_exchange_explicit(&rate_revoke, 0u, memory_order_acq_rel)) {
+        const uint64_t old = atomic_exchange(&rate_user, 0u);
+        if (old) atomic_store(&rate_closing, old);
+    }
     uint64_t lease = atomic_load_explicit(&rate_closing, memory_order_acquire);
     if (lease && rwhq_detach(lease) != FX_BUSY)
         (void)atomic_compare_exchange_strong(&rate_closing, &lease, 0u);
@@ -41,11 +49,10 @@ static void try_closing(void) { if (enter()) { finish_closing(); leave(); } }
 
 static FxResult rate(uint32_t op, FxPlatformOwner *owner, uint64_t token, const FxServiceRequest *q, FxServiceReply *a)
 {
-    static _Atomic uint64_t user;
     (void)owner;
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
         uint64_t mine = token;
-        if (atomic_compare_exchange_strong(&user, &mine, 0u)) {
+        if (atomic_compare_exchange_strong(&rate_user, &mine, 0u)) {
             atomic_store_explicit(&rate_closing, token, memory_order_release);
             try_closing();
         }
@@ -55,15 +62,34 @@ static FxResult rate(uint32_t op, FxPlatformOwner *owner, uint64_t token, const 
     FxResult result;
     finish_closing();
     if (op == FX_RESOURCE_ATTACH) {
-        result = atomic_load(&user) == token ? FX_OK : rwhq_attach(token);
-        if (result == FX_OK) atomic_store(&user, token);
+        result = atomic_load(&rate_user) == token ? FX_OK : rwhq_attach(token);
+        if (result == FX_OK) atomic_store(&rate_user, token);
+    } else if (q->arg[2] == RWHQ_OP_COPIES) {
+        uint32_t after;
+        RwhqCopies recent;
+        result = FX_ARGUMENT;
+        a->bytes = 0u;
+        if (q->bytes == sizeof after) {
+            memcpy(&after, q->data, sizeof after);
+            result = rwhq_copies(token, after, &recent);
+            if (result == FX_OK) {
+                memcpy(a->data, &recent, sizeof recent);
+                a->bytes = sizeof recent;
+                a->value[2] = rwhq_copy_contention();
+            }
+        }
     } else {
         RwhqStatus status;
+        a->value[0] = a->value[1] = 0u;
         result = q->bytes > FX_SERVICE_BYTES ? FX_ARGUMENT
                                              : rwhq_call(token, (uint32_t)q->arg[2], q->data, q->bytes, &status);
         if (q->bytes <= FX_SERVICE_BYTES) {
             memcpy(a->data, &status, sizeof status);
             a->bytes = (uint32_t)sizeof status;
+            if (result == FX_OK && q->arg[2] == RWHQ_OP_STATUS && status.available) {
+                a->value[0] = RWHQ_COPIES_VERSION;
+                a->value[1] = rwhq_copy_count();
+            }
         }
     }
     leave();
@@ -121,5 +147,12 @@ void fx_z63_rewrite_tick(void)
 void fx_z63_rewrite_shutdown(void)
 {
     rwhq_shutdown();
+    atomic_store_explicit(&rate_revoke, 1u, memory_order_release);
     grade_stop();
+}
+
+void fx_z63_rewrite_resume(void)
+{
+    rwhq_resume();
+    try_closing();
 }

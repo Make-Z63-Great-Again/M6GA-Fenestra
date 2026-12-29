@@ -89,6 +89,20 @@ with SET locked. Detaching cannot carry a setting into another take.
   Both paths check the consumer instructions. Queries, buffer sizing, playback and the original
   table stay unchanged. STATUS reports the requested percentage and the resulting target separately.
   This verifies the submitted parameters only. Sustained recording and output quality need a camera.
+  On beta.9 a successful, available STATUS keeps the 84-byte v2 payload and announces
+  `RWHQ_COPIES_VERSION` (1) and the newest ordinal in `value[0]` and `value[1]`. A zero
+  version means the optional operation is unavailable. COPIES (3) takes a four-byte
+  last-consumed ordinal, initially zero. It returns the 400-byte `RwhqCopies` record.
+  Read at most eight observations, oldest first. A batch holds the original take,
+  phase, percentage, table index, result, geometry, bit depth, frame rate and both
+  rates. Advance only after validating the entire reply. A stale cursor or busy
+  snapshot never changes the setting. `skipped` counts overwritten observations.
+  COPIES `value[2]` separately counts publication contention since attachment.
+  These are parameter copies. Multiple copies can occur during the same take,
+  including a preparation that never results in a file. Current STATUS still
+  clears at drain. Reattaching resets history. Stop-all revokes the old lease,
+  and a master-on or successful warm resume permits a fresh attachment after drain.
+
   In addition, the remaining-recording-time byte-rate call at `0x40d07664` is wrapped to scale
   the displayed estimate by the active H.265 percentage for the matching format row. Only
   this display estimate call site is wrapped: reverse time-to-capacity math (`0x40d076f8`),

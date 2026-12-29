@@ -352,9 +352,9 @@ int fx_z63_port_master_on(void) {
 int fx_z63_gate_set_master(FxPortState *s, int on) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return Z63_GATE_ERR_INVALID;
+    fs->gate.failed_rollback_mask = 0u;
     if (!on) {
         /* Skip unarmed features so turning off never reports bogus rollback failures. */
-        fs->gate.failed_rollback_mask = 0u;
         atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
         atomic_store_explicit(&fs->gate.master_on, 0u, memory_order_release);
         fx_z63_cancel_pixel(fs);
@@ -372,7 +372,7 @@ int fx_z63_gate_set_master(FxPortState *s, int on) {
         fs->gate.armed_mask = 0u;
     } else {
         atomic_store_explicit(&fs->gate.master_on, 1u, memory_order_release);
-        fs->gate.failed_rollback_mask = 0u;
+        fx_z63_rewrite_resume();
         fs->font.autoload_done = 0u;
     }
     atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);

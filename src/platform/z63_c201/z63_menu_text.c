@@ -22,7 +22,7 @@ int fx_z63_skip_font_fallback(FxPortState *s, const void *request) {
 }
 
 #ifndef FX_PORT_VERSION_STR
-#define FX_PORT_VERSION_STR "v0.5.2-beta.8"
+#define FX_PORT_VERSION_STR "v0.5.2-beta.9"
 #endif
 
 #ifdef FX_CORE_PORT_DYNAMIC_DRIVE
@@ -244,7 +244,7 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"調整取景格線、手持提示、快門聲等輔助。",
         u"調整主體識別、人臉登記與對焦模型擴展。",
         u"調整系統設定、USB 偵錯、模組管理與開發者選項。",
-        u"調整其他歸類或未分類的擴展功能開關。",
+        u"調整其他類別或未分類的擴展功能開關。",
         u"檢視目前版本、授權條款與開源說明資訊。",
         u"管理已載入的擴展功能、按需模組與系統設定（不寫入快閃記憶體）。",
         u"顯示目前虛擬 NVM 設定保護狀態（僅儲存在記憶體與記憶卡）。",
@@ -272,8 +272,8 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"顯示模組狀態。在擴展功能末行按 OK 更新模組。",
         u"檢視並啟用或停用記憶卡中的各個模組。",
         u"開機時是否自動載入記憶卡上的擴展功能。",
-        u"允許遠端操控選單、按鍵、開關與記憶體探測，平時請關閉。",
-        u"連接電腦讀寫擴展檔案與檢視日誌（預設開啟）。",
+        u"允許外部操控選單與開關、模擬按壓及檢視記憶體。平時請關閉。",
+        u"連接電腦可存取擴展檔案及檢視系統記錄（預設開啟）。",
         u"格式化記憶卡時保護擴展資料夾不被刪除。",
         u"清除本次執行的虛擬修改，恢復預設狀態。",
         u"重設啟動設定，下次開機恢復正常啟動。",

@@ -271,6 +271,7 @@ FxResult fx_z63_module_service_resource(void *c, uint32_t op, const FxNamedBindi
     (void)c; (void)op; (void)b; (void)o; (void)t; (void)k; (void)q; (void)a; return FX_CAPABILITY;
 }
 void fx_z63_module_services_stop_all(void) {}
+void fx_z63_rewrite_resume(void) {}
 void fx_z63_module_services_tick(void) {}
 void fx_z63_r3d_ne_tick(void) {}
 void fx_z63_nlog_nr_tick(void) {}

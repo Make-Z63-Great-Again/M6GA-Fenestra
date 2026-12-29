@@ -88,6 +88,7 @@ void fx_ptp_enable(FxPtp *p, int on) { (void)p; g_ptp_enabled = on; }
 void fx_linux_revoke(void) { g_linux_revoked = 1; }
 void fx_z63_font_detach(FxPortState *s) { (void)s; g_font_detached = 1; }
 void fx_z63_module_services_stop_all(void) {}
+void fx_z63_rewrite_resume(void) {}
 int fx_z63_opengate_can_toggle(void) { return 1; }
 void fx_z63_module_services_tick(void) {}
 

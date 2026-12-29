@@ -100,6 +100,7 @@ void fx_z63_font_detach(FxPortState *s) { (void)s; }
 void fx_linux_revoke(void) {}
 void fx_ptp_enable(FxPtp *p, int on) { (void)p; (void)on; }
 void fx_z63_module_services_stop_all(void) {}
+void fx_z63_rewrite_resume(void) {}
 int fx_z63_opengate_can_toggle(void) { return 0; }
 int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { abort(); }
 uint32_t test_card_read(int32_t fd, void *p, uint32_t n, uint32_t *done) { abort(); }
