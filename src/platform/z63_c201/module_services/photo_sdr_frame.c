@@ -10,7 +10,7 @@ enum { PT_FRAME_SLOTS = 128u, PT_FRAME_BITS = 7u };
 _Static_assert(PT_FRAME_SLOTS == (1u << PT_FRAME_BITS), "token index");
 
 typedef struct {
-    _Atomic uint64_t token, color, issued;
+    _Atomic uint64_t token, color, issued, writer;
     _Atomic uintptr_t context, prepared_job;
     _Atomic uint32_t sequence, combo;
 } Exposure;
@@ -54,8 +54,10 @@ void pt_sdr_forget(uintptr_t context)
     for (unsigned i = 0; i < PT_FRAME_SLOTS; ++i) {
         Exposure *f = &frames[(position(context) + i) & (PT_FRAME_SLOTS - 1u)];
         uint64_t old = atomic_load_explicit(&f->token, memory_order_acquire);
-        if (old && old != RESERVED && f->context == context)
+        if (old && old != RESERVED && f->context == context) {
             pt_sdr_retire(old);
+            pt_sc_forget(old);
+        }
     }
 }
 
@@ -80,6 +82,7 @@ int pt_sdr_track(uintptr_t context, uint32_t sequence, uint32_t combo)
         f->prepared_job = 0u;
         f->color = 0u;
         f->issued = 0u;
+        f->writer = ~token;
         atomic_fetch_add(&live, 1u);
         atomic_store_explicit(&f->token, token, memory_order_release);
         return 1;
@@ -112,29 +115,39 @@ void pt_sdr_prepare(uintptr_t work)
     if (!t) return;
     Exposure *f = lookup(t);
     uint32_t seq = u32(job, 0);
-    /* Only revoke the current ISP association, never a token already
-     * issued to a writer. A later retry must see its own color load. */
-    uintptr_t previous = job;
-    if (f->token == t && atomic_compare_exchange_strong(&f->prepared_job, &previous, 0u)) {
-        uint64_t old_color = t;
-        (void)atomic_compare_exchange_strong(&f->color, &old_color, 0u);
-    }
+    /* A retry can contain another copy of the same job. Invalidate the old
+     * pair of loads before testing the new path, even if it is rejected.
+     * A different sequence cannot revoke a live exposure. */
+    uint32_t bound = f->sequence;
+    if (f->token != t || (bound && bound != seq)) return;
+    f->prepared_job = 0u;
+    f->color = 0u;
+    f->issued = 0u;
     if (!seq || seq == UINT32_MAX || *(const volatile uint8_t *)(ctx + 0x2ce) ||
         *(const volatile uint8_t *)(job + 0x397) ||
         *(const volatile uint8_t *)(work + 0x68d4) || u32(ctx, 0x2578)) return;
     uint32_t empty = 0u;
     if (!atomic_compare_exchange_strong(&f->sequence, &empty, seq) && empty != seq) return;
-    if (f->token == t) {
-        f->color = 0u;
-        f->prepared_job = job;
-    }
+    if (f->token == t) f->prepared_job = job;
+}
+
+/* A writer admitted after both ISP selections may finish its own previews
+ * and file metadata. Its claim cannot authorize another main encode. */
+int pt_sdr_claim_writer(uint64_t token)
+{
+    if (!token || token == RESERVED) return 0;
+    Exposure *f = lookup(token);
+    uint64_t idle = ~token;
+    return f->token == token && f->issued == token &&
+           atomic_compare_exchange_strong(&f->writer, &idle, token) &&
+           f->token == token;
 }
 
 int pt_sdr_token_valid(uint64_t token)
 {
     if (!token || token == RESERVED) return 0;
     Exposure *f = lookup(token);
-    return f->issued == token && f->token == token;
+    return (f->issued == token || f->writer == token) && f->token == token;
 }
 
 void pt_sdr_retire(uint64_t token)
@@ -157,7 +170,7 @@ uint64_t pt_sdr_request(uintptr_t job)
 uint64_t pt_sdr_job_token(uintptr_t job)
 {
     uint64_t t = pt_sdr_request(job);
-    return pt_sdr_token_valid(t) ? t : 0u;
+    return t && lookup(t)->issued == t && lookup(t)->token == t ? t : 0u;
 }
 
 /* The two ISP loads are in the same straight-line stock path. A color-space

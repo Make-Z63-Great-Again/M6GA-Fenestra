@@ -37,7 +37,9 @@ static unsigned failures;
 void fx_z63_photo_tools_sdr_failed(uint32_t seq) { assert(seq==37); ++failures; }
 
 enum Case { SYNC, HLG, BAD_DEPTH, ENCODE, COPY, WRONG_ENTRY, NO_COLOR, BOX_ERROR,
-            NO_RESULT, HEADER_ONLY, EMPTY, TOO_MANY, BAD_SUM, HIGH_WORD, FULL_VECTOR, PAIRED, SHORT_PAIR };
+            NO_RESULT, HEADER_ONLY, EMPTY, TOO_MANY, BAD_SUM, HIGH_WORD, FULL_VECTOR,
+            SECOND_MISSING, SECOND_VALID, SECOND_SAME, RETRY_FAIL, RECYCLE, ASYNC,
+            PAIRED, SHORT_PAIR, DURING_WRITER };
 static struct {
     U ctx[0x2600/8], job[0x720/8], work[0x6900/8], file[0x980/8], pool[16];
     U request[10], params[20], out[2], stage[2], raw[4], status, entry[0x300/8], nef[0x300/8];
@@ -47,9 +49,9 @@ static void link_to(U p,U v) { memcpy((void *)p,&v,sizeof v); }
 
 static void encode(enum Case test, unsigned n)
 {
-    int pair=test>=PAIRED;
+    int pair=test>=PAIRED, queued=pair || test==ASYNC;
     unsigned role=n==1?0:(n%2?1:2);
-    U ret=!pair?SC_RET_SYNCR:n==1?SC_RET_MAIN:role==1?SC_RET_SMALL:SC_RET_LARGE;
+    U ret=!queued?SC_RET_SYNCR:n==1?SC_RET_MAIN:role==1?SC_RET_SMALL:SC_RET_LARGE;
     U src=(U)f.pool+(role==0?0x30:role==1?0x20:0x48), args=(U)&f.request[2];
     U p=(U)f.params, out=(U)f.out, status=(U)&f.status;
     U dest[] = {0,(U)f.file+0x1b8,(U)f.file+0x758,(U)f.file+0x578,(U)f.raw,(U)&f.raw[2]};
@@ -64,15 +66,15 @@ static void encode(enum Case test, unsigned n)
     uint8_t cfg[64]={0}, expected[64]={0};
     memcpy(cfg+56,(uint8_t[]){9,18,9,1},4);
     memcpy(expected,cfg,sizeof cfg);
-    if (test!=HLG && test!=BAD_DEPTH) memcpy(expected+56,(uint8_t[]){1,13,6},3);
+    if (test!=HLG && test!=BAD_DEPTH && test!=RETRY_FAIL) memcpy(expected+56,(uint8_t[]){1,13,6},3);
     pt_sc_vui(p,cfg);
     assert(!memcmp(cfg,expected,sizeof cfg));
-    if (pair) {
+    if (queued) {
         pt_sc_wait((U)f.job,1);
         f.status=1;
         pt_sc_finish(status);
     } else pt_sc_sync(p,test==ENCODE);
-    U result=pair && n<5?(U)f.stage:out;
+    U result=queued && n<(pair?5u:3u)?(U)f.stage:out;
     word(result+8,size);
     pt_sc_copy(result,dest[n],test==COPY,n==4?SC_RET_RAW_LARGE:n==5?SC_RET_RAW_SMALL:0);
 }
@@ -94,11 +96,36 @@ static void exercise(enum Case test)
     assert(pt_sdr_project(c,j,PT_SDR_ISP_TONE)==!native);
     T t=pt_sdr_job_token(j);
     assert(!!t==!native);
-    for (unsigned n=1;n<=(test==SHORT_PAIR?4:pair?5:1);n++) encode(test,n);
+    for (unsigned n=1;n<=(test==SHORT_PAIR?4:pair?5:test==ASYNC?3:1);n++) {
+        if ((test==RETRY_FAIL && n==1) || (test==DURING_WRITER && n==2)) {
+            ((uint8_t *)w)[0x68d4]=1;
+            pt_sdr_prepare(w);
+            assert(!pt_sdr_project(c,j,PT_SDR_ISP_COLOR));
+            assert(!pt_sdr_project(c,j,PT_SDR_ISP_TONE));
+            assert(!pt_sdr_job_token(j) && pt_sdr_request(j)==t);
+            assert(pt_sdr_token_valid(t)==(test==DURING_WRITER));
+            ((uint8_t *)w)[0x68d4]=0;
+        }
+        encode(test,n);
+    }
     link_to(e,main_image);
-    if (pair) { link_to(e+8,file+0x578); link_to(e+16,file+0x758); }
+    if (pair || test==ASYNC) { link_to(e+8,file+0x578); link_to(e+16,file+0x758); }
     link_to(e+0x50,c); link_to(e+0x58,test==WRONG_ENTRY?e+8:e); word(e+0x2b8,3);
+    if (test==RECYCLE) {
+        pt_sdr_forget(c);
+        word(j,38); word(w,38);
+        assert(!pt_sdr_request(j) && !pt_sc_entry(j,w,e,3));
+        assert(!failures && !((uint8_t *)w)[4] && !pt_sc_detach(file));
+        return;
+    }
     T entry=pt_sc_entry(j,w,e,3);
+    if (test==RETRY_FAIL) {
+        assert(!entry && ((uint8_t *)w)[4]==1 && failures==1);
+        assert(!pt_sc_detach(file));
+        pt_sdr_forget(c);
+        assert(!pt_sdr_request(j));
+        return;
+    }
     int refused=(test>=BAD_DEPTH && test<=WRONG_ENTRY) || test==SHORT_PAIR;
     assert(entry==(refused?0:t) && !pt_sdr_codec_ready(t));
     if (!refused) {
@@ -125,8 +152,23 @@ static void exercise(enum Case test)
         word(a+0x22c,(uint32_t)total);
         link_to(a+0x40,total+(test==HIGH_WORD?(UINT64_C(1)<<32):0));
         pt_sc_entry_result(entry,j,w,a,test==NO_RESULT?0:64);
+        if (test==SECOND_MISSING || test==SECOND_SAME || test==SECOND_VALID) {
+            U second=test==SECOND_SAME?e:(U)f.nef;
+            if (second!=e) memcpy(f.nef,f.entry,sizeof f.entry);
+            link_to(second+0x58,second);
+            assert(pt_sdr_codec_ready(t) && pt_sc_entry(j,w,second,3)==t);
+            assert(!pt_sdr_codec_ready(t));
+            if (test==SECOND_VALID) {
+                U p=second+0x278;
+                uint16_t other[]={9,18,9,1};
+                assert(!pt_sc_box(p,&box) && box==t);
+                pt_sc_nclx(p,main_image,other);
+                assert(!pt_sc_check(p,box,0) && other[1]==13);
+            }
+            pt_sc_entry_result(t,j,w,second+0x48,64);
+        }
     }
-    if (test==PAIRED) {
+    if (test==PAIRED || test==DURING_WRITER) {
         U raw=(U)f.nef;
         link_to(raw+8,file+0x938); link_to(raw+16,file+0x950);
         link_to(raw+0x50,c); link_to(raw+0x58,raw); word(raw+0x2b8,1);
@@ -134,7 +176,8 @@ static void exercise(enum Case test)
         link_to(raw+0x88,4096);
         pt_sc_entry_result(t,j,w,raw+0x48,64);
     }
-    unsigned ok=test==SYNC || test==FULL_VECTOR || test==PAIRED;
+    unsigned ok=test==SYNC || test==FULL_VECTOR || test==PAIRED || test==DURING_WRITER ||
+                test==ASYNC || test==SECOND_VALID;
     assert(pt_sdr_codec_ready(t)==(int)ok);
     assert(failures==(!native && !ok) && ((uint8_t *)w)[4]==failures);
     assert(pt_sc_detach(file)==t && !pt_sc_detach(file));
@@ -145,7 +188,7 @@ static void exercise(enum Case test)
 
 int main(void)
 {
-    for (int i=SYNC;i<=SHORT_PAIR;i++) exercise((enum Case)i);
+    for (int i=SYNC;i<=DURING_WRITER;i++) exercise((enum Case)i);
     exercise(HLG);
     exercise(SYNC);
     return 0;

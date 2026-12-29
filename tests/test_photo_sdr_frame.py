@@ -162,13 +162,34 @@ int main(void)
         pt_sdr_prepare(key(f->work));
         assert(!pt_sdr_project(key(f->c),key(f->j),PT_SDR_ISP_COLOR));
         assert(!pt_sdr_project(key(f->c),key(f->j),PT_SDR_ISP_TONE));
-        assert(pt_sdr_job_token(key(f->j))==paired);
+        /* A previously rendered frame cannot grant a new codec operation
+         * after a rejected retry. The request remains recognizable. */
+        assert(pt_sdr_request(key(f->j))==paired);
+        assert(!pt_sdr_job_token(key(f->j)) && !pt_sdr_token_valid(paired));
+        assert(!pt_sdr_project(key(f->c),0,PT_SDR_TONE));
         *bad[i]=0;
         pt_sdr_prepare(key(f->work));
         assert(!pt_sdr_project(key(f->c),key(f->j),PT_SDR_ISP_TONE));
         assert(pt_sdr_project(key(f->c),key(f->j),PT_SDR_ISP_COLOR));
+        assert(!pt_sdr_job_token(key(f->j)));
         assert(pt_sdr_project(key(f->c),key(f->j),PT_SDR_ISP_TONE));
+        assert(pt_sdr_job_token(key(f->j))==paired);
     }
+    /* Reconstructed jobs share the exposure, not a prior attempt's ISP
+     * selection. Another sequence must not revoke the current one. */
+    uint64_t copy[0x720/8];memcpy(copy,f->j,sizeof copy);
+    f->work[3]=key(copy);
+    store32(copy,0,8);
+    pt_sdr_prepare(key(f->work));
+    assert(pt_sdr_job_token(key(f->j))==paired);
+    store32(copy,0,7);
+    pt_sdr_prepare(key(f->work));
+    assert(!pt_sdr_job_token(key(copy)) && !pt_sdr_job_token(key(f->j)));
+    assert(!pt_sdr_project(key(f->c),key(f->j),PT_SDR_ISP_COLOR));
+    assert(pt_sdr_project(key(f->c),key(copy),PT_SDR_ISP_COLOR));
+    assert(!pt_sdr_job_token(key(copy)));
+    assert(pt_sdr_project(key(f->c),key(copy),PT_SDR_ISP_TONE));
+    assert(pt_sdr_job_token(key(copy))==paired);
     pt_sdr_retire(paired);
     assert(!pt_sdr_project(key(f->c),0,PT_SDR_CACHE_TONE));
     assert(!pt_sdr_project(key(f->c),0,PT_SDR_CACHE_COLOR));

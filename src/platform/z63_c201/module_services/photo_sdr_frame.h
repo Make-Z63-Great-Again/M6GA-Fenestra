@@ -21,6 +21,8 @@ void pt_sdr_prepare(uintptr_t work);
 int pt_sdr_project(uintptr_t context, uintptr_t owner, uint32_t field);
 uint64_t pt_sdr_job_token(uintptr_t job);
 int pt_sdr_token_valid(uint64_t token);
+int pt_sdr_claim_writer(uint64_t token);
+void pt_sc_forget(uint64_t token);
 
 #endif
 #endif

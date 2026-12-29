@@ -57,7 +57,7 @@ def build_gates(tmp):
     stub = tmp / 'seams.c'
     stub.write_text(STUBS, encoding='ascii')
     for src in [stub, MS / 'photo_tools_svc.c', MS / 'photo_tools_ops.c', MS / 'photo_sdr_frame.c',
-                MS / 'photo_tools_gates.S']:
+                MS / 'photo_sdr_codec.c', MS / 'photo_tools_gates.S']:
         obj = tmp / (src.name + '.o')
         subprocess.run(['clang', '-target', 'aarch64-none-elf', '-O2', '-ffreestanding',
                         '-ffunction-sections', '-fdata-sections', '-DFX_CARD_PORT_INPUTS=1',
