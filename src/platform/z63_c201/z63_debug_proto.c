@@ -157,10 +157,11 @@ static uint32_t sys_gate_get_set(FxPortState *s, const FxZ63DebugControlCall *c,
     } else if (in_k_catalog) {
         uint64_t bmask = UINT64_C(1) << bit;
         uint64_t target = (fs->gate.catalog_mask & bmask) ? fs->gate.next_mask : fs->gate.enabled_mask;
-        armed = (fid == Z63_FEATURE_DEBUG_BRIDGE) ? (uint32_t)fx_z63_gate_get_feature(fs, fid)
-                                                 : ((target & bmask) != 0u);
+        int developer = fx_z63_gate_volatile_dev(fid);
+        armed = developer ? (uint32_t)fx_z63_gate_get_feature(fs, fid) : ((target & bmask) != 0u);
         visible = 1u;
-        persisted = (disk_ok && (disk_mask & bmask)) ? 1u : 0u;
+        persisted = developer ? (atomic_load(&fs->gate.dev_disk) == Z63_DEV_ON)
+                              : (disk_ok && (disk_mask & bmask));
     } else {
         return FX_Z63_DEBUG_ARGUMENT;
     }

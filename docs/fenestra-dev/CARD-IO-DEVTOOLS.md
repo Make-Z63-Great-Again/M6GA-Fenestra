@@ -17,7 +17,7 @@
   状态机（路径白名单、临时文件、CRC32/SHA-256 校验、备份、替换/删除/回滚）。
 - `src/z63_debug_protocol.c`、`include/z63_debug_bridge.h`：FDBG v2 卡 FS
   协议操作；`Audio/Flash/NVM/固件写` 仍不存在或拒绝。
-- 菜单项：`扩展功能 -> 系统与调试 -> 开发者模式`（英文 Developer Mode；默认关闭）。
+- 菜单项：`扩展功能 -> 系统与调试 -> 开发者模式`（Developer Mode）。普通卡开机默认关闭。
   打开即同时启用调试桥（catalog id 24）与卡写入（catalog id 31），关闭两者
   全关；FDBG `GATE_SET` 拒绝 feature 24、31、32，主机无法远程开启或修改。
 
@@ -43,9 +43,8 @@ python -B host\fenestra_devtools.py smoke
 
 ## 写入权限与失败关闭
 
-- 卡写入与调试桥由 `开发者模式 Developer Mode` 一个开关控制，默认关闭；
-  升级后旧 GATE.CFG 的调试桥/卡写入位不会自动打开写卡，须由主人在菜单里
-  主动打开一次。主机不能远程开启该权限。
+- 开发者模式同时授权调试与受限卡写入。普通卡每次开机默认关闭。已配置的测试卡在正常启动完成后按 `S_236BBD.DEV` 恢复选择。手动关闭、关闭总开关和恢复默认均优先于旧的开启记录。设置保存失败时，断电前检查卡状态并等候重试。
+- 调试插件的第 41 位仅选择模块。原 `GATE.CFG` 的旧权限位不能打开开发者模式。调试桥拒绝远程写入 `GATE.CFG` 和 `S_236BBD.*`。机身菜单的开关控制持久选择。参见[记录格式和时序](../z63-debug-bridge.md#optional-test-card-preference)。
 - 路径白名单限制在 `A:\FENESTRA` 根及其 `PORTS`/`FONTS`/`SND`/`PLUGINS`
   子目录；拒绝 `..`、绝对路径、冒号、通配符、保留设备名、`BACKUP/` 和
   `AUDIT.LOG`。

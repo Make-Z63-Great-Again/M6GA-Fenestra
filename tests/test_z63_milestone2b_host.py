@@ -376,6 +376,7 @@ uint32_t test_card_dir_close(int32_t fd) { (void)fd; ++dir_closes; return 0u; }
 _Atomic uint32_t fx_card_port_phase;
 static unsigned mounted, gate_writes;
 int fx_card_port_card_mounted(void) { return mounted; }
+FxCardMountState fx_card_port_boot_status(void) { return ready && mounted ? FX_CARD_MOUNT_READY : FX_CARD_MOUNT_PENDING; }
 void fx_z63_set_loader_exited(uint32_t v) { (void)v; }
 void fx_startup_init_profile(FxStartup *s, int a, uint32_t id) { (void)s; (void)a; (void)id; }
 void fx_card_port_cancel_shutdown(void) {}

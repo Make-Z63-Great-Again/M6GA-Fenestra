@@ -3,20 +3,34 @@
 `debug_bridge.wlm` is a portable EL0 menu module. The C2.01 Port owns the
 USB/PTP endpoint and the privileged probes; the module only presents an
 explicit `Enable USB debug` / `Disable USB debug` switch and polls the bound
-`z63.debug.bridge` provider. Default state after every boot is **disabled**.
-The FDBG v2 protocol also exposes the controlled card IO devtools described in
-[卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md); the debug bridge (feature
-id 24) and card write permission (feature id 31) share one default-**OFF**
-menu switch, `Extensions (扩展功能) -> 系统与调试 -> 开发者模式` (Developer Mode). Turning it
-on enables both; turning it off revokes both. Developer Mode bits are strictly
-session-only: they are never persisted to `GATE.CFG` or `BOOTPKG.BIN` and are
-always stripped on boot so every power cycle starts with both OFF.
+`z63.debug.bridge` provider. On ordinary cards Developer Mode
+starts disabled. The debug bridge (feature 24) and card write permission
+(feature 31) share one switch under `扩展功能 → 系统与调试 → 开发者模式`.
+Switching it off revokes both. See [Card IO](fenestra-dev/CARD-IO-DEVTOOLS.md).
+
+### Optional test-card preference
+
+The plugin selection at bit 41 does not grant access. The two volatile permission
+bits are still stripped from `GATE.CFG`. A provisioned card can store the local
+menu choice separately in `FENESTRA/S_236BBD.DEV`. Its 16 bytes are the 8-byte
+magic `FXDEV01` with a trailing NUL, a little-endian 32-bit choice (0 or 1), and
+the little-endian CRC-32 of the first 12 bytes. The checksum detects damage.
+The temporary name `S_236BBD.DTP` is never loaded. Both names are protected
+against remote writes. Removing the preference from an ordinary build restores
+the session-only behavior.
+
+After APP_READY, normal startup completion and debug module admission, the
+loader checks the preference once. A transient read error gets one retry. A
+bad record leaves access off. Master off, a local off, or factory reset
+takes precedence. The existing settings writer saves menu changes. Check the
+save error before removing power. Closing a PTP session or unloading the
+module revokes current access without silently rewriting the menu choice.
 
 ## Safety boundary
 
 - No operation writes memory, Flash, NOR, NAND, NVM, firmware or native code.
-- Card writes are restricted to `A:\FENESTRA\` and require the on-camera menu
-  toggle. `GATE_GET` accepts the debug bridge id 24 and Card write id 31 for
+- Card writes are restricted to `A:\FENESTRA\` and require active Developer
+  Mode. `GATE_GET` accepts the debug bridge id 24 and Card write id 31 for
   diagnostics, while `GATE_SET` rejects feature ids `24`, `31`, and `32` (plus
   non-catalog hole IDs), so the host cannot enable card write or change developer
   mode and format protection remotely. Other valid catalog IDs `1..40` and
@@ -57,7 +71,9 @@ The reply is the usual offset, length, total and CRC-32 header followed by
 the data. The frame contains packed Y0/Y1/U/V samples, then the alpha plane.
 The host composites the menu layer over black. Its transparent areas omit
 the live-view video plane. The scope is the menu image before panel processing.
-Multiple menu slots and incompatible geometry are refused.
+Multiple menu slots and incompatible geometry are refused. Request the menu
+only when idle. Recording or insufficient memory headroom cancels capture.
+The guard covers the retained buffer as well as allocation and copying.
 
 ## C2.01 stock preimages
 

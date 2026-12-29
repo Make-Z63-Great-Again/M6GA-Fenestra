@@ -517,6 +517,13 @@ int main(void) {
     assert(fx_ptp_get64(rep.data + 16u) == (uint64_t)FX_PORT_SETUP_ID);
     assert(fx_ptp_get64(rep.data + 24u) == (uint64_t)(uintptr_t)&g_port.setup);
 
+    /* The merged on-camera switch must agree through both public IDs. */
+    for (uint32_t id = 24u; id <= 31u; id += 7u) {
+        assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_GET, id, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+        assert(rep.bytes == 24u && fx_ptp_get32(rep.data + 8u) == 1u && !fx_ptp_get32(rep.data + 16u));
+    }
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "s_236bbd.dev", 12u, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_UNLINK, 0, 0, 0, "S_236BBD.DTP", 12u, &rep) == FX_Z63_DEBUG_DENIED);
     /* 3. GATE_SET allows reviewed non-volatile features 1..40 and hard-denies 24/31/32. */
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 24u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 31u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);

@@ -11,10 +11,11 @@
 #include "z63_reclaim.h"
 #endif
 #pragma weak fx_z63_photo_tools_sdr_revoke
+#pragma weak fx_z63_dev_profile_poll
 extern void fx_z63_photo_tools_sdr_revoke(void);
 
 /* The card names a switch, never its persistent bit. Keep the existing FXGT positions.
- * Bit 41 selects the debug WLM only. Developer mode and write access remain volatile. */
+ * Bit 41 selects the debug WLM only. It does not authorize developer access. */
 static int reserved_name(const char *name) {
     return id_eq(name, "dev_mode") || id_eq(name, "burstc40") || id_eq(name, "af_overlay") ||
            fx_z63_gate_lookup_code(0, name);
@@ -363,6 +364,9 @@ void fx_z63_demand_loader_tick(FxPortState *s, FxZ63FeatureState *fs) {
         fx_port_worker_park(s->workers[debug - 1u], !(fx_z63_debug_session && fx_z63_debug_session()));
     if (!s->pending_bootpkg && atomic_load(&s->boot_settled) && !startup->abnormal_flag &&
         atomic_load(&startup->phase) == FX_STARTUP_RUNNING && s->nvm_guard_latched == 1u) {
+        /* Only after normal startup and catalog admission on the active card. */
+        if (debug && atomic_load(&fs->gate.dev_checked) != Z63_DEV_CHECKED && fx_z63_dev_profile_poll)
+            fx_z63_dev_profile_poll(s);
         if (s->reclaim_slots) fx_z63_reclaim_tick(s, fs, fx_load_ticks_now(), fx_load_frq_hz());
         if (s->deferred_slots) fx_z63_demand_tick(s, fx_port_start_deferred);
     }

@@ -150,6 +150,8 @@ int fx_z63_gate_record_decode(const uint8_t *raw, uint32_t bytes,
 
 void fx_z63_gate_init(FxZ63FeatureState *fs) {
     if (!fs) return;
+    /* A failed local OFF save must not rearm access on a retained warm resume. */
+    int suppress = fs->gate.dirty && fs->gate.dev_disk && fs->gate.dev_choice == Z63_DEV_OFF;
     /* Warm resume retains the owner table. Replay unsaved choices only after identity checks. */
     int retry = fs->menu2.catalog_count && fs->menu2.portable[0].stem[0] && atomic_load(&fs->gate.dirty) &&
                 atomic_load(&fs->gate.saved_valid) != Z63_GRANTS_SAVED;
@@ -157,6 +159,9 @@ void fx_z63_gate_init(FxZ63FeatureState *fs) {
     uint32_t master = retry ? atomic_load(&fs->gate.master_on) : 1u;
     memset(&fs->gate, 0, sizeof(fs->gate));
     atomic_init(&fs->gate.master_on, master);
+    atomic_init(&fs->gate.dev_checked, 0u);
+    atomic_init(&fs->gate.dev_disk, Z63_DEV_NONE);
+    atomic_init(&fs->gate.dev_choice, suppress ? Z63_DEV_OFF : Z63_DEV_NONE);
     fs->gate.enabled_mask = Z63_GATE_DEFAULT_MASK;
     if (retry) {
         fs->gate.next_mask = next;
@@ -258,6 +263,8 @@ void fx_z63_gate_boot_from_card(FxPortState *s) {
     if ((fs->gate.saved_valid & Z63_GRANTS_RETRY) && !fs->gate.master_on) master_on = 0;
     atomic_store_explicit(&fs->gate.master_on, master_on ? 1u : 0u, memory_order_release);
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
+    /* An old test-card preference cannot override a disabled master on re-enable. */
+    if (!master_on) atomic_store(&fs->gate.dev_choice, Z63_DEV_OFF);
     fs->gate.enabled_mask = mask & ~Z63_GATE_VOLATILE_DEV_MASK;
     fs->gate.restore_mask = master_on ? mask & Z63_GATE_V6_MASK : 0u;
     fs->gate.armed_mask = fs->gate.failed_rollback_mask = 0u;
@@ -265,59 +272,7 @@ void fx_z63_gate_boot_from_card(FxPortState *s) {
     fs->gate.last_result = Z63_GATE_OK;
 }
 
-static int save_record(FxZ63FeatureState *fs) {
-    if (!fx_z63_app_ready || !fx_z63_app_ready() || fx_port_media_removed()) return Z63_GATE_ERR_STORE;
-    uint8_t rec[Z63_GATE_V7_BYTES] __attribute__((aligned(512)));
-    int master_on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
-    /* A runtime gate update must not undo a pending choice for the next boot. */
-    uint32_t bytes = encode_grants(fs, master_on, rec);
-    if (fs->gate.on_card_bytes == bytes && !memcmp(fs->gate.on_card, rec, bytes)) {
-        atomic_store_explicit(&fs->gate.save_error, 0u, memory_order_release);
-        return Z63_GATE_OK;
-    }
-    if (fx_z63_port_master_on() && power_status_refuses(POWER_WRITE_SETTINGS)) {
-        atomic_store(&fs->gate.save_error, 1u);
-        return Z63_GATE_ERR_STORE;
-    }
-    char new_path[32], cfg_path[32];
-    build_gate_path(new_path, "GATE.NEW");
-    build_gate_path(cfg_path, "GATE.CFG");
-    int32_t fd = fx_port_card_open(new_path, 0x301u, 0u);
-    if (fd < 0 || fx_port_media_removed()) {
-        atomic_store_explicit(&fs->gate.save_error, 1u, memory_order_release);
-        atomic_store_explicit(&fs->gate.last_save_rc, (uint32_t)fd, memory_order_release);
-        fs->gate.last_result = Z63_GATE_ERR_STORE;
-        return Z63_GATE_ERR_STORE;
-    }
-    uint32_t done = 0u;
-    uint32_t wrc = FX_PORT_FN(FX_PORT_CARD_WRITE,
-        uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, rec, bytes, &done, 0);
-    if (fx_port_media_removed()) return Z63_GATE_ERR_STORE;
-    uint32_t crc = FX_PORT_CLOSE_FILE(fd);
-    if (wrc || crc || done != bytes) {
-        atomic_store_explicit(&fs->gate.save_error, 1u, memory_order_release);
-        atomic_store_explicit(&fs->gate.last_save_rc, wrc ? wrc : crc, memory_order_release);
-        fs->gate.last_result = Z63_GATE_ERR_STORE;
-        return Z63_GATE_ERR_STORE;
-    }
-    if (fx_port_media_removed()) return Z63_GATE_ERR_STORE;
-    /* A failed promotion can leave no GATE.CFG, even if the next choice matches the old one. */
-    fs->gate.on_card_bytes = 0u;
-    (void)fx_port_card_unlink(cfg_path);
-    if (fx_port_media_removed()) return Z63_GATE_ERR_STORE;
-    uint32_t rrc = fx_port_card_rename(new_path, cfg_path);
-    if (rrc) {
-        atomic_store_explicit(&fs->gate.save_error, 1u, memory_order_release);
-        atomic_store_explicit(&fs->gate.last_save_rc, rrc, memory_order_release);
-        fs->gate.last_result = Z63_GATE_ERR_STORE;
-        return Z63_GATE_ERR_STORE;
-    }
-    memcpy(fs->gate.on_card, rec, bytes);
-    fs->gate.on_card_bytes = bytes;
-    atomic_store_explicit(&fs->gate.save_error, 0u, memory_order_release);
-    fs->gate.last_result = Z63_GATE_OK;
-    return Z63_GATE_OK;
-}
+#include "z63_gate_store.h"
 
 int fx_z63_gate_save_to_card(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
@@ -326,7 +281,7 @@ int fx_z63_gate_save_to_card(FxPortState *s) {
     if (atomic_exchange(&fs->gate.saving, 1u)) return Z63_GATE_ERR_STORE;
     /* A change during I/O must leave dirty set for the next tick. */
     atomic_exchange(&fs->gate.dirty, 0u);
-    int rc = save_record(fs);
+    int rc = save_record(s, fs);
     if (rc != Z63_GATE_OK) atomic_store(&fs->gate.dirty, 1u);
     atomic_store(&fs->gate.saving, 0u);
     return rc;
@@ -354,7 +309,8 @@ int fx_z63_gate_set_master(FxPortState *s, int on) {
     if (!fs) return Z63_GATE_ERR_INVALID;
     fs->gate.failed_rollback_mask = 0u;
     if (!on) {
-        /* Skip unarmed features so turning off never reports bogus rollback failures. */
+        /* A subsequent master ON must not resurrect an earlier developer grant. */
+        atomic_store(&fs->gate.dev_choice, Z63_DEV_OFF);
         atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
         atomic_store_explicit(&fs->gate.master_on, 0u, memory_order_release);
         fx_z63_cancel_pixel(fs);
@@ -481,6 +437,7 @@ int fx_z63_gate_restore_factory(FxPortState *s) {
     if (fx_z63_menu2_reset_gates(fs) != Z63_GATE_OK) return Z63_GATE_ERR_STATE;
     if (fx_z63_photo_tools_sdr_revoke) fx_z63_photo_tools_sdr_revoke();
     fs->gate.enabled_mask = Z63_GATE_DEFAULT_MASK;
+    atomic_store(&fs->gate.dev_choice, Z63_DEV_OFF);
     fs->gate.failed_rollback_mask = 0u;
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
     atomic_store_explicit(&fs->gate.master_on, 1u, memory_order_release);

@@ -24,6 +24,7 @@ HARNESS = r'''
 static PowerReading battery;
 static int ready = 1;
 int fx_z63_app_ready(void) { return ready; }
+FxCardMountState fx_card_port_boot_status(void) { return ready ? FX_CARD_MOUNT_READY : FX_CARD_MOUNT_PENDING; }
 void power_status_read(PowerReading *p) { *p = battery; }
 static FxPortState g_port;
 static FxZ63FeatureState g_fs;
@@ -40,11 +41,17 @@ static uint8_t g_mock_file[Z63_GATE_V7_BYTES + 1u];
 static unsigned gate_opens, gate_reads, gate_writes;
 static uint32_t g_mock_file_len;
 static int g_fail_save, g_fail_promote;
+static uint8_t dev_file[17], dev_tmp[17];
+static uint32_t dev_len, dev_tmp_len;
+static unsigned dev_opens, dev_reads, dev_writes;
+static int dev_fail_open, dev_fail_write, dev_fail_promote, dev_err;
 
 uint32_t test_card_dir_open(const char *p, int32_t *fd) { (void)p; (void)fd; return 1u; }
 uint32_t test_card_dir_close(int32_t fd) { (void)fd; return 1u; }
 static int32_t mock_open(const char *p, uint32_t f, uint32_t a) {
     (void)f; (void)a;
+    if (p && strstr(p, "S_236BBD.DEV")) { ++dev_opens; return dev_err ? dev_err : dev_len ? 44 : (int32_t)UINT32_C(0x80000010); }
+    if (p && strstr(p, "S_236BBD.DTP")) return dev_fail_open ? -1 : 45;
     if (strstr(p, "GATE.")) ++gate_opens;
     snprintf(last_path, sizeof(last_path), "%s", p);
     if (p && strstr(p, "GATE.NEW")) return g_fail_save ? -1 : 42;
@@ -53,6 +60,10 @@ static int32_t mock_open(const char *p, uint32_t f, uint32_t a) {
     return -1;
 }
 static uint32_t mock_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
+    if (fd == 44) {
+        ++dev_reads; uint32_t c = n < dev_len ? n : dev_len;
+        memcpy(buf, dev_file, c); *done = c; return 0u;
+    }
     if (fd == 41) ++gate_reads;
     uint32_t c = n < g_mock_file_len ? n : g_mock_file_len;
     memcpy(buf, g_mock_file, c);
@@ -60,6 +71,11 @@ static uint32_t mock_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
     return 0u;
 }
 static uint32_t mock_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) {
+    if (fd == 45) {
+        ++dev_writes; if (dev_fail_write) { *done = 0; return 1u; }
+        uint32_t c = n < sizeof(dev_tmp) ? n : (uint32_t)sizeof(dev_tmp);
+        memcpy(dev_tmp, buf, c); dev_tmp_len = c; *done = c; return 0u;
+    }
     if (fd == 42) ++gate_writes;
     (void)x;
     uint32_t c = n <= sizeof(g_mock_file) ? n : (uint32_t)sizeof(g_mock_file);
@@ -69,9 +85,16 @@ static uint32_t mock_write(int32_t fd, const void *buf, uint32_t n, uint32_t *do
     return 0u;
 }
 static uint32_t mock_close(int32_t fd) { (void)fd; g_open_fd = -1; return 0u; }
-static uint32_t mock_unlink(const char *p) { (void)p; return 0u; }
+static uint32_t mock_unlink(const char *p) {
+    if (strstr(p, "S_236BBD.DEV")) dev_len = 0;
+    else if (strstr(p, "S_236BBD.DTP")) dev_tmp_len = 0;
+    return 0u;
+}
 static uint32_t mock_rename(const char *a, const char *b) {
-    (void)a;
+    if (strstr(a, "S_236BBD.DTP") && strstr(b, "S_236BBD.DEV")) {
+        if (dev_fail_promote) return 1u;
+        memcpy(dev_file, dev_tmp, dev_tmp_len); dev_len = dev_tmp_len; return 0u;
+    }
     if (g_fail_promote && strstr(b, "GATE.CFG")) {
         g_mock_file_len = 0; /* Old name unlinked, temporary file not promoted. */
         return 1u;
@@ -183,6 +206,138 @@ static void set_record_version(uint8_t *rec, char version) {
 
 FxWorkerWait *fx_port_core_loader_wait(FxPortState *s) { (void)s; return 0; }
 void fx_worker_wait_signal(void *w) { (void)w; assert(0); }
+
+
+/* Only the on-camera menu can persist a provisioned profile. */
+
+static void dev_record(uint32_t on) {
+    memset(dev_file, 0, sizeof(dev_file)); memcpy(dev_file, "FXDEV01", 7);
+    dev_file[8] = (uint8_t)on; dev_file[9] = (uint8_t)(on >> 8);
+    dev_file[10] = (uint8_t)(on >> 16); dev_file[11] = (uint8_t)(on >> 24);
+    fix_crc(dev_file, 16); dev_len = 16;
+}
+static void dev_boot(void) {
+    memset(&g_port, 0, sizeof(g_port)); memset(&g_fs, 0, sizeof(g_fs));
+    g_port.feature_state = &g_fs; ready = 1; atomic_store(&fx_port_media_lost, 0u);
+    fx_z63_gate_init(&g_fs); atomic_store(&g_port.boot_settled, 1u);
+    atomic_store(&g_fs.gate.booted, 1u); atomic_store(&g_fs.gate.master_on, 1u);
+    atomic_store(&g_fs.gate.enabled_mask, UINT64_C(0x390ac081004092));
+    atomic_store(&g_fs.gate.next_mask, UINT64_C(0x390ac081004092));
+    atomic_store(&g_fs.debug_slot, 1u);
+    assert(!fx_z63_gate_record_encode(1, g_fs.gate.enabled_mask, g_mock_file));
+    g_mock_file_len = Z63_GATE_RECORD_BYTES; g_fs.gate.on_card_bytes = g_mock_file_len;
+    memcpy(g_fs.gate.on_card, g_mock_file, g_mock_file_len);
+    dev_tmp_len = 0; dev_opens = dev_reads = dev_writes = 0;
+    dev_err = dev_fail_open = dev_fail_write = dev_fail_promote = 0;
+}
+static void test_dev_profile(void) {
+    /* No I/O at all until every boot condition is satisfied. */
+    dev_record(1); dev_boot(); ready = 0;
+    fx_z63_dev_profile_poll(&g_port); assert(dev_opens == 0 && !g_fs.gate.dev_mode);
+    ready = 1; atomic_store(&g_port.boot_settled, 0u);
+    fx_z63_dev_profile_poll(&g_port); assert(dev_opens == 0);
+    atomic_store(&g_port.boot_settled, 1u); atomic_store(&g_fs.gate.booted, 0u);
+    fx_z63_dev_profile_poll(&g_port); assert(dev_opens == 0);
+    atomic_store(&g_fs.gate.booted, 1u); atomic_store(&g_fs.gate.master_on, 0u);
+    fx_z63_dev_profile_poll(&g_port); assert(dev_opens == 0);
+    atomic_store(&g_fs.gate.master_on, 1u); atomic_store(&g_fs.gate.enabled_mask, Z63_GATE_DEFAULT_MASK);
+    fx_z63_dev_profile_poll(&g_port); assert(dev_opens == 0);
+    atomic_store(&g_fs.gate.enabled_mask, UINT64_C(0x390ac081004092));
+    g_fs.gate.on_card_bytes = 0u; fx_z63_dev_profile_poll(&g_port); assert(dev_opens == 0);
+    g_fs.gate.on_card_bytes = g_mock_file_len; atomic_store(&fx_port_media_lost, 1u);
+    fx_z63_dev_profile_poll(&g_port); assert(dev_opens == 0);
+    atomic_store(&fx_port_media_lost, 0u);
+    fx_z63_dev_profile_poll(&g_port); assert(g_fs.gate.dev_mode == 1u && dev_reads == 1u);
+    fx_z63_dev_profile_poll(&g_port); assert(dev_reads == 1u);
+
+    /* Missing, truncated, corrupt and out-of-range records stay session-only. */
+    dev_len = 0; dev_boot(); fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    dev_record(1); dev_len = 15; dev_boot(); fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    dev_record(1); dev_file[12] ^= 1; dev_boot(); fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    dev_record(2); dev_boot(); fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    dev_record(1); dev_file[16] = 0; dev_len = 17; dev_boot(); fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+
+    /* Non-menu changes never persist. Menu changes persist both states, leaving other bits alone. */
+    dev_record(1); dev_boot(); fx_z63_dev_profile_poll(&g_port);
+    uint64_t old = atomic_load(&g_fs.gate.enabled_mask), oldnext = atomic_load(&g_fs.gate.next_mask);
+    assert(!fx_z63_gate_set_dev_mode(&g_port, 0));
+    assert(!fx_z63_gate_save_to_card(&g_port)); assert(dev_file[8] == 1 && dev_writes == 0);
+    assert(!fx_z63_gate_dev_menu(&g_port, 0)); assert(!fx_z63_gate_save_to_card(&g_port));
+    assert(dev_len == 16 && dev_file[8] == 0);
+    assert(atomic_load(&g_fs.gate.enabled_mask) == old && atomic_load(&g_fs.gate.next_mask) == oldnext);
+    dev_boot(); fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    assert(!fx_z63_gate_dev_menu(&g_port, 1)); assert(!fx_z63_gate_save_to_card(&g_port));
+    assert(dev_len == 16 && dev_file[8] == 1);
+    dev_boot(); fx_z63_dev_profile_poll(&g_port); assert(g_fs.gate.dev_mode);
+
+    /* Failed writing preserves the prior complete preference and reports a failure. */
+    dev_fail_open = 1; assert(!fx_z63_gate_dev_menu(&g_port, 0));
+    assert(fx_z63_gate_save_to_card(&g_port) != Z63_GATE_OK);
+    assert(dev_len == 16 && dev_file[8] == 1);
+    dev_fail_open = 0; assert(!fx_z63_gate_save_to_card(&g_port)); assert(dev_file[8] == 0);
+
+    /* Master-off and restore factory clear future automatic activation. */
+    assert(!fx_z63_gate_dev_menu(&g_port, 1)); assert(!fx_z63_gate_save_to_card(&g_port));
+    assert(!fx_z63_gate_set_master(&g_port, 0)); assert(!fx_z63_gate_save_to_card(&g_port));
+    assert(dev_len == 0 || dev_file[8] == 0);
+    dev_boot(); fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    dev_record(1); dev_boot(); fx_z63_dev_profile_poll(&g_port);
+    assert(!fx_z63_gate_restore_factory(&g_port)); assert(!fx_z63_gate_save_to_card(&g_port));
+    assert(dev_len == 0 || dev_file[8] == 0);
+    dev_boot(); fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+    /* The real FXGT6 13-module record must stay identical across both choices. */
+    dev_record(1); dev_boot(); fx_z63_dev_profile_poll(&g_port);
+    uint8_t original[Z63_GATE_RECORD_BYTES]; memcpy(original, g_mock_file, sizeof(original));
+    unsigned cfg_writes = gate_writes;
+    assert(!fx_z63_gate_dev_menu(&g_port, 0));
+    dev_fail_write = 1; assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STORE);
+    assert(g_fs.gate.dirty && g_fs.gate.save_error && dev_file[8] == 1 && !g_fs.gate.dev_mode);
+    dev_fail_write = 0; assert(!fx_z63_gate_save_to_card(&g_port)); assert(dev_file[8] == 0);
+    assert(!fx_z63_gate_dev_menu(&g_port, 1));
+    dev_fail_promote = 1; assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STORE);
+    assert(dev_len == 0 && g_fs.gate.dirty && g_fs.gate.dev_disk == Z63_DEV_UNCERTAIN);
+    dev_fail_promote = 0; assert(!fx_z63_gate_dev_menu(&g_port, 0));
+    assert(!fx_z63_gate_save_to_card(&g_port)); assert(dev_len == 16 && dev_file[8] == 0);
+    assert(!memcmp(original, g_mock_file, sizeof(original)) && cfg_writes == gate_writes);
+
+    /* A master-off boot may have no debug slot and no poll before the next save. */
+    dev_record(1); dev_boot();
+    assert(!fx_z63_gate_record_encode(0, UINT64_C(0x390ac081004092), g_mock_file));
+    fx_z63_gate_init(&g_fs); fx_z63_gate_boot_from_card(&g_port);
+    assert(!g_fs.gate.master_on && g_fs.gate.booted);
+    assert(!fx_z63_gate_set_master(&g_port, 1));
+    assert(!fx_z63_gate_save_to_card(&g_port));
+    assert(!g_fs.gate.dev_mode && dev_len == 16 && dev_file[8] == 0);
+    fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode);
+
+    /* Reset must also reach the optional setting when it precedes the first poll. */
+    dev_record(1); dev_boot(); assert(!fx_z63_gate_restore_factory(&g_port));
+    assert(!fx_z63_gate_save_to_card(&g_port)); assert(dev_len == 16 && dev_file[8] == 0);
+    assert(!g_fs.gate.dev_mode);
+
+    /* Retry a transient read once. Missing and corrupt files are final for this boot. */
+    dev_record(1); dev_boot(); dev_err = -1; fx_z63_dev_profile_poll(&g_port);
+    assert(!g_fs.gate.dev_mode && dev_opens == 1); dev_err = 0;
+    fx_z63_dev_profile_poll(&g_port); assert(g_fs.gate.dev_mode && dev_opens == 2);
+    dev_record(1); dev_boot(); dev_err = -1;
+    for (int i = 0; i < 10; i++) fx_z63_dev_profile_poll(&g_port);
+    assert(!g_fs.gate.dev_mode && dev_opens == 2);
+    dev_len = 0; dev_boot(); fx_z63_dev_profile_poll(&g_port);
+    dev_record(1); fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode && dev_opens == 1);
+    dev_record(1); dev_file[15] ^= 1; dev_boot(); fx_z63_dev_profile_poll(&g_port);
+    dev_record(1); fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode && dev_opens == 1);
+
+    /* A locally queued OFF supersedes the old ON even before loader settlement. */
+    dev_record(1); dev_boot(); g_port.boot_settled = 0;
+    assert(!fx_z63_gate_set_master(&g_port, 0));
+    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STORE && g_fs.gate.dirty);
+    assert(!dev_opens && dev_file[8] == 1);
+    g_port.boot_settled = 1; assert(!fx_z63_gate_save_to_card(&g_port)); assert(dev_file[8] == 0);
+    dev_record(1); dev_boot(); g_fs.gate.catalog_mask = Z63_GATE_DEBUG_MODULE;
+    g_fs.gate.next_mask &= ~Z63_GATE_DEBUG_MODULE;
+    fx_z63_dev_profile_poll(&g_port); assert(!g_fs.gate.dev_mode && !dev_opens);
+
+}
 
 static void test_gate(void) {
     memset(&g_port, 0, sizeof(g_port));
@@ -1049,6 +1204,7 @@ static void test_file_and_callbacks(void) {
 
 int main(void) {
     test_gate();
+    test_dev_profile();
     test_portable_switches();
     test_portable_resume();
     test_switch_restart();

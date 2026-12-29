@@ -38,7 +38,7 @@ static int menu_index(FxZ63FeatureState *fs, const FxNativePage *page) {
 static uint32_t dev_mode_toggle_action(void *p) {
     (void)p; FxPortState *s = fx_port_state(); FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return 1u;
-    (void)fx_z63_gate_set_dev_mode(s, !atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire));
+    (void)fx_z63_gate_dev_menu(s, !atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire));
     if (fs->cat_built[3]) fx_port_refresh_page(s, &fs->cat_menus[3].page);
     return 1u;
 }

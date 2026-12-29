@@ -164,7 +164,10 @@ typedef struct {
     _Atomic uint32_t saving;
     uint32_t retry_ticks;
     uint8_t on_card[Z63_GATE_V7_BYTES];
-    uint32_t on_card_bytes, master_only;
+    uint32_t on_card_bytes;
+    uint8_t master_only;
+    /* Keep the original gate state layout. The disk choice survives teardown separately. */
+    _Atomic uint8_t dev_checked, dev_disk, dev_choice;
     FxZ63PortableKey saved[Z63_PORTABLE_COUNT];
     _Atomic uint32_t saved_valid;
     int32_t last_result;
@@ -410,6 +413,11 @@ int fx_z63_gate_save_to_card(FxPortState *s);
 int fx_z63_gate_safe_format(FxPortState *s, int toggle);
 int fx_z63_gate_set_master(FxPortState *s, int on);
 int fx_z63_gate_set_dev_mode(FxPortState *s, int on);
+enum { Z63_DEV_NONE = 0, Z63_DEV_OFF, Z63_DEV_ON, Z63_DEV_UNCERTAIN };
+enum { Z63_DEV_UNREAD = 0, Z63_DEV_CHECKED, Z63_DEV_RETRY };
+#define Z63_GATE_DEBUG_MODULE (UINT64_C(1) << 41)
+void fx_z63_dev_profile_poll(FxPortState *s);
+int fx_z63_gate_dev_menu(FxPortState *s, int on);
 int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on);
 int fx_z63_gate_get_feature(FxZ63FeatureState *fs, uint32_t id_code);
 int fx_z63_gate_restore_factory(FxPortState *s);
