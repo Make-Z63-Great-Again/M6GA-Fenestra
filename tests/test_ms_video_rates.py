@@ -768,6 +768,9 @@ int main(void) {
     assert(rwpr_display_rate(100000000u) == (uint64_t)rwpr_scale_rate(100000000u, 2u, 3u));
     assert(rwpr_display_rate(100000000u) > 66000000u && rwpr_display_rate(100000000u) < 67000000u);
     assert(fx_z63_recording_stopping() == take);
+    unsigned closing_views = views;
+    assert(rwpr_display_rate(100000000u) == (uint64_t)rwpr_scale_rate(100000000u, 2u, 3u));
+    assert(views == closing_views);
     encoder_copy = dispatched_grade = 0u;
     describe_result = 8u; /* stock size warning after a complete description */
     assert(rwpr_on_describe(0x6000u) == 8u && rwpr_format_is(description.data_format, RWPR_422));
@@ -793,6 +796,7 @@ int main(void) {
     assert(start_grade(0u) == RWPR_422);
     encoder_copy = RWPR_HQ;
     assert(rwpr_on_describe(0x6000u) == 0u && calls == 6u);
+    assert(rwpr_display_rate(80000000u) == 80000000u);  /* Lost encoder grade. */
     assert(rwpr_format_is(description.data_format, RWPR_HQ) && rwpr_writer_precheck() == FX_STATE);
     fx_z63_recording_stopped();
     fx_z63_prores_grade_service.stop();
@@ -871,15 +875,33 @@ int main(void) {
             memcpy(q.data, &gs, sizeof gs);
             assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
             uint64_t exp = (uint64_t)rwpr_scale_rate(80000000u, weights[gi], 57932u);
-            assert(rwpr_display_rate(80000000u) == exp);
+            /* Returning to live view must not walk firmware routes, look at
+             * encoder memory or verify the MOV template on every redraw. */
+            unsigned before_display = views;
+            for (unsigned redraw = 0; redraw < 256; ++redraw)
+                assert(rwpr_display_rate(80000000u) == exp);
+            assert(views == before_display);
+            master = 0;
+            assert(rwpr_display_rate(80000000u) == 80000000u);
+            master = 1;
+            ready = 0;
+            assert(rwpr_display_rate(80000000u) == 80000000u);
+            ready = 1;
             assert(rwpr_display_rate(80000000u) < 80000000u);
             assert(rwpr_current_rate(80000000u) == 80000000u);
             assert(rwpr_display_rate(0u) == 0u);
+            /* A periodic integrity failure must revoke the preview snapshot. */
+            deny_field = 1u;
+            assert(!rwpr_writer_state().active);
+            deny_field = 0u;
+            assert(rwpr_display_rate(80000000u) == 80000000u);
             /* Switch to HQ returns stock. */
             gs.grade = RWPR_HQ;
             memcpy(q.data, &gs, sizeof gs);
             assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
+            before_display = views;
             assert(rwpr_display_rate(80000000u) == 80000000u);
+            assert(views == before_display);
         }
         gs.grade = RWPR_422;
         memcpy(q.data, &gs, sizeof gs);

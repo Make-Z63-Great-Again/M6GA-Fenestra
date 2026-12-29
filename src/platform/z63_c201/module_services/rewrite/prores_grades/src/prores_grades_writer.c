@@ -265,15 +265,38 @@ uint64_t rwpr_current_rate(uint64_t stock) {
     return choice.grade == RWPR_HQ ? stock : rwpr_scale_rate(stock, choice.row.rate_weight, choice.hq_weight);
 }
 
+static inline uint32_t choice_word(const _Atomic uint32_t *words, size_t offset) {
+    return atomic_load_explicit(&words[offset / sizeof(uint32_t)], memory_order_relaxed);
+}
+
+/* This runs on the camera's capacity/preview path, up to four times for
+ * one refresh. Only consume the policy already checked by enable, the
+ * service tick and encoder start. No probing encoder pages or hashing MOV
+ * templates here. Read just the published rate fields and reject a race. */
 uint64_t rwpr_display_rate(uint64_t stock) {
-    if (!stock || !RWPR_WRITER_FACTS_VERIFIED || rwpr_writer_precheck() != FX_OK) return stock;
-    RwprChoice choice = {0};
-    RwprPhase phase = rwpr_port_recording_phase();
-    if (phase == RWPR_PHASE_RECORDING || phase == RWPR_PHASE_FINISHING) {
-        snapshot(&recording, &choice);
-        if (choice.session != fx_z63_recording_session() || verdict_is(&choice, VERDICT_LOST)) return stock;
-    } else {
-        snapshot(&selection, &choice);
+    if (!stock || !RWPR_WRITER_FACTS_VERIFIED || atomic_load_explicit(&failed, memory_order_acquire))
+        return stock;
+    const FxZ63RecordingSnapshot take = fx_z63_recording_snapshot();
+    const bool live = take.phase == FX_Z63_RECORDING_ACTIVE || take.phase == FX_Z63_RECORDING_FINISHING;
+    const ChoiceCell *cell = live ? &recording : &selection;
+    const uint32_t serial = atomic_load_explicit(&cell->serial, memory_order_acquire);
+    if (!serial) return stock;
+    const _Atomic uint32_t *words = cell->slot[serial % RW_PUBLISH_SLOTS];
+    const uint32_t grade = choice_word(words, offsetof(RwprChoice, grade));
+    if (!grade || grade >= RWPR_GRADES) return stock;
+    const uint32_t weight = choice_word(words, offsetof(RwprChoice, row.rate_weight));
+    const uint32_t hq = choice_word(words, offsetof(RwprChoice, hq_weight));
+    if (live) {
+        const uint32_t start = choice_word(words, offsetof(RwprChoice, start));
+        if (!start || choice_word(words, offsetof(RwprChoice, session)) != take.session ||
+            atomic_load_explicit(&verdict[start % VERDICT_SLOTS], memory_order_acquire) == tag(start, VERDICT_LOST))
+            return stock;
     }
-    return choice.grade == RWPR_HQ ? stock : rwpr_scale_rate(stock, choice.row.rate_weight, choice.hq_weight);
+    atomic_thread_fence(memory_order_acquire);
+    if (serial != atomic_load_explicit(&cell->serial, memory_order_relaxed) ||
+        !fx_z63_app_ready() || !fx_z63_service_master_allowed()) return stock;
+    const FxZ63RecordingSnapshot now = fx_z63_recording_snapshot();
+    if (now.session != take.session || now.phase != take.phase ||
+        atomic_load_explicit(&failed, memory_order_acquire)) return stock;
+    return rwpr_scale_rate(stock, weight, hq);
 }

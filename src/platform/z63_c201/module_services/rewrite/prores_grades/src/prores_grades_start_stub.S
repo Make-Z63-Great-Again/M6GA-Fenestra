@@ -16,12 +16,11 @@ rwpr_display_rate_gate:
     ldr x16, 9f
     ldr w17, [x0]
     cbnz w17, 8f
-    stp x29, x30, [sp, #-0x20]!
+    stp x29, x30, [sp, #-16]!
     mov x29, sp
     blr x16
-    bl rwpr_display_rate
-    ldp x29, x30, [sp], #0x20
-    ret
+    ldp x29, x30, [sp], #16
+    b rwpr_display_rate      // reuse the original return address and stack
 8:  br x16                  // ProRes RAW and N-RAW keep their own rates.
 .balign 8
 9:  .quad 0x40d22150
