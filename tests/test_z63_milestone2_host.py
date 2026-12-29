@@ -1466,7 +1466,12 @@ extern uint32_t fx_test_shutter_preview_count(void);
 extern void fx_test_shutter_reset_previews(void);
 
 static uint32_t g_route_word = 0x94000001u; /* bl instruction -> FW_ROUTE_READY */
-static uint8_t g_dma_buf[FX_SHUTTER_CAP];
+static uint8_t g_dma_buf[FX_SHUTTER_CAP + 64u];
+static uint32_t alloc_calls, available_pool;
+void *fx_test_shutter_alloc(uint32_t bytes, uint32_t pool) {
+    assert(bytes == sizeof g_dma_buf && pool == alloc_calls++);
+    return pool == available_pool ? g_dma_buf : NULL;
+}
 static uint8_t g_mod_pcm[1920];
 static int g_master = 1;
 
@@ -1481,11 +1486,7 @@ FxResult fx_platform_module_transfer(FxPlatformOwner *owner, uint64_t addr, void
     memcpy(dst, (const void *)(uintptr_t)addr, bytes);
     return FX_OK;
 }
-/* Override pool_alloc via direct call path? core/shutter_sound.c uses fx_shutter_sound_memory which returns 0 on host.
- * So test NATIVE_SET_LIST, NATIVE_POLL, validation, CLEAR-keeps-menu, stop-unhooks-menu, and PREVIEW safely. */
 int main(void) {
-    (void)g_dma_buf;
-    (void)g_mod_pcm;
     FxPlatformOwner own;
     memset(&own, 0, sizeof(own));
     FxServiceRequest q;
@@ -1549,6 +1550,28 @@ int main(void) {
     fx_test_shutter_reset_previews();
     assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_PREVIEW, &q, &a) == FX_OK);
     assert(fx_test_shutter_preview_count() == 0u);
+
+    /* A full General pool must not hide the second audio allocation path. */
+    FxZ63WavPublish wav = { .module_address = (uintptr_t)g_mod_pcm, .preset = 1u,
+        .sample_rate_hz = 48000u, .channels = 2u, .bytes_per_frame = 4u,
+        .frame_count = sizeof g_mod_pcm / 4u, .pcm_bytes = sizeof g_mod_pcm };
+    q.bytes = sizeof wav;
+    memcpy(q.data, &wav, sizeof wav);
+    available_pool = 2u;
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_PUBLISH, &q, &a) == FX_BUDGET);
+    assert(alloc_calls == 2u);
+    alloc_calls = 0u;
+    available_pool = 1u;
+    g_mod_pcm[0] = 0x5a;
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_PUBLISH, &q, &a) == FX_OK);
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_PUBLISH, &q, &a) == FX_OK && alloc_calls == 2u);
+    const uint8_t *samples = NULL;
+    uint64_t bytes = 9600u;
+    fx_shutter_sound_asked(FX_SHUTTER_WHOLE, 0);
+    assert(fx_shutter_sound_output(&samples, &bytes) && bytes == sizeof g_mod_pcm);
+    assert(!((uintptr_t)samples & 63u) && samples[0] == 0x5a);
+    q.bytes = 0u;
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_CLEAR, &q, &a) == FX_OK);
 
     /* User picks stock row 1 (Type B -> pick=0) */
     fx_test_shutter_native_pick(1u);

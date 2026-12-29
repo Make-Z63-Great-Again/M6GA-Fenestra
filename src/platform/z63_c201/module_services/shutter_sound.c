@@ -73,10 +73,6 @@ typedef struct {
 
 static FxZ63ShutterMenuState *s_shutter_ui;
 
-static uint32_t pool_size(uint32_t pool) {
-    return ((uint32_t (*)(uint32_t))(uintptr_t)Z63_SHUTTER_POOL_SIZE)(pool);
-}
-
 static void *pool_alloc(uint32_t bytes, uint32_t pool) {
     return ((void *(*)(uint32_t, uint32_t))(uintptr_t)Z63_SHUTTER_POOL_ALLOC)(bytes, pool);
 }
@@ -369,8 +365,8 @@ void fx_shutter_sound_preview(void) {
 static uint16_t s_host_labels_u16[WAVS_NATIVE_MAX][WAVS_NAME_MAX];
 static uint32_t s_host_previews;
 
-static uint32_t pool_size(uint32_t pool) { (void)pool; return 0u; }
-static void *pool_alloc(uint32_t bytes, uint32_t pool) { (void)bytes; (void)pool; return 0; }
+__attribute__((weak)) void *fx_test_shutter_alloc(uint32_t bytes, uint32_t pool) { (void)bytes; (void)pool; return 0; }
+static void *pool_alloc(uint32_t bytes, uint32_t pool) { return fx_test_shutter_alloc(bytes, pool); }
 
 int fx_shutter_sound_native_set_list(const WavsNativeList *list) {
     if (!list) return 0;
@@ -438,9 +434,11 @@ uint32_t fx_shutter_sound_place(void) {
 }
 
 uint8_t *fx_shutter_sound_memory(uint32_t bytes) {
+    if (!bytes || bytes > FX_SHUTTER_CAP) return 0;
     const uint32_t need = bytes + 64u;
-    const uint32_t pool = pool_size(0u) >= need ? 0u : 1u;
-    uint8_t *block = pool_size(pool) >= need ? (uint8_t *)pool_alloc(need, pool) : 0;
+    /* The stock pool size is fixed even when no contiguous block is left. */
+    uint8_t *block = pool_alloc(need, 0u);
+    if (!block) block = pool_alloc(need, 1u);
     return block ? (uint8_t *)(((uintptr_t)block + 63u) & ~(uintptr_t)63u) : 0;
 }
 
