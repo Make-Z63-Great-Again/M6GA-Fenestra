@@ -1,6 +1,8 @@
 /* camera.motion.gyro v1 firmware wrappers, EVR/video hooks, init and tick. */
 #include "gyro_internal.h"
 #include "recording_state.h"
+#include "gyro_ratio.h"
+#include "gyro_motion.h"
 #include "../../common/port_media.h"
 
 /* --- Firmware wrappers (PIE-safe typed calls on target; host test hooks) --- */
@@ -57,8 +59,12 @@ static uint32_t host_movie_state_fallback(void)
 }
 __attribute__((weak)) void *fx_test_gyro_alloc(uint32_t bytes)
 {
-    static _Alignas(8) uint8_t pool[FX_Z63_GYRO_RING_CAP * sizeof(FxZ63GyroSample)];
-    return bytes <= sizeof(pool) ? pool : 0;
+    static FxZ63GyroSample raw[FX_Z63_GYRO_RING_CAP];
+    static FxZ63GyroMotionWire motion[FX_Z63_GYRO_RING_CAP];
+    static FxZ63GyroResultWire results[GYRO_RESULT_CAP];
+    if (bytes == sizeof(raw)) return raw;
+    if (bytes == sizeof(motion)) return motion;
+    return bytes == sizeof(results) ? results : 0;
 }
 __attribute__((weak)) int32_t fx_test_gyro_open(const char *p, uint32_t f, uint32_t a)
 {
@@ -147,7 +153,9 @@ static void capture_format(GyroClipSlot *slot)
     slot->fps_source = FX_Z63_GYRO_FPS_SRC_SETTING;
 }
 
-static void capture_sample(uint64_t evr_obj)
+#include "gyro_results.h"
+
+static void capture_sample(uint64_t evr_obj, uint32_t mode)
 {
     uint32_t state = fxi_gyro_movie_state();
     uint32_t clip = fxi_gyro_clip_observe(state);
@@ -181,6 +189,7 @@ static void capture_sample(uint64_t evr_obj)
         atomic_fetch_add_explicit(&slot->dropped, 1u, memory_order_relaxed);
         return;
     }
+    if (fxi_gyro.ring.motion) capture_motion(slot, &sample, evr_obj, mode);
     atomic_store_explicit(&slot->last_ticks, sample.ticks, memory_order_release);
     if (!(clip & GYRO_CLIP_HAS_SAMPLES)) {
         slot->base_ppb = atomic_load_explicit(&fxi_gyro_base_gscale_ppb, memory_order_relaxed);
@@ -208,8 +217,13 @@ static void capture_sample(uint64_t evr_obj)
 
 uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj)
 {
+    return fx_z63_gyro_evr_mode_hook(evr_obj, UINT32_MAX);
+}
+
+uint64_t fx_z63_gyro_evr_mode_hook(uint64_t evr_obj, uint32_t mode)
+{
     if (fxi_gyro_stream_try()) {
-        if (stream_active()) capture_sample(evr_obj);
+        if (stream_active()) capture_sample(evr_obj, mode);
         fxi_gyro_stream_give();
     } else {
         uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
@@ -218,27 +232,79 @@ uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj)
     return Z63_GYRO_ROUTE_RESUME;
 }
 
+/* A create callback may race the EVR copy. Retain the first eligible
+ * filename without spinning, and consume it under the stream lock before a
+ * state transition. A delayed callback cannot be applied to another clip. */
+static struct {
+    _Atomic uint32_t state; /* 0 empty, 1 exclusively owned, 2 ready */
+    uint32_t clip, advance;
+    uint64_t ticks, lease;
+    char path[FX_Z63_GYRO_VIDEO_PATH_BYTES];
+} pending;
+
+static void remember_open(uint32_t clip, const char *path, uint64_t ticks)
+{
+    if (clip & (GYRO_CLIP_SKIP | GYRO_CLIP_HAS_PATH)) return;
+    GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(clip) % GYRO_CLIPS];
+    slot->open_ticks = ticks;
+    atomic_fetch_add_explicit(&fxi_gyro_video_path_seq, 1u, memory_order_acq_rel);
+    uint32_t i;
+    for (i = 0u; i + 1u < FX_Z63_GYRO_VIDEO_PATH_BYTES && path[i]; ++i)
+        slot->path[i] = fxi_gyro_video_path[i] = path[i];
+    slot->path[i] = fxi_gyro_video_path[i] = 0;
+    (void)fxi_gyro_clip_flag(clip, GYRO_CLIP_HAS_PATH);
+    atomic_fetch_add_explicit(&fxi_gyro_video_path_seq, 1u, memory_order_release);
+    atomic_fetch_add_explicit(&fxi_gyro.path_captured, 1u, memory_order_relaxed);
+}
+
+static void apply_open(uint32_t target, uint32_t advance, const char *path, uint64_t ticks)
+{
+    uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
+    if (advance && ((fxi_gyro_clip_id(word) + 1u) & GYRO_CLIP_MASK) == target)
+        word = fxi_gyro_clip_transition(1u, ticks);
+    if (fxi_gyro_clip_id(word) == target) remember_open(word, path, ticks);
+}
+
+void fxi_gyro_pending_open(void)
+{
+    if (atomic_load_explicit(&pending.state, memory_order_acquire) != 2u) return;
+    if (pending.lease == atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire))
+        apply_open(pending.clip, pending.advance, pending.path, pending.ticks);
+    atomic_store_explicit(&pending.state, 0u, memory_order_release);
+}
+
 void fx_z63_gyro_note_video_open(const char *path, int created)
 {
-    if (!created || !path || !stream_active() || !fxi_gyro_movie_name(path) ||
-        !fxi_gyro_stream_try()) return;
+    if (!created || !path || !stream_active() || !fxi_gyro_movie_name(path)) return;
+    uint64_t lease = atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire);
     uint32_t state = fxi_gyro_movie_state();
-    if (stream_active() && (state == 1u || state == 2u)) {
-        uint32_t clip = fxi_gyro_clip_observe(state);
-        if (!(clip & (GYRO_CLIP_SKIP | GYRO_CLIP_HAS_PATH))) {
-            GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(clip) % GYRO_CLIPS];
-            slot->open_ticks = fw_ticks();
-            atomic_fetch_add_explicit(&fxi_gyro_video_path_seq, 1u, memory_order_acq_rel);
-            uint32_t i;
-            for (i = 0u; i + 1u < FX_Z63_GYRO_VIDEO_PATH_BYTES && path[i]; ++i)
-                slot->path[i] = fxi_gyro_video_path[i] = path[i];
-            slot->path[i] = fxi_gyro_video_path[i] = 0;
-            (void)fxi_gyro_clip_flag(clip, GYRO_CLIP_HAS_PATH);
-            atomic_fetch_add_explicit(&fxi_gyro_video_path_seq, 1u, memory_order_release);
-            atomic_fetch_add_explicit(&fxi_gyro.path_captured, 1u, memory_order_relaxed);
+    if (state != 1u && state != 2u) return;
+    uint64_t ticks = fw_ticks();
+    uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
+    /* In the preparing state this event can be the only visible boundary.
+     * Preserve it even if the *previous* clip already has a filename. */
+    uint32_t advance = state == 1u && (word & (GYRO_CLIP_HAS_SAMPLES | GYRO_CLIP_SKIP));
+    uint32_t target = (fxi_gyro_clip_id(word) + advance) & GYRO_CLIP_MASK;
+    if (fxi_gyro_stream_try()) {
+        if (stream_active() && lease == atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire)) {
+            fxi_gyro_pending_open();
+            apply_open(target, advance, path, ticks);
         }
+        fxi_gyro_stream_give();
+        return;
     }
-    fxi_gyro_stream_give();
+    uint32_t empty = 0u;
+    if ((!advance && (word & (GYRO_CLIP_SKIP | GYRO_CLIP_HAS_PATH))) ||
+        !atomic_compare_exchange_strong_explicit(&pending.state, &empty, 1u,
+            memory_order_acquire, memory_order_relaxed)) return;
+    pending.lease = lease;
+    pending.clip = target;
+    pending.advance = advance;
+    pending.ticks = ticks;
+    uint32_t i;
+    for (i = 0u; i + 1u < sizeof(pending.path) && path[i]; ++i) pending.path[i] = path[i];
+    pending.path[i] = 0;
+    atomic_store_explicit(&pending.state, 2u, memory_order_release);
 }
 
 #if FX_Z63_SERVICE_COUNT
@@ -288,11 +354,21 @@ void fx_z63_gyro_set_enabled(int on)
 {
     if (on) {
         if (!atomic_load_explicit(&fxi_gyro.app_ready, memory_order_acquire)) return;
-        if (!atomic_load_explicit(&fxi_gyro.ring.items, memory_order_acquire)) {
-            FxZ63GyroSample *items = (FxZ63GyroSample *)stock_pool_alloc(
-                FX_Z63_GYRO_RING_CAP * (uint32_t)sizeof(*items));
+        /* Retain successful allocations for the life of the Port. A small
+         * pool must still be able to provide the R4 stream on its own. */
+        FxZ63GyroRing *ring = &fxi_gyro.ring;
+        if (!atomic_load_explicit(&ring->items, memory_order_acquire)) {
+            FxZ63GyroSample *items = stock_pool_alloc(FX_Z63_GYRO_RING_CAP * sizeof(*items));
             if (!items) return;
-            atomic_store_explicit(&fxi_gyro.ring.items, items, memory_order_release);
+            atomic_store_explicit(&ring->items, items, memory_order_release);
+        }
+        if (!ring->motion)
+            ring->motion = stock_pool_alloc(FX_Z63_GYRO_RING_CAP * sizeof(*ring->motion));
+        ring->result_enabled = 0u;
+        if (ring->motion && result_routes_ready()) {
+            if (!ring->results)
+                ring->results = stock_pool_alloc(GYRO_RESULT_CAP * sizeof(*ring->results));
+            ring->result_enabled = ring->results != NULL;
         }
         fxi_gyro_reset_capture();
         fxi_gyro_clear_video_path();

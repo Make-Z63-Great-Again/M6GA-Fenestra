@@ -23,7 +23,7 @@ enum {
     FX_Z63_GYRO_CLIP_DONE     = 4u,  /* no data: reset capture state */
     FX_Z63_GYRO_PUBLISH       = 5u,  /* FxZ63GyroPublish */
     FX_Z63_GYRO_FILE_OPEN     = 6u,  /* FxZ63GyroFileOpen -> value[0]=fd.
-                                        .tmp -> .gcsv and .grt -> .graw, one fd each.
+                                        .tmp -> .gcsv and .grt -> .graw or .gvt -> .gvr.
                                         CLOSE with ANY requires a single open fd. */
     FX_Z63_GYRO_FILE_WRITE    = 7u,  /* FxZ63GyroFileWrite -> value[0]=rc */
     FX_Z63_GYRO_FILE_CLOSE    = 8u,  /* FxZ63GyroFileHandle -> value[0]=rc */
@@ -40,7 +40,9 @@ enum {
     FX_Z63_GYRO_RATE_CONFIG   = 15u, /* empty to query, or FxZ63GyroRateConfig (24 B)
                                         to update fps/ref_fps/base_gscale_ppb */
     FX_Z63_GYRO_CLIP_RAW_SAMPLES = 16u, /* Like op 12, same cursor, FxZ63GyroRawWire[] */
-    FX_Z63_GYRO_CLIP_TIMING      = 17u  /* Like op 14, returns FxZ63GyroClipTiming */
+    FX_Z63_GYRO_CLIP_TIMING      = 17u, /* timing; value[1..3] = motion revision, rows, lost rows */
+    FX_Z63_GYRO_CLIP_MOTION      = 18u, /* independent cursor, FxZ63GyroMotionWire[] */
+    FX_Z63_GYRO_CLIP_RESULTS     = 19u  /* independent cursor, FxZ63GyroResultWire[] */
 };
 
 #define FX_Z63_GYRO_HANDLE_ANY       UINT32_C(0xffffffff)
@@ -84,8 +86,41 @@ typedef struct {
 
 typedef struct { uint64_t ticks; int16_t v[3]; } FxZ63GyroSampleWire;
 typedef struct { uint32_t max_samples, reserved; } FxZ63GyroReadRequest;
-/* EVR message 10 in firmware order. Physical units and axes unspecified. */
+/* EVR six-field block in firmware order. Physical units and axes unspecified. */
 typedef struct { uint64_t ticks; int16_t v[6]; uint32_t reserved; } FxZ63GyroRawWire;
+/* Separate motion FIFO. All fields are observations, not calibrated axes.
+ * The last count of five triplets are eligible only with HISTORY and count 1..5.
+ * Index joins one or more rows to the zero-based raw sample number. */
+#define FX_Z63_GYRO_MAX_MOTION_SAMPLES 8u
+#define FX_Z63_GYRO_MOTION_VERSION 1u
+#define FX_Z63_GYRO_MOTION_WITH_RESULTS 2u
+#define FX_Z63_GYRO_MAX_RESULTS 4u
+enum {
+    GYRO_M_PRIMARY = 1u, GYRO_M_HISTORY = 2u, GYRO_M_MATCH = 4u,
+    GYRO_M_AUX = 8u, GYRO_M_GAP = 16u, GYRO_M_REPEAT = 32u,
+    GYRO_M_PROFILE = 64u, GYRO_M_SNAPSHOT = 128u
+};
+typedef struct {
+    uint64_t ticks, stamp, previous;
+    uint32_t index, flags;
+    int16_t v[6];
+    int16_t history[5][3];
+    int16_t aux[2];
+    uint8_t weight, count;
+    uint32_t mode, profile[3];
+} FxZ63GyroMotionWire;
+_Static_assert(sizeof(FxZ63GyroMotionWire) == 96u, "Z63 gyro motion ABI");
+/* A result is a separate observation. observed is a count of accepted
+ * samples at this time, never a frame ID. No firmware pointers are exported. */
+typedef struct {
+    uint64_t ticks;
+    uint32_t observed;
+    uint8_t kind, flags;
+    uint16_t reserved;
+    int16_t v[6];
+    uint8_t context[16], data[132];
+} FxZ63GyroResultWire;
+_Static_assert(sizeof(FxZ63GyroResultWire) == 176u, "Z63 gyro result ABI");
 /* Counter observations only, never video PTS. Missing anchors are zero;
  * flags (OPEN, SAMPLES, STOP) distinguish a valid counter value of zero. */
 typedef struct {

@@ -6,7 +6,7 @@
 /* Protected by the service lock. Only a successful OPEN owns a temporary. */
 typedef struct {
     char path[FX_Z63_GYRO_PATH_BYTES];
-    uint32_t fd, wrote, failed;
+    uint32_t fd, wrote, failed, motion;
 } GyroTemp;
 
 static GyroTemp csv, raw;
@@ -220,11 +220,41 @@ static FxResult op_clip_samples_or_release(uint32_t command, const FxServiceRequ
         if (wanted.max_samples) return FX_ARGUMENT;
         if (csv.path[0] || raw.path[0]) return FX_STATE;
         while (fxi_gyro_ring_pop_clip(&fxi_gyro.ring, id, &sample)) {}
+        GyroClipSlot *slot = &fxi_gyro_clips[id % GYRO_CLIPS];
+        fxi_gyro.ring.motion_tail = (fxi_gyro.ring.motion_tail + slot->motion_rows -
+                                      slot->motion_read) % FX_Z63_GYRO_RING_CAP;
+        fxi_gyro.ring.result_tail = (fxi_gyro.ring.result_tail + slot->result_rows -
+                                      slot->result_read) % GYRO_RESULT_CAP;
         fxi_gyro_clip_clear(id);
         uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
         atomic_store_explicit(&fxi_gyro_clip_oldest, (id + 1u) & GYRO_CLIP_MASK,
                               memory_order_release);
         if (id == fxi_gyro_clip_id(word)) (void)fxi_gyro_clip_observe(fxi_gyro_movie_state());
+        return FX_OK;
+    }
+    if (command == FX_Z63_GYRO_CLIP_RESULTS || command == FX_Z63_GYRO_CLIP_MOTION) {
+        const int results = command == FX_Z63_GYRO_CLIP_RESULTS;
+        GyroClipSlot *slot = &fxi_gyro_clips[id % GYRO_CLIPS];
+        FxZ63GyroRing *ring = &fxi_gyro.ring;
+        if (results ? !ring->result_enabled : !ring->motion) return FX_CAPABILITY;
+        const uint32_t stride = results ? sizeof(*ring->results) : sizeof(*ring->motion);
+        const uint32_t limit = results ? FX_Z63_GYRO_MAX_RESULTS : FX_Z63_GYRO_MAX_MOTION_SAMPLES;
+        const uint32_t cap = results ? GYRO_RESULT_CAP : FX_Z63_GYRO_RING_CAP;
+        const uint8_t *data = results ? (const uint8_t *)ring->results : (const uint8_t *)ring->motion;
+        const uint32_t rows = results ? slot->result_rows : slot->motion_rows;
+        uint32_t *cursor = results ? &slot->result_read : &slot->motion_read;
+        uint32_t *tail = results ? &ring->result_tail : &ring->motion_tail;
+        if (!wanted.max_samples || wanted.max_samples > limit || wanted.max_samples > FX_SERVICE_BYTES / stride)
+            return FX_ARGUMENT;
+        count = rows - *cursor;
+        if (count > wanted.max_samples) count = wanted.max_samples;
+        uint32_t first = count < cap - *tail ? count : cap - *tail;
+        memcpy(reply->data, data + *tail * stride, first * stride);
+        if (count > first) memcpy(reply->data + first * stride, data, (count - first) * stride);
+        *tail = (*tail + count) % cap;
+        *cursor += count;
+        reply->value[0] = count;
+        reply->bytes = count * stride;
         return FX_OK;
     }
     int six = command == FX_Z63_GYRO_CLIP_RAW_SAMPLES;
@@ -262,6 +292,11 @@ static FxResult op_clip_meta(uint32_t command, const FxServiceRequest *request, 
         fxi_gyro_clip_timing(id, &timing);
         memcpy(reply->data, &timing, sizeof(timing));
         reply->value[0] = 1u;
+        const GyroClipSlot *slot = &fxi_gyro_clips[id % GYRO_CLIPS];
+        reply->value[1] = fxi_gyro.ring.result_enabled ? FX_Z63_GYRO_MOTION_WITH_RESULTS :
+                          fxi_gyro.ring.motion ? FX_Z63_GYRO_MOTION_VERSION : 0u;
+        reply->value[2] = ((uint64_t)slot->result_rows << 32) | slot->motion_rows;
+        reply->value[3] = ((uint64_t)slot->result_lost << 32) | slot->motion_lost;
         reply->bytes = sizeof(timing);
         return FX_OK;
     }
@@ -340,7 +375,7 @@ static int matches_sidecar(const char *movie, const char *path, const char *ext,
 static GyroTemp *owned_temp(const char *path)
 {
     if (csv.path[0] && matches_sidecar(csv.path, path, ".tmp", sizeof(".tmp"))) return &csv;
-    if (raw.path[0] && matches_sidecar(raw.path, path, ".grt", sizeof(".grt"))) return &raw;
+    if (raw.path[0] && matches_sidecar(raw.path, path, raw.motion ? ".gvt" : ".grt", sizeof(".grt"))) return &raw;
     return 0;
 }
 
@@ -372,9 +407,14 @@ static FxResult open_sidecar(const FxServiceRequest *request, FxServiceReply *re
     int finished = fxi_gyro_clip_finished(&id);
     const GyroClipSlot *slot = &fxi_gyro_clips[id % GYRO_CLIPS];
     GyroTemp *temp = 0;
+    uint32_t motion = 0u;
     if (finished && slot->samples && slot->tick_hz && fxi_gyro_movie_name(slot->path)) {
         if (matches_sidecar(slot->path, file.path, ".tmp", sizeof(".tmp"))) temp = &csv;
         if (matches_sidecar(slot->path, file.path, ".grt", sizeof(".grt"))) temp = &raw;
+        if (matches_sidecar(slot->path, file.path, ".gvt", sizeof(".gvt"))) {
+            temp = &raw;
+            motion = 1u;
+        }
     }
     fxi_gyro_stream_give();
     if (!temp) return FX_ARGUMENT;
@@ -384,6 +424,7 @@ static FxResult open_sidecar(const FxServiceRequest *request, FxServiceReply *re
     reply->value[0] = (uint32_t)fd;
     if (fd >= 0) {
         memcpy(temp->path, file.path, sizeof(temp->path));
+        temp->motion = motion;
         temp->wrote = temp->failed = 0u;
         temp->fd = (uint32_t)fd;
     }
@@ -443,8 +484,9 @@ static FxResult op_file(uint32_t command, const FxServiceRequest *request, FxSer
     memcpy(&rename_req, request->data, sizeof(rename_req));
     GyroTemp *temp = owned_temp(rename_req.from);
     if (!temp || !temp->wrote || temp->failed ||
-        !matches_sidecar(temp->path, rename_req.to, temp == &raw ? ".graw" : ".gcsv",
-                         sizeof(".gcsv"))) return FX_ARGUMENT;
+        !matches_sidecar(temp->path, rename_req.to, temp->motion ? ".gvr" :
+                         temp == &raw ? ".graw" : ".gcsv",
+                         temp->motion ? sizeof(".gvr") : sizeof(".gcsv"))) return FX_ARGUMENT;
     if (temp->fd != GYRO_OPEN_FD_NONE) return FX_STATE;
     reply->value[0] = fxi_gyro_card_rename(rename_req.from, rename_req.to);
     if (!reply->value[0]) temp->path[0] = '\0';
@@ -465,6 +507,8 @@ FxResult fxi_gyro_call(uint32_t command, const FxServiceRequest *request, FxServ
         fxi_gyro_clear_video_path();
         return FX_OK;
     case FX_Z63_GYRO_CLIP_GET:     return op_clip_get(request, reply);
+    case FX_Z63_GYRO_CLIP_RESULTS:
+    case FX_Z63_GYRO_CLIP_MOTION:
     case FX_Z63_GYRO_CLIP_RAW_SAMPLES:
     case FX_Z63_GYRO_CLIP_SAMPLES:
     case FX_Z63_GYRO_CLIP_RELEASE: return op_clip_samples_or_release(command, request, reply);

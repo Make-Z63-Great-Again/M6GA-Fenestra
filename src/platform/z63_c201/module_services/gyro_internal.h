@@ -16,6 +16,7 @@
 #define FX_Z63_GYRO_RING_CAP 4096u
 #endif
 
+#define GYRO_RESULT_CAP (FX_Z63_GYRO_RING_CAP / 4u)
 #define GYRO_OPEN_FD_NONE     FX_Z63_GYRO_HANDLE_ANY
 #define GYRO_CLIPS            8u
 #define GYRO_CLIP_HAS_PATH    1u
@@ -35,12 +36,21 @@ _Static_assert(sizeof(FxZ63GyroSample) == 24u, "gyro sample size");
 typedef struct {
     _Atomic uint32_t head, tail, dropped;
     FxZ63GyroSample *_Atomic items;
+    /* Motion is always accessed under the nonblocking stream lock. */
+    FxZ63GyroMotionWire *motion;
+    uint32_t motion_head, motion_tail;
+    uint64_t last_history;
+    FxZ63GyroResultWire *results;
+    uint32_t result_head, result_tail, result_enabled;
 } FxZ63GyroRing;
 
 typedef struct {
     _Atomic uint64_t start_ticks;
     _Atomic uint64_t last_ticks;
     uint64_t open_ticks, stop_ticks;
+    uint64_t motion_stamp;
+    uint32_t motion_rows, motion_read, motion_lost, motion_serial;
+    uint32_t result_rows, result_read, result_lost;
     _Atomic uint32_t tick_hz, samples, dropped;
     _Atomic uint32_t fps_num, fps_den, fps_source;
     _Atomic uint32_t rec_size, rec_file_type;
@@ -96,6 +106,7 @@ extern __attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_scale_cal
 
 /* Public Port functions implemented in gyro_hooks.c. */
 uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj);
+uint64_t fx_z63_gyro_evr_mode_hook(uint64_t evr_obj, uint32_t mode);
 void fx_z63_gyro_note_video_open(const char *path, int created);
 int fx_z63_gyro_set_video_fps(uint32_t fps_num, uint32_t fps_den);
 int fx_z63_gyro_route_set(int on);
@@ -133,9 +144,16 @@ __attribute__((visibility("hidden"))) void fxi_gyro_reset_capture(void);
 __attribute__((visibility("hidden"))) void fxi_gyro_clear_video_path(void);
 __attribute__((visibility("hidden"))) void fxi_gyro_copy_video_path(char out[FX_Z63_GYRO_VIDEO_PATH_BYTES], uint32_t *seq_out);
 
+__attribute__((visibility("hidden"))) uint32_t fxi_gyro_clip_transition(uint32_t state, uint64_t ticks);
+__attribute__((visibility("hidden"))) void fxi_gyro_pending_open(void);
+
 /* Platform wrappers in gyro_hooks.c used by gyro_ops.c. */
 __attribute__((visibility("hidden"))) uint32_t fxi_gyro_movie_state(void);
 __attribute__((visibility("hidden"))) void fxi_gyro_missed_sample(uint32_t word);
+__attribute__((visibility("hidden"))) void fxi_gyro_missed_result(uint32_t word);
+__attribute__((visibility("hidden"))) void fx_z63_gyro_result_hook(
+    uint32_t kind, uint64_t source, const uint8_t *output, uint64_t alternate,
+    uint32_t entry_clip, uint64_t entry_lease);
 __attribute__((visibility("hidden"))) void fxi_gyro_clip_timing(uint32_t id, FxZ63GyroClipTiming *out);
 __attribute__((visibility("hidden"))) int32_t fxi_gyro_card_open(const char *path, uint32_t flags, uint32_t attr);
 __attribute__((visibility("hidden"))) uint32_t fxi_gyro_card_write(int32_t fd, const void *buf, uint32_t bytes, uint32_t *done);

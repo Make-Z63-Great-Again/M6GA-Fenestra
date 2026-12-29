@@ -52,7 +52,10 @@ class CameraEvents(unittest.TestCase):
 #include <stdint.h>
 uint32_t fx_z63_gyro_hook_armed, fx_z63_recording_word, fx_z63_event_users;
 uint64_t seen[2];
-void fx_z63_gyro_evr_hook(void) {}
+uint32_t fxi_gyro_clip;
+uint64_t fxi_gyro_lease;
+void fx_z63_gyro_evr_mode_hook(void) {}
+void fx_z63_gyro_result_hook(void) {}
 void fx_z63_movie_created(uint64_t path, uint32_t ticket) { seen[0] = path; seen[1] = ticket; }
 ''', encoding='ascii')
             objs = build.compile_pie_sources(out, 'file', [MS / 'gyro_gates.S', helper],

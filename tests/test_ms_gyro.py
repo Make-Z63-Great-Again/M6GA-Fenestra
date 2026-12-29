@@ -1,6 +1,7 @@
 """Host unit tests and AArch64 PIE compile checks for camera.motion.gyro v1."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import re
@@ -17,6 +18,7 @@ GYRO_HOOKS_C = MS / 'gyro_hooks.c'
 GYRO_OPS_C = MS / 'gyro_ops.c'
 GYRO_INTERNAL_H = MS / 'gyro_internal.h'
 GYRO_ADDRS_H = MS / 'gyro_addrs.h'
+GYRO_MOTION_H = MS / 'gyro_motion.h'
 GYRO_GATES_S = MS / 'gyro_gates.S'
 PORT_GYRO_H = MS / 'port_abi/port_gyro.h'
 PLUGIN_SDK_H = Path(os.path.join(os.environ.get('M6GA_PLUGINS_DIR', str(Path(__file__).resolve().parents[2] / 'M6GA-Plugins' / 'plugins')), 'gyro_sidecar', 'include', 'fenestra_z63_sdk.h'))
@@ -53,6 +55,27 @@ static uint64_t g_size_key = Z63_GYRO_REC_SIZE_ADDR, g_rate_key;
 static uint32_t g_route_word = 0x14000010u; /* non-stock b instruction */
 static uint64_t g_ticks = 24000000ULL;
 static uint8_t g_evr_buf[12];
+static struct {
+    uint64_t times[8];
+    int32_t data[3][8][5];
+    uint8_t counts[8], next;
+} history;
+static int16_t snapshot[72];
+static int have_history, change_snapshot;
+static uint32_t published[3];
+static void next_packet(unsigned seq) {
+    published[0] = published[1] = seq + 1u;
+    uint32_t i = history.next;
+    history.times[i] = 8000ull * (seq + 1u);
+    history.counts[i] = 1u;
+    for (int a = 0; a < 3; ++a)
+        for (int j = 0; j < 5; ++j) {
+            int16_t end[] = {-32768, 2, 32767};
+            int16_t v = j == 4 ? end[a] : (int16_t)(100 * a + 10 * j + seq);
+            history.data[a][i][j] = snapshot[10 + 12 * a - j] = v;
+        }
+    history.next = (uint8_t)((i + 1u) % 8u);
+}
 static uint64_t g_evr_base = 0x50000000ULL;
 static int g_open_calls = 0, g_write_calls = 0, g_close_calls = 0;
 _Atomic uint32_t fx_port_media_lost;
@@ -64,18 +87,35 @@ static uint32_t g_last_written_len = 0u;
 static int g_master_on = 1, g_ready, g_gate, g_alloc_ok;
 static uint32_t g_create_word = 0x14000010u;
 static int g_alloc_calls, g_short_write, g_stop_during_write;
+static uint32_t g_result_word;
+extern _Atomic uint32_t fxi_gyro_clip;
+extern void fx_z63_gyro_result_hook(uint32_t, uint64_t, const uint8_t *, uint64_t, uint32_t, uint64_t);
 int fx_z63_app_ready(void) { return g_ready; }
 int fx_test_video_gate(uint32_t id) { assert(id == 5u); return g_gate; }
 void *fx_test_gyro_alloc(uint32_t bytes) {
     static _Alignas(8) uint8_t store[4096u * 24u];
-    assert(g_master_on && g_ready && g_gate && bytes == sizeof(store));
+    static FxZ63GyroMotionWire history_rows[4096];
+    static FxZ63GyroResultWire results[1024];
+    assert(g_master_on && g_ready && g_gate);
     ++g_alloc_calls;
+    if (bytes == sizeof(history_rows)) return g_alloc_ok > 1 ? history_rows : NULL;
+    if (bytes == sizeof(results)) return g_alloc_ok > 2 ? results : NULL;
+    assert(bytes == sizeof(store));
     return g_alloc_ok ? store : NULL;
 }
 
 int fx_z63_port_master_on(void) { return g_master_on; }
 uint64_t fx_test_ticks(void) { return g_ticks; }
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
+    if ((at == Z63_GYRO_MIX_SITE || at == Z63_GYRO_EIS0_SITE || at == Z63_GYRO_EIS1_SITE) &&
+        bytes == 4u) return (const volatile uint8_t *)&g_result_word;
+    if (at == Z63_GYRO_PUBLICATION_ADDR && bytes == 9u) return (const volatile uint8_t *)published;
+    if (at == Z63_GYRO_HISTORY_ADDR && bytes == 0x229u && have_history) {
+        if (change_snapshot) ++snapshot[10]; /* C4..6 unchanged */
+        return (const volatile uint8_t *)&history;
+    }
+    if (at == Z63_GYRO_SNAPSHOT_ADDR && bytes == 144u && have_history)
+        return (const volatile uint8_t *)snapshot;
     if (at == Z63_GYRO_CREATE_SITE && bytes == 4u)
         return (const volatile uint8_t *)&g_create_word;
     if (at == Z63_GYRO_ROUTE_SITE && bytes == 4u)
@@ -194,10 +234,18 @@ int main(void) {
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_BUDGET);
     fx_z63_gyro_debug_snapshot(snap);
     assert(!snap[0] && !snap[1] && !snap[2] && !snap[3]);
-    g_alloc_ok = 1;
+    g_alloc_ok = 1; /* the raw queue fits but the history queue does not */
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 10u, 0, 0) == FX_OK);
+    g_movie_state = 2u;
+    put_sample(2, 3, 4);
+    g_movie_state = 0u;
+    assert(call_gyro(&own, 10u, FX_Z63_GYRO_CLIP_TIMING, 0, 0u, &a) == FX_OK);
+    assert(a.value[0] && !a.value[1] && !a.value[2] && !a.value[3]);
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_DETACH, &own, 10u, 0, 0) == FX_OK);
+    g_alloc_ok = 2; /* history available and post-call routes absent */
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_OK);
     fx_z63_gyro_debug_snapshot(snap);
-    assert(snap[0] && snap[1] && snap[2] && snap[3] && g_alloc_calls == 2);
+    assert(snap[0] && snap[1] && snap[2] && snap[3] && g_alloc_calls == 4);
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 12u, 0, 0) == FX_BUSY);
     assert(call_gyro(&own, 99u, FX_Z63_GYRO_STATUS, 0, 0u, &a) == FX_STALE);
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 12u, 0, 0) == FX_OK);
@@ -218,7 +266,9 @@ int main(void) {
     g_movie_state = 1u;
     g_ticks = 0u; /* valid zero-valued file-create anchor */
     fx_z63_gyro_tick();
+    assert(fxi_gyro_stream_try()); /* create during an active EVR read */
     fx_z63_gyro_note_video_open("A:\\DCIM\\100NV\\DSC_0001.MOV", 1);
+    fxi_gyro_stream_give();
     g_movie_state = 2u;
     fx_z63_gyro_tick();
     g_ticks = 24000000ULL;
@@ -278,6 +328,16 @@ int main(void) {
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_TIMING, &mr1, sizeof(mr1), &a) == FX_OK);
     assert(a.value[0] == 1u && a.bytes == sizeof(timing));
     memcpy(&timing, a.data, sizeof(timing));
+    assert(a.value[1] == 1u && a.value[2] == 3u && !a.value[3]);
+    FxZ63GyroClipRequest motion_req = {c1.id, 9u};
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_MOTION, &motion_req, sizeof(motion_req), &a) == FX_ARGUMENT);
+    motion_req.max_samples = 1u;
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_MOTION, &motion_req, sizeof(motion_req), &a) == FX_OK);
+    FxZ63GyroMotionWire row;
+    assert(a.bytes == sizeof(row) && a.value[0] == 1u);
+    memcpy(&row, a.data, sizeof(row));
+    assert(row.flags == (GYRO_M_PRIMARY | GYRO_M_GAP) && !row.stamp && !row.count);
+    assert(!row.index && row.v[0] == 10 && row.v[3] == INT16_MIN);
     assert(timing.version == 1u && timing.id == c1.id && timing.flags == 7u);
     assert(timing.tick_hz == c1.tick_hz && !timing.open_ticks);
     assert(timing.first_ticks == 24000000ULL && timing.last_ticks == 24048000ULL);
@@ -305,6 +365,7 @@ int main(void) {
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RELEASE, &mr1, sizeof(mr1), &a) == FX_OK);
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_SAMPLES, &sr1, sizeof(sr1), &a) == FX_STALE);
 
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_MOTION, &motion_req, sizeof(motion_req), &a) == FX_STALE);
     /* 7. CLIP_GET + CLIP_META for clip 2 (24000/1001 vs 60000/1001 -> 400000 ppb) */
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_GET, 0, 0u, &a) == FX_OK);
     assert(a.value[0] == 1u);
@@ -374,6 +435,109 @@ int main(void) {
     assert(!(m2.scale_flags & (FX_Z63_GYRO_SCALE_CALIBRATED | FX_Z63_GYRO_SCALE_FPS_SCALED)));
     FxZ63GyroClipRequest mr4 = {m2.id, 0u};
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RELEASE, &mr4, sizeof(mr4), &a) == FX_OK);
+
+    /* A create in state 1 can be the first observation of the previous
+     * clip ending. Stall that callback while the EVR lock is held. */
+    for (unsigned named = 0; named < 2; ++named) {
+        g_movie_state = 1u;
+        if (named) fx_z63_gyro_note_video_open("A:/DCIM/FIRST.MOV", 1);
+        g_movie_state = 2u;
+        ++g_ticks;
+        put_sample(3, 4, 5);
+        g_movie_state = 1u;
+        ++g_ticks;
+        uint64_t switch_ticks = g_ticks;
+        assert(fxi_gyro_stream_try());
+        fx_z63_gyro_note_video_open("A:/DCIM/SECOND.NEV", 1);
+        fxi_gyro_stream_give();
+        g_movie_state = 2u;
+        ++g_ticks;
+        put_sample(6, 7, 8);
+        g_movie_state = 0u;
+        ++g_ticks;
+        for (unsigned second = 0; second < 2; ++second) {
+            assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_GET, 0, 0u, &a) == FX_OK);
+            memcpy(&c3, a.data, sizeof(c3));
+            assert(a.value[0] && c3.samples == 1u && !c3.dropped);
+            assert(!strcmp(c3.path, second ? "A:/DCIM/SECOND.NEV" : named ? "A:/DCIM/FIRST.MOV" : ""));
+            mr4.id = c3.id;
+            assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_TIMING, &mr4, sizeof(mr4), &a) == FX_OK);
+            memcpy(&timing, a.data, sizeof(timing));
+            assert((second ? timing.open_ticks : timing.stop_ticks) == switch_ticks);
+            assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RELEASE, &mr4, sizeof(mr4), &a) == FX_OK);
+        }
+    }
+
+    /* Saturate the motion cursor first, with two packets per EVR sample.
+     * Exercise wrap, multi-packet overflow, legacy reads and release without drain. */
+    have_history = 1;
+    g_movie_state = 2u;
+    for (unsigned i = 0; i < 2050; ++i) {
+        if (i) next_packet(i * 2u - 1u);
+        next_packet(i * 2u);
+        g_ticks += 384000;
+        put_sample(0, 0, 0);
+    }
+    g_movie_state = 0u;
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_TIMING, 0, 0u, &a) == FX_OK);
+    assert(a.value[2] == 4095u && a.value[3] == 4u);
+    memcpy(&timing, a.data, sizeof(timing));
+    FxZ63GyroClipRequest req5 = {timing.id, 8u};
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_MOTION, &req5, sizeof(req5), &a) == FX_OK);
+    assert(a.value[0] == 8u && a.bytes == 768u);
+    for (unsigned i = 0; i < 8; ++i) {
+        memcpy(&row, a.data + i * sizeof(row), sizeof(row));
+        assert(row.stamp == 8000u * (i+1) && row.count == 1u && row.index == (i+1)/2);
+        assert(row.flags == (i%2 ? GYRO_M_HISTORY : GYRO_M_HISTORY | GYRO_M_PRIMARY | GYRO_M_MATCH));
+        assert(row.history[0][2] == (int)(200 + i) && row.history[4][0] == INT16_MIN);
+    }
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RAW_SAMPLES, &req5, sizeof(req5), &a) == FX_OK);
+    assert(a.value[0] == 8u && a.bytes == 192u);
+    req5.max_samples = 0;
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RELEASE, &req5, sizeof(req5), &a) == FX_OK);
+    g_movie_state = 2u;
+    ++g_ticks;
+    history.next = 8; /* invalid publication index: retain only the matching unclocked snapshot */
+    put_sample(0, 0, 0);
+    ++g_ticks;
+    put_sample(3, 0, 0); /* decoded fields disagree with this snapshot */
+    ++g_ticks;
+    history.next = 4100u & 7u;
+    next_packet(4100);
+    published[0]--; /* history cursor already advanced, snapshot not published */
+    put_sample(0, 0, 0);
+    ++g_ticks;
+    /* Cursor already advanced but neither copy counter incremented yet.
+     * Identical values must not assign the new clock, even at clip start. */
+    published[1]--;
+    put_sample(0, 0, 0);
+    ++g_ticks;
+    published[0]++;
+    published[1]++;
+    change_snapshot = 1;
+    put_sample(0, 0, 0);
+    change_snapshot = 0;
+    g_movie_state = 0u;
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_TIMING, 0, 0u, &a) == FX_OK);
+    assert(a.value[2] == 5u && !a.value[3]);
+    memcpy(&timing, a.data, sizeof(timing));
+    req5.id = timing.id;
+    req5.max_samples = 8u;
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_MOTION, &req5, sizeof(req5), &a) == FX_OK);
+    assert(a.value[0] == 5u);
+    memcpy(&row, a.data + 3 * sizeof(row), sizeof(row));
+    assert(row.flags == (GYRO_M_PRIMARY | GYRO_M_GAP | GYRO_M_SNAPSHOT) && !row.stamp);
+    memcpy(&row, a.data + 4 * sizeof(row), sizeof(row));
+    assert(row.flags == (GYRO_M_PRIMARY | GYRO_M_GAP) && !row.stamp && !row.history[0][0]);
+    memcpy(&row, a.data + 2 * sizeof(row), sizeof(row));
+    assert(row.flags == (GYRO_M_PRIMARY|GYRO_M_GAP|GYRO_M_SNAPSHOT) && !row.stamp);
+    memcpy(&row, a.data, sizeof(row));
+    assert(row.flags == (GYRO_M_PRIMARY|GYRO_M_GAP|GYRO_M_SNAPSHOT) && !row.stamp && !row.count);
+    memcpy(&row, a.data + sizeof(row), sizeof(row));
+    assert(row.flags == (GYRO_M_PRIMARY|GYRO_M_GAP) && !row.history[4][2]);
+    req5.max_samples = 0;
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RELEASE, &req5, sizeof(req5), &a) == FX_OK);
+    have_history = 0;
 
     /* 9. Ring saturation & drop counter (host cap = 4096, usable = 4095) */
     g_movie_state = 2u;
@@ -503,7 +667,7 @@ int main(void) {
     assert(call_gyro(&own, 12u, FX_Z63_GYRO_CLIP_GET, 0, 0u, &a) == FX_OK && !a.bytes);
     g_ready = 0;
     assert(call_gyro(&own, 12u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) != FX_OK);
-    assert(g_open_calls == 3 && g_alloc_calls == 2);
+    assert(g_open_calls == 3 && g_alloc_calls == 4);
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 12u, 0, 0) == FX_OK);
     g_ready = 1;
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 13u, 0, 0) == FX_OK);
@@ -536,7 +700,46 @@ int main(void) {
     fx_z63_gyro_debug_snapshot(snap);
     assert(!snap[0] && !snap[1] && !snap[2] && !snap[3]);
     g_master_on = 1;
+    g_alloc_ok = 3;
+    g_result_word = 0x94000010u;
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 14u, 0, 0) == FX_OK);
+    assert(g_alloc_calls == 5);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        g_movie_state = 2;
+        ++g_ticks;
+        put_sample(2, 3, 4);
+        uint32_t word = fxi_gyro_clip;
+        uint8_t output[132] = {0};
+        fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word, 13u); /* expired lease */
+        fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word - 8u, 14u); /* expired clip */
+        assert(fxi_gyro_stream_try());
+        fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word, 14u);
+        fxi_gyro_stream_give();
+        for (unsigned i = 0; i < (pass ? 2u : 1025u); ++i) {
+            output[0] = (uint8_t)(pass * 100u + i);
+            fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word, 14u);
+        }
+        g_movie_state = 0;
+        ++g_ticks;
+        assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_TIMING, 0, 0u, &a) == FX_OK);
+        assert(a.value[1] == 2u && (a.value[2] >> 32) == (pass ? 2u : 1023u));
+        assert((uint32_t)a.value[2] == 1u && (a.value[3] >> 32) == (pass ? 1u : 3u));
+        memcpy(&timing, a.data, sizeof(timing));
+        FxZ63GyroClipRequest events = {timing.id, 5u};
+        assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_RESULTS, &events, sizeof(events), &a) == FX_ARGUMENT);
+        events.max_samples = 4u;
+        assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_RESULTS, &events, sizeof(events), &a) == FX_OK);
+        assert(a.value[0] == (pass ? 2u : 4u) && a.bytes == a.value[0] * sizeof(FxZ63GyroResultWire));
+        for (unsigned j = 0; j < a.value[0]; ++j) {
+            FxZ63GyroResultWire event;
+            memcpy(&event, a.data + j * sizeof(event), sizeof(event));
+            assert(event.kind == 1u && event.observed == 1u && event.data[0] == pass * 100u + j);
+            assert(event.flags == 1u && !event.reserved && event.v[0] == 2 && event.v[5] == 32767);
+            for (unsigned k = 8; k < sizeof(event.data); ++k) assert(!event.data[k]);
+        }
+        events.max_samples = 0;
+        assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_RELEASE, &events, sizeof(events), &a) == FX_OK);
+    }
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 13u, 0, 0) == FX_OK);
     assert(call_gyro(&own, 14u, FX_Z63_GYRO_STATUS, 0, 0u, &a) == FX_OK);
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 14u, 0, 0) == FX_OK);
@@ -551,7 +754,8 @@ int main(void) {
 
 class GyroModuleServiceTests(unittest.TestCase):
     def test_r_arch_11_and_pie_gate_hygiene(self) -> None:
-        for path in (GYRO_C, GYRO_HOOKS_C, GYRO_OPS_C, GYRO_INTERNAL_H):
+        for path in (GYRO_C, GYRO_HOOKS_C, GYRO_OPS_C, GYRO_INTERNAL_H, GYRO_MOTION_H,
+                     MS / 'gyro_results.h', MS / 'gyro_ratio.h'):
             c_text = path.read_text(encoding='utf-8')
             # Zero raw firmware hex addresses inside gyro*.{c,h} (R-ARCH-11)
             raw_addrs = re.findall(r'0x[0-9a-fA-F]{6,}', c_text)
@@ -594,10 +798,39 @@ class GyroModuleServiceTests(unittest.TestCase):
             ('FX_Z63_GYRO_RATE_CONFIG', '15u'),
             ('FX_Z63_GYRO_CLIP_RAW_SAMPLES', '16u'),
             ('FX_Z63_GYRO_CLIP_TIMING', '17u'),
+            ('FX_Z63_GYRO_CLIP_MOTION', '18u'),
+            ('FX_Z63_GYRO_CLIP_RESULTS', '19u'),
         ]
         for name, val in expected_ops:
             self.assertRegex(plugin_h, rf'{name}\s*=\s*{val}')
             self.assertRegex(port_h, rf'{name}\s*=\s*{val}')
+
+    @unittest.skipUnless(os.getenv("FENESTRA_Z63_ORIGINAL"), "requires local C2.01 image")
+    def test_c201_result_calls_and_eis_conditions(self) -> None:
+        """Verify the three call sites, BL destinations and unsigned EIS field loads."""
+        data = Path(os.environ["FENESTRA_Z63_ORIGINAL"]).read_bytes()
+        routes = json.loads((ROOT / "targets/z63-c201-module-services.json").read_text())["routes"]
+        header = GYRO_ADDRS_H.read_text(encoding="utf-8")
+
+        def word(address):
+            return struct.unpack_from("<I", data, address - 0x40160000)[0]
+
+        for name, target in (("mix", 0x41053B88), ("eis0", 0x41143B8C), ("eis1", 0x41143B8C)):
+            route, = [r for r in routes if r.get("symbol") == f"fx_z63_gyro_{name}_gate"]
+            self.assertIs(route["link"], True)
+            site = int(route["site"], 0)
+            instruction = word(site)
+            self.assertEqual(instruction, int(route["before"], 0))
+            self.assertEqual(instruction >> 26, 0x25)
+            relative = (instruction & 0x1ffffff) - (instruction & 0x2000000)
+            self.assertEqual(site + 4 * relative, target)
+            prefix = "Z63_GYRO_" + name.upper()
+            self.assertRegex(header, rf"{prefix}_SITE\s+GYRO_U64\({site:#x}\)")
+            self.assertRegex(header, rf"{prefix}_STOCK\s+GYRO_U32\({instruction:#x}\)")
+        self.assertEqual(word(0x41143BD4), 0x3940B788)  # ldrb [x28, #45]
+        self.assertEqual(word(0x41143BDC), 0xB9403388)  # ldr  [x28, #48], unsigned 32-bit
+        self.assertEqual(word(0x41145EF0), 0x394003AC)  # mode A
+        self.assertEqual(word(0x411462FC), 0x39400FA8)  # mode B
 
     @unittest.skipUnless(os.getenv("FENESTRA_Z63_ORIGINAL"), "requires local C2.01 image")
     def test_c201_rate_selection_and_timebases(self) -> None:
@@ -647,6 +880,8 @@ class GyroModuleServiceTests(unittest.TestCase):
             r_s = subprocess.run([*common, '-c', str(GYRO_GATES_S), '-o', str(obj_s)], capture_output=True, text=True)
             self.assertEqual(r_s.returncode, 0, f'gyro_gates.S compile failed:\n{r_s.stderr}')
             nm = AARCH64_CLANG.parent / 'llvm-nm.exe'
+            if not nm.exists() and shutil.which('llvm-nm'):
+                nm = Path(shutil.which('llvm-nm'))
             if nm.exists():
                 syms_c = subprocess.run([str(nm), str(obj_c), str(obj_h), str(obj_o)], capture_output=True, text=True)
                 self.assertEqual(syms_c.returncode, 0)
@@ -655,8 +890,8 @@ class GyroModuleServiceTests(unittest.TestCase):
                 self.assertNotIn('__udivti3', syms_c.stdout)
                 syms_s = subprocess.run([str(nm), str(obj_s)], capture_output=True, text=True)
                 self.assertEqual(syms_s.returncode, 0)
-                self.assertIn('fx_z63_gyro_evr_gate', syms_s.stdout)
-                self.assertIn('fx_z63_gyro_create_gate', syms_s.stdout)
+                for name in ('evr', 'create', 'mix', 'eis0', 'eis1'):
+                    self.assertIn(f'fx_z63_gyro_{name}_gate', syms_s.stdout)
 
     def test_host_behavior_ring_clips_scale_fps(self) -> None:
         cc = str(AARCH64_CLANG) if AARCH64_CLANG.exists() else shutil.which('clang')

@@ -295,3 +295,61 @@ closed successful writes can be renamed to the corresponding .gcsv and .graw
 beside that clip. Closing an ambiguous wildcard handle is refused. Stop and
 detach discard owned temporary files when media is available. Renames are
 independent, so one completed file may survive a failure of the second rename.
+
+## Z63 C2.01 motion history and correction results, R5
+
+The existing video toggle remains off by default. The Port only observes
+recording data after APP_READY and a successful attachment. The three new BL
+routes call the stock functions once and preserve their returns. When inactive
+they go straight to the original destination. The observer performs no media
+I/O, allocation or blocking wait. A delayed return cannot be assigned to a
+different clip or owner. File-create contention retains the observed boundary
+tick and expected clip ID, including a new prepare event before the previous
+stop is polled.
+
+The optional queues are negotiated per clip on operation 17. Its timing
+payload and value[0] are unchanged. The following fields describe the file
+before any reads. Always release a clip, including after a partial read.
+
+| value[1] | value[2] | value[3] |
+| --- | --- | --- |
+| 0 | no extension | no extension |
+| 1 | history rows | history rows lost |
+| 2 | history rows in low 32 bits, results in high 32 bits | loss counts in the same order |
+
+- Operation 18 reads up to eight 96-byte FxZ63GyroMotionWire rows. A row
+  joins to a raw sample by clip, zero-based index, ticks and six fields.
+  Older batches can precede the primary row. A complete group of up to seven
+  rows is published or dropped together. The history cursor must agree with
+  both copy counters modulo eight. Compare the full fifteen words and exclude
+  the slot being written. A valid count from 1 through 5 selects the newest
+  suffix of the five triplets. Retain a conflicting count or unstable clock
+  for inspection without inventing timed points. Bits 8 through 10 on v2
+  primary rows carry the optional scale selector for the EVR input path.
+- Operation 19 reads up to four 176-byte FxZ63GyroResultWire rows in v2.
+  The counter is sampled at observation. The number of accepted samples so
+  far is a watermark. It does not establish a frame or exposure match.
+  Kind 1 records the two signed mixer outputs and, when available, the
+  33 bytes of corresponding inputs and the scale code. Kinds 2 and 3
+  distinguish both synchronous electronic VR paths. Preserve the caller's
+  cleared 132-byte result span and selected scalar parameters. The processed
+  flag reflects the initial byte guard on the parameter block. Early returns
+  are retained separately. Never export parameter pointers.
+- Both operations use FxZ63GyroClipRequest, return their count in value[0]
+  and have independent cursors. A successful zero count ends each section.
+  Lock misses and queue losses are tracked separately from raw sample loss.
+  Operation 13 discards unread rows on all cursors.
+- The Port keeps its allocations for reuse. A 65,536-entry raw ring takes
+  1.5 MiB, a history ring of the same capacity takes 6 MiB, and 16,384 result
+  slots take 2.75 MiB. Each queue reserves one slot. Failure to allocate an
+  optional queue leaves the earlier format usable. The total 10.25 MiB and
+  the duration of post-recording export need on-device validation.
+- The portable module uses the raw temporary slot for .gvt to .gvr first.
+  It commits each completed file independently. It can continue with .grt
+  and .tmp once ownership of .gvt has been released. An unsuccessful media
+  removal can leave a .gvt. The first error remains visible.
+
+QEMU exercises the C2.01 field reader, history writer, mixing and electronic
+VR functions with generated input and a simulated card. These observations
+do not establish sensor orientation, calibrated units, exposure timing,
+physical body or lens actuator motion, or the final crop trajectory.

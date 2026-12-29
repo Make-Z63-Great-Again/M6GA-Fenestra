@@ -183,17 +183,24 @@ static uint32_t clip_distance(uint32_t newer, uint32_t older)
 
 /* A delayed hook must never charge a miss to a new recording or a reused slot.
  * The upper word names the active clip; the lower word counts lock misses. */
-static _Atomic uint64_t stream_misses;
+static _Atomic uint64_t stream_misses, result_misses;
+
+static void note_miss(_Atomic uint64_t *counter, uint32_t word)
+{
+    if ((word & GYRO_CLIP_SKIP) || !(word & (GYRO_CLIP_HAS_PATH | GYRO_CLIP_HAS_SAMPLES))) return;
+    uint64_t tag = atomic_load_explicit(counter, memory_order_relaxed);
+    while ((tag >> 32) == fxi_gyro_clip_id(word) && (uint32_t)tag != UINT32_MAX)
+        if (atomic_compare_exchange_weak_explicit(counter, &tag, tag + 1u,
+                memory_order_relaxed, memory_order_relaxed)) return;
+}
 
 void fxi_gyro_missed_sample(uint32_t word)
 {
     atomic_fetch_add_explicit(&fxi_gyro.ring.dropped, 1u, memory_order_relaxed);
-    if ((word & GYRO_CLIP_SKIP) || !(word & (GYRO_CLIP_HAS_PATH | GYRO_CLIP_HAS_SAMPLES))) return;
-    uint64_t tag = atomic_load_explicit(&stream_misses, memory_order_relaxed);
-    while ((tag >> 32) == fxi_gyro_clip_id(word) && (uint32_t)tag != UINT32_MAX)
-        if (atomic_compare_exchange_weak_explicit(&stream_misses, &tag, tag + 1u,
-                memory_order_relaxed, memory_order_relaxed)) return;
+    note_miss(&stream_misses, word);
 }
+
+void fxi_gyro_missed_result(uint32_t word) { note_miss(&result_misses, word); }
 
 void fxi_gyro_clip_timing(uint32_t id, FxZ63GyroClipTiming *out)
 {
@@ -219,6 +226,9 @@ void fxi_gyro_clip_clear(uint32_t id)
 {
     GyroClipSlot *slot = &fxi_gyro_clips[id % GYRO_CLIPS];
     slot->open_ticks = slot->stop_ticks = UINT64_MAX;
+    slot->motion_stamp = slot->motion_serial = 0;
+    slot->result_rows = slot->result_read = slot->result_lost = 0;
+    slot->motion_rows = slot->motion_read = slot->motion_lost = 0;
     atomic_store_explicit(&slot->start_ticks, UINT64_MAX, memory_order_relaxed);
     atomic_store_explicit(&slot->last_ticks, UINT64_MAX, memory_order_relaxed);
     atomic_store_explicit(&slot->tick_hz, 0u, memory_order_relaxed);
@@ -235,6 +245,13 @@ void fxi_gyro_clip_clear(uint32_t id)
 
 uint32_t fxi_gyro_clip_observe(uint32_t state)
 {
+    fxi_gyro_pending_open();
+    return fxi_gyro_clip_transition(state, UINT64_MAX);
+}
+
+/* Stream lock held. A deferred create retains the original boundary tick. */
+uint32_t fxi_gyro_clip_transition(uint32_t state, uint64_t ticks)
+{
     uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
     while (state != 2u) {
         uint32_t used = state == 1u ? GYRO_CLIP_HAS_SAMPLES :
@@ -249,10 +266,14 @@ uint32_t fxi_gyro_clip_observe(uint32_t state)
                 memory_order_acq_rel, memory_order_acquire)) {
             if (!(word & GYRO_CLIP_SKIP)) {
                 GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(word) % GYRO_CLIPS];
-                slot->stop_ticks = fw_ticks();
+                slot->stop_ticks = ticks == UINT64_MAX ? fw_ticks() : ticks;
                 uint64_t prev = atomic_exchange_explicit(&stream_misses,
                     (uint64_t)next << 32, memory_order_relaxed);
                 atomic_fetch_add_explicit(&slot->dropped, (uint32_t)prev, memory_order_relaxed);
+                uint32_t lost = (uint32_t)atomic_exchange_explicit(&result_misses,
+                    (uint64_t)next << 32, memory_order_relaxed);
+                slot->result_lost += lost > UINT32_MAX - slot->result_lost ?
+                    UINT32_MAX - slot->result_lost : lost;
             }
             return wanted;
         }
@@ -283,6 +304,7 @@ void fxi_gyro_clips_reset(void)
         GYRO_CLIP_MASK;
     for (uint32_t i = 0u; i < GYRO_CLIPS; ++i) fxi_gyro_clip_clear(i);
     atomic_store_explicit(&stream_misses, (uint64_t)next << 32, memory_order_relaxed);
+    atomic_store_explicit(&result_misses, (uint64_t)next << 32, memory_order_relaxed);
     atomic_store_explicit(&fxi_gyro_clip_oldest, next, memory_order_release);
     atomic_store_explicit(&fxi_gyro_clip, next << GYRO_CLIP_SHIFT, memory_order_release);
 }
@@ -350,6 +372,9 @@ void fxi_gyro_reset_capture(void)
     /* The stream lock excludes producers while discarding the queue. */
     uint32_t head = atomic_load_explicit(&fxi_gyro.ring.head, memory_order_acquire);
     atomic_store_explicit(&fxi_gyro.ring.tail, head, memory_order_release);
+    fxi_gyro.ring.last_history = 0;
+    fxi_gyro.ring.motion_head = fxi_gyro.ring.motion_tail = 0;
+    fxi_gyro.ring.result_head = fxi_gyro.ring.result_tail = 0;
     fxi_gyro_clips_reset();
     atomic_store_explicit(&fxi_gyro.capturing, 0u, memory_order_release);
     atomic_store_explicit(&fxi_gyro.start_ticks, UINT64_MAX, memory_order_release);

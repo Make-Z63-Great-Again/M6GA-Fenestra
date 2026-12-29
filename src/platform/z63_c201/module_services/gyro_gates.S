@@ -15,7 +15,7 @@
 /* Route gate for stock Z63_GYRO_ROUTE_SITE (0x41025464: b 0x41025488).
  * When disarmed, jumps directly back to Z63_GYRO_ROUTE_RESUME with zero stack
  * traffic. When armed, saves full caller-saved context + NZCV, passes evr_obj
- * (x19) to fx_z63_gyro_evr_hook, restores context, and PIE-jumps to resume. */
+ * (x19) and source mode (w20) to fx_z63_gyro_evr_mode_hook, restores context, and PIE-jumps to resume. */
 .p2align 2
 .global fx_z63_gyro_evr_gate
 .type fx_z63_gyro_evr_gate,%function
@@ -38,7 +38,8 @@ fx_z63_gyro_evr_gate:
     mrs x9, nzcv
     str x9, [sp, #160]
     mov x0, x19
-    bl fx_z63_gyro_evr_hook
+    mov w1, w20
+    bl fx_z63_gyro_evr_mode_hook
     ldr x9, [sp, #160]
     msr nzcv, x9
     ldp x0, x1, [sp, #0]
@@ -111,3 +112,57 @@ fx_z63_gyro_create_gate:
 .Lopen_core:
     .quad Z63_GYRO_OPEN_CORE_RESUME
 .size fx_z63_gyro_create_gate, .-fx_z63_gyro_create_gate
+
+/* Each entry replaces a stock BL. When disabled, tail-call its exact target.
+ * Only registers designated volatile by AAPCS64 are used. Keep the two return
+ * registers across the observer, which is built with general registers only.
+ * The caller owns the output buffer until this wrapper returns. */
+.macro GYRO_POST_CALL name, stock, kind
+.p2align 2
+.global \name
+.type \name,%function
+\name:
+    adrp x16, fx_z63_gyro_hook_armed
+    add x16, x16, :lo12:fx_z63_gyro_hook_armed
+    ldar w17, [x16]
+    cbz w17, 1f
+    sub sp, sp, #64
+    str x30, [sp]
+.if \kind == 1
+    str x1, [sp, #8]
+    stp x2, x3, [sp, #16]
+.else
+    str xzr, [sp, #8]
+    stp x0, x1, [sp, #16]
+.endif
+    adrp x16, fxi_gyro_lease
+    add x16, x16, :lo12:fxi_gyro_lease
+    ldar x17, [x16]
+    str x17, [sp, #32]
+    adrp x16, fxi_gyro_clip
+    add x16, x16, :lo12:fxi_gyro_clip
+    ldar w17, [x16]
+    str w17, [sp, #40]
+    ldr x16, 2f
+    blr x16
+    stp x0, x1, [sp, #48]
+    mov w0, #\kind
+    ldp x1, x2, [sp, #16]
+    ldr x3, [sp, #8]
+    ldr w4, [sp, #40]
+    ldr x5, [sp, #32]
+    bl fx_z63_gyro_result_hook
+    ldp x0, x1, [sp, #48]
+    ldr x30, [sp]
+    add sp, sp, #64
+    ret
+1:  ldr x16, 2f
+    br x16
+    .balign 8
+2:  .quad \stock
+.size \name, .-\name
+.endm
+
+GYRO_POST_CALL fx_z63_gyro_mix_gate,  Z63_GYRO_MIX_FN,  1
+GYRO_POST_CALL fx_z63_gyro_eis0_gate, Z63_GYRO_EIS_FN, 2
+GYRO_POST_CALL fx_z63_gyro_eis1_gate, Z63_GYRO_EIS_FN, 3

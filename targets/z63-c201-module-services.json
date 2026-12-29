@@ -1816,6 +1816,24 @@
       "before": "0x94000028",
       "link": true,
       "symbol": "fx_z63_imenu_match"
+    },
+    {
+      "site": "0x4104c4c4",
+      "before": "0x94001db1",
+      "link": true,
+      "symbol": "fx_z63_gyro_mix_gate"
+    },
+    {
+      "site": "0x41155d80",
+      "before": "0x97ffb783",
+      "link": true,
+      "symbol": "fx_z63_gyro_eis0_gate"
+    },
+    {
+      "site": "0x41155e2c",
+      "before": "0x97ffb758",
+      "link": true,
+      "symbol": "fx_z63_gyro_eis1_gate"
     }
   ]
 }
