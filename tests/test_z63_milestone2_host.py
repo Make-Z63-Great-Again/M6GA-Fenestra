@@ -1467,9 +1467,10 @@ extern void fx_test_shutter_reset_previews(void);
 
 static uint32_t g_route_word = 0x94000001u; /* bl instruction -> FW_ROUTE_READY */
 static uint8_t g_dma_buf[FX_SHUTTER_CAP + 64u];
-static uint32_t alloc_calls, available_pool;
+static uint32_t alloc_calls, available_pool, largest_free, first_pool;
+void module_memory_pool(uint32_t *left, uint32_t *largest) { *left = *largest = largest_free; }
 void *fx_test_shutter_alloc(uint32_t bytes, uint32_t pool) {
-    assert(bytes == sizeof g_dma_buf && pool == alloc_calls++);
+    assert(bytes == sizeof g_dma_buf && pool == (first_pool ^ alloc_calls++));
     return pool == available_pool ? g_dma_buf : NULL;
 }
 static uint8_t g_mod_pcm[1920];
@@ -1560,6 +1561,14 @@ int main(void) {
     available_pool = 2u;
     assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_PUBLISH, &q, &a) == FX_BUDGET);
     assert(alloc_calls == 2u);
+    /* Keep General's last contiguous MiB for a late module, even if the clip would fit. */
+    largest_free = 1100000u;
+    first_pool = 1u;
+    alloc_calls = 0u;
+    available_pool = 0u;
+    assert(fx_shutter_sound_memory(FX_SHUTTER_CAP) && alloc_calls == 2u);
+    largest_free = 3000000u;
+    first_pool = 0u;
     alloc_calls = 0u;
     available_pool = 1u;
     g_mod_pcm[0] = 0x5a;

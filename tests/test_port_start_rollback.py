@@ -49,7 +49,10 @@ static unsigned n;
 static int wait_workers_ready(FxPortState *,uint32_t);
 void *fx_port_allocate(uint32_t size){ assert(n<3);if(mode==5+n)return NULL;return allocated[n++]=calloc(1,size); }
 void fx_port_release(void *p){assert(p);++freed;free(p);}
-void *fx_port_allocate_session(FxPortState *s,uint32_t size){s->session_heap_left-=size;return fx_port_allocate(size);}
+void *fx_port_allocate_session(FxPortState *s,uint32_t size){
+    if(size<=s->session_heap_left)s->session_heap_left-=size;
+    return fx_port_allocate(size);
+}
 const FxPortHal *fx_port_hal(void){static const FxPortHal hal={0};return &hal;}
 FxSharedAccounts *fx_port_core_accounts(FxPortState *s){(void)s;return &accounts;}
 FxCapacityRegistry *fx_port_core_capacity(FxPortState *s){(void)s;return NULL;}
@@ -155,12 +158,12 @@ int main(void){
         if(mode>=2) free(allocated[1]);
         if(mode==4){free(allocated[0]);free(allocated[2]);}
     }
-    /* Split non-reclaimable boot module uses session_heap_left; reclaimable skips it. */
-    for(unsigned rec=0;rec<=1;++rec){
+    /* Initial activation uses the same bounded session allowance at boot and from a switch. */
+    for(unsigned phase=1;phase<=2;++phase) for(unsigned rec=0;rec<=1;++rec){
         _Atomic(FxPortModuleWorker*) workers[1]={0};
         _Atomic(FxPlatformOwner*) owners[1]={0};FxPortServices *services[1]={0};
         FxPortState s={.workers=workers,.owners=owners,.services=services,.static_gates=1u,
-                       .reclaim_slots=rec?1u:0u,.session_heap_left=8192,.phase=1u};
+                       .reclaim_slots=rec?1u:0u,.session_heap_left=8192,.phase=phase};
         FxDiscoveredModule e={0};uint8_t pkg[8]={0};mode=4;n=freed=charged=0;
         assert(start_worker_module(&s,0,&e,pkg,sizeof(pkg))==FX_IO);
         assert(s.session_heap_left==(rec?8192u:4032u));

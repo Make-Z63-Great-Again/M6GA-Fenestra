@@ -75,9 +75,9 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     int acct_ok = 0;
     FxPortServices *services = w ? fx_port_allocate((uint32_t)sizeof(*services)) : 0;
     uint32_t heap_before = s->session_heap_left;
-    /* Refillable blocks use the ordinary heap, never drain the boot-only priority allowance. */
-    void *session = services ? ((reclaimable || late) ? fx_port_allocate(session_bytes)
-                                                      : fx_port_allocate_session(s, session_bytes)) : 0;
+    /* The first activation shares one capped allowance across boot and live switches. */
+    void *session = services ? (reclaimable ? fx_port_allocate(session_bytes)
+                                             : fx_port_allocate_session(s, session_bytes)) : 0;
     mod_r = FX_BUDGET;
     if (!session) goto unclaimed;
     memset(w, 0, bytes);

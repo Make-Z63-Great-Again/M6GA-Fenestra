@@ -2,6 +2,7 @@
 #include "firmware.h"
 #include "ms_addrs.h"
 #include "shutter_sound.h"
+#include "core/module_memory.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
@@ -436,9 +437,12 @@ uint32_t fx_shutter_sound_place(void) {
 uint8_t *fx_shutter_sound_memory(uint32_t bytes) {
     if (!bytes || bytes > FX_SHUTTER_CAP) return 0;
     const uint32_t need = bytes + 64u;
-    /* The stock pool size is fixed even when no contiguous block is left. */
-    uint8_t *block = pool_alloc(need, 0u);
-    if (!block) block = pool_alloc(need, 1u);
+    /* The DMA block is permanent. Avoid splitting General's last large block on resume. */
+    uint32_t left, largest;
+    module_memory_pool(&left, &largest);
+    uint32_t first = largest && largest < need + PORT_MEMORY_RESERVE_PIECE ? 1u : 0u;
+    uint8_t *block = pool_alloc(need, first);
+    if (!block) block = pool_alloc(need, first ^ 1u);
     return block ? (uint8_t *)(((uintptr_t)block + 63u) & ~(uintptr_t)63u) : 0;
 }
 
