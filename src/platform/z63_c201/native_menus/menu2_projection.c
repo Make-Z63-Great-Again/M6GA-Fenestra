@@ -391,7 +391,7 @@ static FxNativePage *reuse_projected_page(FxZ63FeatureState *fs, Z63ProjectedPag
 }
 
 static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t group, uint32_t id,
-                                FxZ63Menu2Slot **slots, uint32_t add, uint32_t base_n,
+                                const uint8_t *indices, uint32_t add, uint32_t base_n,
                                 uint32_t cap, FxNativeRow *dst_rows, uintptr_t *dst_events,
                                 Z63ProjectedPage *p, const FxNativePage *base,
                                 const FxNativeDescriptor *bd, const FxNativeMenuProfile *profile,
@@ -402,7 +402,9 @@ static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t gro
     FxNativeRow tmpl = fs->donor_row.word[6] ? fs->donor_row : dst_rows[0];
     tmpl.word[7] = dst_rows[0].word[7];
     for (uint32_t i = 0u; i < add; ++i) {
-        FxZ63Menu2Slot *sl = slots[i]; uint32_t idx = (uint32_t)(sl - fs->menu2.slots), pos = base_n + i, link = native_link(sl);
+        uint32_t idx = indices[i], pos = base_n + i;
+        FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
+        uint32_t link = native_link(sl);
         int pixel = pixel_row(fs, identity, idx);
         if (pixel) link = 2u; /* The condition vetoes navigation during loading. */
         else bind_slot(&fs->projection.bindings[idx], sl, map_idx);
@@ -429,15 +431,24 @@ static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t gro
     p->descriptor.count = (uint16_t)total; p->page.descriptor = (uintptr_t)&p->descriptor;
 }
 
+/* Keep the temporary pointer array off the deeper row-splice stack. menu2.lock pins the slots. */
+static __attribute__((noinline)) uint32_t collect_indices(FxZ63FeatureState *fs, int map_idx,
+                                                           uint32_t identity, uint8_t *indices) {
+    FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
+    uint32_t add = collect_slots(&fs->menu2, map_idx, page_place(identity), slots);
+    pixel_filter_slots(fs, identity, slots, &add);
+    for (uint32_t i = 0; i < add; ++i) indices[i] = (uint8_t)(slots[i] - fs->menu2.slots);
+    return add;
+}
+
 static FxNativePage *build_native_projected_page(FxPortState *s, FxZ63FeatureState *fs,
                                                  uint32_t group, uint32_t id, FxNativePage *ov) {
     int setup = group == 2u && id == FX_PORT_SETUP_ID, map_idx = group == 2u ? native_map_index(id) : -1;
     uint32_t identity = (id << 16) | group;
     const FxNativePage *current = fx_port_hal()->ui.current_page();
     if (!ov) record_parent_row(current, identity);
-    FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
-    uint32_t add = collect_slots(&fs->menu2, map_idx, page_place(identity), slots);
-    pixel_filter_slots(fs, identity, slots, &add);
+    uint8_t indices[Z63_MENU2_SLOTS];
+    uint32_t add = collect_indices(fs, map_idx, identity, indices);
     /* The GUI stack supplies the parent at open. Keep links across parent changes. */
     uint32_t m3_add = fx_z63_menu3_projection_rows ? fx_z63_menu3_projection_rows(group, id, 0, 12u) : 0u;
     int m3_state = fx_z63_m3_proj_has_content && fx_z63_m3_proj_has_content(group, id);
@@ -463,7 +474,7 @@ static FxNativePage *build_native_projected_page(FxPortState *s, FxZ63FeatureSta
     if (!native_links(fs, &profile) || !projection_storage(&fs->projection, map_idx, storage_cap, &dst_rows, &dst_events)) return ov;
     p = projected(fs, map_idx);
     memcpy(dst_rows, rows, base_n * sizeof(FxNativeRow)); memcpy(dst_events, events, base_n * sizeof(uintptr_t));
-    fill_projected_rows(fs, map_idx, group, id, slots, add, base_n, storage_cap, dst_rows, dst_events, p, base, bd, &profile, identity, setup, ov != 0);
+    fill_projected_rows(fs, map_idx, group, id, indices, add, base_n, storage_cap, dst_rows, dst_events, p, base, bd, &profile, identity, setup, ov != 0);
     return &p->page;
 }
 
