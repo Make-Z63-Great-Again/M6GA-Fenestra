@@ -73,6 +73,45 @@ static uint32_t keep_class(uint32_t stock, uint32_t target) {
     return target;
 }
 
+/* Permit a class transition only for the known high-rate C2.01 families.
+ * The other rows are already below both thresholds. No preset list lives
+ * here. Restrict crossings to the replayed range (at least one fifth). */
+static int known_transition(const RwhqRow *r, uint32_t percent) {
+    if (percent < 20u || r->unknown18 != 1u) return 0;
+    const uint32_t fps = r->fps_num / 1000u, width = r->width_bits >> 16;
+    const int ten = (r->width_bits & 0xffffu) == 10u;
+    if (r->fps_num != 1000u * fps ||
+        r->fps_den != (fps == 25u || fps == 50u || fps == 100u || fps == 200u ? 1000u : 1001u))
+        return 0;
+    /* Keep the companion fields as exact checks, without changing them. */
+    const uint32_t group = fps >= 200u ? 2u : 1u;
+    const uint32_t interval = (fps == 200u || fps == 100u) ? 48u :
+                              fps == 50u ? 24u : fps / (group * 2u);
+    if (r->unknown14 != (group << 16 | interval)) return 0;
+    uint32_t bps, profile = 2u;
+    if (width == 5376u) {
+        bps = fps >= 50u ? (ten ? 480000000u : 440000000u) : (ten ? 400000000u : 350000000u);
+    } else if (width == 3840u && fps >= 100u) {
+        bps = ten ? 480000000u : 440000000u;
+    } else if ((width == 3840u && (fps == 50u || fps == 60u)) || (width == 1920u && fps >= 200u)) {
+        bps = ten ? 400000000u : 360000000u;
+        if (width == 3840u) profile = 1u;
+    } else return 0;
+    return r->bps == bps && r->unknown20 == profile;
+}
+
+/* A single target calculation for the submitted row and the UI estimate.
+ * The original table, queries, playback and allocation never use this helper. */
+static uint32_t encoder_target(const RwhqRow *row, uint32_t percent, uint32_t formats, uint32_t *target) {
+    uint32_t result = rwhq_row_target(row, percent, formats, target);
+    if (result == RWHQ_ROW_SCALED && row->bps >= RWHQ_FW_CLASS_LIMIT_REGISTER &&
+        (CLASS_UNVERIFIED || !known_transition(row, percent))) {
+        *target = keep_class(row->bps, *target);
+        if (*target == row->bps) result = RWHQ_ROW_KEEPS_CLASS;
+    }
+    return result;
+}
+
 static int table_row(const void *from, uint32_t *row) {
     const uintptr_t table = (uintptr_t)rw_at(RWHQ_FW_TABLE, RWHQ_FW_ROWS * RWHQ_FW_ROW_BYTES);
     const uintptr_t offset = (uintptr_t)from - table;
@@ -92,7 +131,12 @@ static uint32_t contact_failure(void) {
         rw_read32(RWHQ_FW_ENCODER_CALL) != RWHQ_FW_ENCODER_CALL_WORD ||
         rw_read32(RWHQ_FW_PREFLIGHT_LOAD) != RWHQ_FW_PREFLIGHT_LOAD_WORD ||
         rw_read32(RWHQ_FW_CONFIG_LOAD) != RWHQ_FW_CONFIG_LOAD_WORD ||
-        rw_read32(RWHQ_FW_CHANNEL_COPY) != RWHQ_FW_CHANNEL_COPY_WORD) return RWHQ_REASON_CONTENT;
+        rw_read32(RWHQ_FW_CHANNEL_COPY) != RWHQ_FW_CHANNEL_COPY_WORD ||
+        (RWHQ_FACT_RATE_CLASS_VERIFIED &&
+         (rw_read32(RWHQ_FW_FRAME_COMPARE) != RWHQ_FW_FRAME_COMPARE_WORD ||
+          rw_read32(RWHQ_FW_FRAME_SELECT) != RWHQ_FW_FRAME_SELECT_WORD ||
+          rw_read32(RWHQ_FW_BUFFER_RATE_LOAD) != RWHQ_FW_BUFFER_RATE_LOAD_WORD ||
+          rw_read32(RWHQ_FW_BUFFER_SELECT) != RWHQ_FW_BUFFER_SELECT_WORD))) return RWHQ_REASON_CONTENT;
     return RWHQ_REASON_NONE;
 }
 
@@ -128,12 +172,8 @@ static __attribute__((noinline)) void *copy_encoder_row(void *to, const void *fr
     if (!setting && (!service.lease || (atomic_load(&state) & RWHQ_STATE_CLOSED))) return result;
     seen.percent = setting ? rwhq_setting_percent(setting) : RWHQ_PERCENT_STOCK;
     const uint32_t formats = setting ? rwhq_setting_formats(setting) : RWHQ_FORMATS_ALL;
-    seen.result = rwhq_row_target(&row, seen.percent, formats, &seen.target_bps);
+    seen.result = encoder_target(&row, seen.percent, formats, &seen.target_bps);
     if (seen.result == RWHQ_ROW_UNKNOWN_FORMAT) return result;
-    if (CLASS_UNVERIFIED && setting && seen.result == RWHQ_ROW_SCALED) {
-        seen.target_bps = keep_class(row.bps, seen.target_bps);
-        if (seen.target_bps == row.bps) seen.result = RWHQ_ROW_KEEPS_CLASS;
-    }
     if (session != fx_z63_recording_preset_session() ||
         (!UNVERIFIED && setting != rwhq_state_look(atomic_load(&state), session))) return result;
     if (!UNVERIFIED && setting && seen.result == RWHQ_ROW_SCALED)
@@ -148,20 +188,13 @@ static __attribute__((noinline)) void *copy_encoder_row(void *to, const void *fr
     return result;
 }
 
-/* A detached setting may still serve its take. Other callers always bypass observation. */
-/* Pure helper shared by the gate and host tests: scale one stock byte/s rate for
-ow.
- * word is an atomic snapshot of state and session the current recording mark (0 when idle). */
+/* Only the remaining-time display passes its byte rate here. */
 uint32_t rwhq_scale_display_bps(const RwhqRow *row, uint32_t stock_byte_rate, uint32_t percent,
                                uint32_t formats) {
-    if (!row || percent >= RWHQ_PERCENT_STOCK || !stock_byte_rate) return stock_byte_rate;
-    uint32_t format = rwhq_row_format(row);
-    if (!format || !(format & formats)) return stock_byte_rate;
-    uint64_t target = (uint64_t)row->bps * percent / 100u;
-    if (!target) return stock_byte_rate;
-    uint32_t target_bps = target > UINT32_MAX ? UINT32_MAX : (uint32_t)target;
-    if (CLASS_UNVERIFIED) target_bps = keep_class(row->bps, target_bps);
-    return (uint32_t)(target_bps >> 3);
+    uint32_t target;
+    if (!row || !stock_byte_rate || encoder_target(row, percent, formats, &target) != RWHQ_ROW_SCALED)
+        return stock_byte_rate;
+    return target >> 3;
 }
 
 typedef void *(*RowSelectorFn)(const uint32_t *, RwhqRow *);

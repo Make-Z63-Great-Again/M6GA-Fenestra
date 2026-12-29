@@ -81,9 +81,14 @@ a preset or clear it. Preparation, recording and final drain reject edits. A los
 selection, even if the route later recovers. H.265 advances its revision on revocation and permits an idle CLEAR
 with SET locked. Detaching cannot carry a setting into another take.
 
-* H.265 changes only the encoder caller's copy during preparation or recording. A reduction stops at the
-  original class floor of 240 or 288 Mbit/s when applicable. Queries, buffer sizing, playback and the
-  original table stay unchanged. STATUS reports the requested percentage and the resulting target separately.
+* H.265 changes only the encoder caller's copy during preparation or recording. On C2.01 the frame
+  accounting path chooses a divisor based on the submitted channel rate (target / 1200). The separate
+  240 Mbit/s comparison uses the buffer caller's original rate (stock / 1000). Leave both stock
+  calculations in place. Verified C2.01 high-rate profiles can cross the boundaries down to 20%,
+  while unknown profiles and builds without class verification keep the previous conservative limits.
+  Both paths check the consumer instructions. Queries, buffer sizing, playback and the original
+  table stay unchanged. STATUS reports the requested percentage and the resulting target separately.
+  This verifies the submitted parameters only. Sustained recording and output quality need a camera.
   In addition, the remaining-recording-time byte-rate call at `0x40d07664` is wrapped to scale
   the displayed estimate by the active H.265 percentage for the matching format row. Only
   this display estimate call site is wrapped: reverse time-to-capacity math (`0x40d076f8`),

@@ -159,6 +159,12 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     if (at == RWHQ_FW_PREFLIGHT_LOAD) return (const uint8_t *)&loads[0];
     if (at == RWHQ_FW_CONFIG_LOAD) return (const uint8_t *)&loads[1];
     if (at == RWHQ_FW_CHANNEL_COPY) return (const uint8_t *)&loads[2];
+    static const uint32_t classes[] = {RWHQ_FW_FRAME_COMPARE_WORD, RWHQ_FW_FRAME_SELECT_WORD,
+                                       RWHQ_FW_BUFFER_RATE_LOAD_WORD, RWHQ_FW_BUFFER_SELECT_WORD};
+    if (at == RWHQ_FW_FRAME_COMPARE) return (const uint8_t *)&classes[0];
+    if (at == RWHQ_FW_FRAME_SELECT) return (const uint8_t *)&classes[1];
+    if (at == RWHQ_FW_BUFFER_RATE_LOAD) return (const uint8_t *)&classes[2];
+    if (at == RWHQ_FW_BUFFER_SELECT) return (const uint8_t *)&classes[3];
     if (at == RWHQ_FW_TABLE && bytes == sizeof table) {
         if (on_table) {
             void (*action)(void) = on_table;
@@ -248,6 +254,14 @@ static void test_display_rate_scale(void) {
     const uint32_t stock_bps_div8 = 200000000u / 8u;
     /* 50% policy on 10-bit 4K lowers display rate to 25 MBps. */
     assert(rwhq_scale_display_bps(&r, stock_bps_div8, 50u, RWHQ_FORMAT_BIT(RWHQ_SIZE_3840, 1u)) == 12500000u);
+    RwhqRow uhd = {.valid=1u, .width_bits=(3840u<<16)|10u, .height=2160u, .fps_num=60000u,
+                   .fps_den=1001u, .unknown14=65566u, .unknown18=1u, .bps=400000000u, .unknown20=1u};
+    const uint32_t raw = uhd.bps/8u;
+    uint32_t exact = RWHQ_FACT_RATE_CLASS_VERIFIED ? 80000000u : 288000000u;
+    assert(rwhq_scale_display_bps(&uhd, raw, 20u, RWHQ_FORMATS_ALL) == exact/8u);
+    assert(rwhq_scale_display_bps(&uhd, raw, 10u, RWHQ_FORMATS_ALL) == 288000000u/8u);
+    uhd.unknown20 = 2u;
+    assert(rwhq_scale_display_bps(&uhd, raw, 20u, RWHQ_FORMATS_ALL) == 288000000u/8u);
     /* Format not selected by policy stays stock. */
     assert(rwhq_scale_display_bps(&r, stock_bps_div8, 50u, RWHQ_FORMAT_BIT(RWHQ_SIZE_3840, 0u)) == stock_bps_div8);
     /* 100% policy or stock percent keeps stock display rate. */
@@ -408,6 +422,15 @@ static void test_rate(void) {
         assert(rwpr_writer_precheck() == FX_CAPABILITY);
     }
     const uint64_t rates[] = {RWHQ_FW_PREFLIGHT_LOAD, RWHQ_FW_CONFIG_LOAD, RWHQ_FW_CHANNEL_COPY};
+    if (RWHQ_FACT_RATE_CLASS_VERIFIED) {
+        const uint64_t classes[] = {RWHQ_FW_FRAME_COMPARE, RWHQ_FW_FRAME_SELECT,
+                                    RWHQ_FW_BUFFER_RATE_LOAD, RWHQ_FW_BUFFER_SELECT};
+        for (unsigned i = 0; i < sizeof classes / sizeof *classes; ++i) {
+            missing_site = classes[i];
+            assert(rate_op(RWHQ_OP_SET, h.revision, FX_CAPABILITY).blocked_by == RWHQ_REASON_CONTENT);
+        }
+        missing_site = 0;
+    }
     const uint64_t grades[] = {RWPR_COPY_CALL, RWPR_GRADE_LOAD, RWPR_DISPATCH_CALL};
     for (unsigned i = 0; i < sizeof rates / sizeof *rates; ++i) {
         missing_site = rates[i];
@@ -466,7 +489,7 @@ static void test_rate(void) {
     fx_z63_recording_begin();
     h = rate_op(RWHQ_OP_STATUS, 0u, FX_OK);
     assert(!h.applied && !h.row_result && !h.target_bps);
-    /* 4K60 asks for 240 Mbit/s. Keep both firmware classes and still lower the target. */
+    /* A synthetic high rate on the 4K30 row is outside the checked C2.01 families. */
     table[49].bps = 400000000u;
     copy_check(RWHQ_FW_BUFFER_CALL_RETURN, 400000000u);
     copy_check(encoder, 288000000u);
@@ -769,6 +792,10 @@ class VideoRatesTest(unittest.TestCase):
 
     def test_unverified_build_stays_stock(self):
         self.run_host(*('-D' + fact for fact in LOCKED_FACTS))
+
+    def test_unverified_classes_keep_original_floors(self):
+        self.run_host('-DSIMULATED_WRITER', '-DRWHQ_FACT_RATE_CLASS_VERIFIED=0',
+                      f'-DRWPR_TEMPLATE_CRC32={zlib.crc32(bytes(86))}u')
 
     def test_default_recording_window(self):
         self.run_host('-DSIMULATED_WRITER',

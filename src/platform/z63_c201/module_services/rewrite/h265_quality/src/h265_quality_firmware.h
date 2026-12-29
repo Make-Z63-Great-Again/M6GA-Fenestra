@@ -51,12 +51,18 @@
 #define RWHQ_FW_BUFFER_CALL_WORD 0x97FFFC3Bu
 #define RWHQ_FW_BUFFER_CALL_RETURN 0x402FCD7Cull
 
-/* Stock code sorts recordings by the table rate in two places. A rate equal to the
- * limit is on the high side of both [high]. The side is worked out from the row each
- * time; no stock field keeps the side of the full rate [high, round 4]:
- *   overrun allowance of each frame, 0x402FF298..0x402FF2A4: the low side gets half;
- *     going over it sets bit 20 of an encoder command word, perhaps a forced I frame
- *   register 0x0D152008: 8 on the high side, 9 on the low side, meaning unknown */
+/* The frame accounting code divides by 800 or 400 based on the submitted
+ * channel rate (bps / 1200). The second classification uses the unchanged
+ * buffer selector row (bps / 1000). Neither is a minimum encoder target.
+ * Keep the old bounds available for unverified builds and unknown profiles. */
+#define RWHQ_FW_FRAME_COMPARE 0x402FF298ull
+#define RWHQ_FW_FRAME_COMPARE_WORD 0x711D493Fu
+#define RWHQ_FW_FRAME_SELECT 0x402FF2A0ull
+#define RWHQ_FW_FRAME_SELECT_WORD 0x1A888148u
+#define RWHQ_FW_BUFFER_RATE_LOAD 0x402FCF78ull
+#define RWHQ_FW_BUFFER_RATE_LOAD_WORD 0xB9407FE8u
+#define RWHQ_FW_BUFFER_SELECT 0x402FBAACull
+#define RWHQ_FW_BUFFER_SELECT_WORD 0x1A888502u
 #define RWHQ_FW_CLASS_LIMIT_FRAME 288000000u
 #define RWHQ_FW_CLASS_LIMIT_REGISTER 240000000u
 
@@ -65,7 +71,7 @@
 #ifndef RWHQ_FACT_ROW_COPY_VERIFIED      /* PC [high]: registers at the site, the copy function */
 #define RWHQ_FACT_ROW_COPY_VERIFIED 1
 #endif
-/* test_ms_video_rate_replay follows the same-class row through preflight, fixed
+/* test_ms_video_rate_replay follows the encoder row through preflight, fixed
  * allocation and channel copy. Frame loss and output quality still need hardware. */
 #ifndef RWHQ_FACT_RATE_USERS_VERIFIED
 #define RWHQ_FACT_RATE_USERS_VERIFIED 1
@@ -74,9 +80,10 @@
 #ifndef RWHQ_FACT_SESSION_VERIFIED
 #define RWHQ_FACT_SESSION_VERIFIED 1
 #endif
-/* While this is 0, the scaled rate cannot fall below its original class. */
+/* Only the C2.01 encoder copy may follow the native frame classification.
+ * This covers the data flow, not sustained encoder performance or playback. */
 #ifndef RWHQ_FACT_RATE_CLASS_VERIFIED
-#define RWHQ_FACT_RATE_CLASS_VERIFIED 0
+#define RWHQ_FACT_RATE_CLASS_VERIFIED (RWHQ_FACT_ROW_COPY_VERIFIED && RWHQ_FACT_RATE_USERS_VERIFIED && RWHQ_FACT_SESSION_VERIFIED)
 #endif
 /* PC 2026-12-24 round 4 [medium-high]: playback decoding sizes a buffer by a table rate
  * (0x40C38B90). With a lower rate it may be too small for a file recorded at the full rate,
