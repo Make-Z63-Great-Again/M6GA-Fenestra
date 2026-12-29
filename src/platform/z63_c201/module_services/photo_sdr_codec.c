@@ -58,6 +58,7 @@ static Shot *reserve(T t,U j,U w,U ctx,U file,int sync) {
         leave(slots+i);
     }
     if (!s) return NULL;
+    if (!pt_sdr_claim_writer(t)) { leave(s); return NULL; }
     /* Explicit scalar reset avoids an implicit hosted memset. */
     s->job=j; s->work=w; s->ctx=ctx; s->file=file; s->poison=0;
     s->seq=word(j); s->paired=word(ctx+0x294)==0; s->sync=(uint8_t)sync;
@@ -99,7 +100,7 @@ static int bind(Shot *s,U j,U args,unsigned n) {
 void pt_sc_prepare(U j,U args,unsigned role,unsigned raw,U ret,U w) {
     unsigned n=step(ret,role,raw);
     if (!n) return;
-    T t=pt_sdr_job_token(j);
+    T t=n==1?pt_sdr_job_token(j):pt_sdr_request(j);
     if (!t || !pt_sdr_token_valid(t)) return;
     U ctx=ptr(j+0x710), file=ptr(j+0x620);
     if (!file || !ctx || !w || ptr(w+0x18)!=j) return;
@@ -219,6 +220,10 @@ T pt_sc_entry(U j,U w,U e,unsigned kind) {
             ok=owner(s,j,w,t) && ready(s) && ptr(e+0x50)==s->ctx &&
                 ptr(e+0x58)==e && word(e+0x2b8)==kind;
             if (kind==3) {
+                /* Every entry, including a retry at the same address, needs
+                 * its own BMFF result and matching nclx. */
+                if (s->boxed==1 || s->boxed==2) ok=0;
+                s->boxed=0;
                 s->pay=e+0x278;
                 if (!primary(s,e)) ok=0;
             } else if (!(kind==1 && s->paired && ptr(e+8)==s->file+0x938 &&
@@ -331,4 +336,16 @@ T pt_sc_detach(U file) {
             return t;
     }
     return 0;
+}
+
+/* The allocator just cleared a context. Drop the exact old owner even if
+ * a cancelled work never reached its descriptor release callback. */
+void pt_sc_forget(T token) {
+    if (!token) return;
+    for (unsigned i=0;i<N;i++) {
+        T key=token;
+        if (slots[i].token==key &&
+            __atomic_compare_exchange_n((T *)&slots[i].token,&key,0,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+            return;
+    }
 }
