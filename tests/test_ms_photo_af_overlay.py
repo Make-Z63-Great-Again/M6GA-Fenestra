@@ -1157,6 +1157,10 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
             'photo_tools_svc.c',
             'photo_tools_ops.c',
             'photo_tools_hooks.c',
+            'photo_sdr_frame.c',
+            'photo_sdr_frame_gates.S',
+            'photo_sdr_codec.c',
+            'photo_sdr_codec_gates.S',
             'photo_tools_gates.S',
             'photo_nef_writer.c',
             'af_overlay.c',
@@ -1230,6 +1234,10 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 ('photo_tools_svc.c', True),
                 ('photo_tools_ops.c', True),
                 ('photo_tools_hooks.c', True),
+                ('photo_sdr_frame.c', True),
+                ('photo_sdr_frame_gates.S', False),
+                ('photo_sdr_codec.c', True),
+                ('photo_sdr_codec_gates.S', False),
                 ('photo_tools_gates.S', False),
                 ('photo_nef_writer.c', True),
                 ('af_overlay.c', True),
@@ -1288,6 +1296,10 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 ('photo_tools_svc.c', True),
                 ('photo_tools_ops.c', True),
                 ('photo_tools_hooks.c', True),
+                ('photo_sdr_frame.c', True),
+                ('photo_sdr_frame_gates.S', False),
+                ('photo_sdr_codec.c', True),
+                ('photo_sdr_codec_gates.S', False),
                 ('photo_tools_gates.S', False),
             ):
                 out = Path(tmp) / f'rb_{Path(rel).name}.o'
@@ -1307,8 +1319,15 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 if not is_c and nm:
                     calls = subprocess.run([nm, '--undefined-only', str(out)], capture_output=True,
                                            text=True, check=True).stdout
-                    for op in ('jpeg', 'heif', 'lv_route', 'af_route'):
-                        self.assertIn('fx_z63_photo_tools_routeb_' + op, calls)
+                    if rel == 'photo_sdr_frame_gates.S':
+                        for sym in ('pt_sdr_prepare', 'pt_sdr_project'):
+                            self.assertIn(sym, calls)
+                    elif rel == 'photo_sdr_codec_gates.S':
+                        for sym in ('pt_sc_vui', 'pt_sc_nclx', 'pt_sc_box', 'pt_sc_copy', 'pt_sc_detach'):
+                            self.assertIn(sym, calls)
+                    else:
+                        for op in ('jpeg', 'heif', 'lv_route', 'af_route'):
+                            self.assertIn('fx_z63_photo_tools_routeb_' + op, calls)
 
     def test_host_services_and_compat_guards(self) -> None:
         from tests.test_z63_milestone2_host import STUB_PROFILE
@@ -1334,6 +1353,8 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 str(MS / 'photo_tools_svc.c'),
                 str(MS / 'photo_tools_ops.c'),
                 str(MS / 'photo_tools_hooks.c'),
+                str(MS / 'photo_sdr_frame.c'),
+                str(MS / 'photo_sdr_codec.c'),
                 str(MS / 'photo_nef_writer.c'),
                 str(MS / 'af_overlay.c'),
                 str(MS.parent / 'native_menus/native_page_override.c'),
