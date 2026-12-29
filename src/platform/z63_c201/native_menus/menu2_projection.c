@@ -123,13 +123,6 @@ static uint32_t native_m2_action(void *p) {
     return result;
 }
 
-static uint32_t native_link(const FxZ63Menu2Slot *sl) {
-    if (!sl->enabled) return 0u;
-    if (sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) return 1u;
-    if (sl->control == FX_Z63_MENU2_CONTROL_LIST) return 2u;
-    return 0u;
-}
-
 static int native_row_state(FxZ63FeatureState *fs, int np, uint32_t slot, int *enabled, uint32_t *link) {
     *enabled = 0; *link = 0u;
     if (slot >= Z63_MENU2_SLOTS || !atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) return 0;
@@ -139,11 +132,9 @@ static int native_row_state(FxZ63FeatureState *fs, int np, uint32_t slot, int *e
     }
     FxZ63Menu2Slot *sl = &fs->menu2.slots[slot];
     if (pixel_row(fs, projected(fs, np)->page.identity, slot)) {
-        int state = fx_z63_pixel_pending();
-        *enabled = state == 1 || state == 3 || (state == 2 && z63_pixel_list(fs) < Z63_MENU2_SLOTS);
-        *link = *enabled ? 2u : 0u;
+        int visible = pixel_row_state(fs, enabled, link);
         atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
-        return state != 0;
+        return visible;
     }
     int visible = native_slot_matches(fs, np, slot, sl);
     if (visible) {
@@ -183,7 +174,8 @@ static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np
             visible = fx_z63_m3_proj_enabled ? fx_z63_m3_proj_enabled(row, &enabled) : 0;
             link = (visible && enabled && fx_z63_m3_proj_link) ? fx_z63_m3_proj_link(row) : 0u;
         } else visible = native_row_state(fs, np, row - Z63_ROW_M2_BASE, &enabled, &link);
-        if (!is_m3 || !fx_z63_m3_proj_is_mutex_row || !fx_z63_m3_proj_is_mutex_row(row))
+        int pixel_i = page->identity == Z63_RETOUCH_I_ID && is_m2 && pixel_row(fs, page->identity, row - Z63_ROW_M2_BASE);
+        if (!pixel_i && (!is_m3 || !fx_z63_m3_proj_is_mutex_row || !fx_z63_m3_proj_is_mutex_row(row)))
             events[i] = projected_events(fs, page->identity, d, link);
         (void)fx_native_row_visibility(hal->ui.visibility, page, row, visible);
         (void)fx_native_row_arrow(hal->ui.visibility, page, row, link != 0u);
@@ -372,6 +364,7 @@ static int projection_storage(FxZ63MenuProjection *proj, int np, uint32_t count,
             memset(&d->projected, 0, sizeof(d->projected));
             atomic_init(&d->pixel_wait, 0u);
             d->pixel_labels = 0;
+            d->pixel_i_events = 0;
             proj->dynamic[i] = d;
         }
         *rows = d->rows; *events = d->events; return 1;
@@ -400,7 +393,7 @@ static void rebind_projected_rows_locked(FxZ63FeatureState *fs, Z63ProjectedPage
         uint32_t idx = rows[i].word[6] - Z63_ROW_M2_BASE;
         if (idx >= Z63_MENU2_SLOTS) continue;
         if (pixel_row(fs, p->page.identity, idx)) {
-            events[i] = (uintptr_t)fs->projection.handlers[2];
+            if (p->page.identity != Z63_RETOUCH_I_ID) events[i] = (uintptr_t)fs->projection.handlers[2];
             continue;
         }
         FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
@@ -434,10 +427,17 @@ static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t gro
         if (pixel) link = 2u; /* The condition vetoes navigation during loading. */
         else bind_slot(&fs->projection.bindings[idx], sl, map_idx);
         FxNativeRow r = tmpl;
+        uintptr_t events = projected_events(fs, identity, bd, link);
+        if (pixel && identity == Z63_RETOUCH_I_ID) {
+            Z63DynamicPage *d = fs->projection.dynamic[(unsigned)map_idx - Z63_NATIVE_PAGE_COUNT];
+            events = pixel_i_link(d, bd, profile, (uintptr_t)native_m2_action);
+            if (!events) { add = i; break; } /* The catalog entry is always last. */
+            r = dst_rows[0];
+        }
         r.word[0] = Z63_TEXT_M2_BASE + idx * Z63_TEXT_M2_STRIDE; r.word[1] = (sl->help[0][0] || sl->help[1][0]) ? r.word[0] + 1u : 0u;
         if (pixel) { r.word[0] += Z63_PIXEL_TITLE; r.word[1] = r.word[0] + 1u; }
         r.word[2] = 65535u; r.word[4] = (r.word[4] & ~0xc1u) | (link ? 0x40u : 0u); r.word[6] = Z63_ROW_M2_BASE + idx;
-        dst_rows[pos] = r; dst_events[pos] = projected_events(fs, identity, bd, link);
+        dst_rows[pos] = r; dst_events[pos] = events;
     }
     uint32_t total = base_n + add;
     uintptr_t h3[3] = {(uintptr_t)fs->projection.handlers[0], (uintptr_t)fs->projection.handlers[1], (uintptr_t)fs->projection.handlers[2]};

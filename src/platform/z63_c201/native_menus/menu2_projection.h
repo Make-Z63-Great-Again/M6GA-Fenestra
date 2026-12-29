@@ -8,13 +8,20 @@
 typedef struct Z63DynamicPage {
     Z63ProjectedPage projected;
     _Atomic uint32_t pixel_wait;
+    FxNativeEvent *pixel_i_events;
     uint16_t (*pixel_labels)[FX_Z63_MENU2_LIST_LABEL_UTF16];
     uintptr_t events[Z63_DYNAMIC_ROW_CAP];
     FxNativeRow rows[Z63_DYNAMIC_ROW_CAP];
 } Z63DynamicPage;
 
-/* The catalog toggle has no options. Use two of its reserved text IDs. */
+/* One pxshift.retouch LIST serves Retouch and the playback photo i menu. */
 #define Z63_RETOUCH_ID UINT32_C(0x033b0002)
+#define Z63_RETOUCH_I_ID UINT32_C(0x060e0003)
+static inline int z63_pixel_retouch(uint32_t identity) {
+    return identity == Z63_RETOUCH_ID || identity == Z63_RETOUCH_I_ID;
+}
+
+/* The catalog toggle has no options. Use two of its reserved text IDs. */
 #define Z63_PIXEL_TITLE 2u
 #define Z63_PIXEL_HELP 3u
 /* pxshift.retouch sends PXID in UPDATE.value only when a normal STOP is safe. */

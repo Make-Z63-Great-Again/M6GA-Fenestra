@@ -11,7 +11,7 @@
 static Z63DynamicPage *retouch_page(FxZ63FeatureState *fs) {
     for (unsigned i = 0; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
         Z63DynamicPage *d = fs->projection.dynamic[i];
-        if (d && d->projected.page.identity == Z63_RETOUCH_ID) return d;
+        if (d && z63_pixel_retouch(d->projected.page.identity)) return d;
     }
     return 0;
 }
@@ -90,6 +90,7 @@ void fx_z63_menu_svc_free(FxZ63FeatureState *fs) {
     for (uint32_t i = 0u; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
         struct Z63DynamicPage *page = atomic_exchange(&fs->projection.dynamic[i], 0);
         if (page && page->pixel_labels) fx_port_release(page->pixel_labels);
+        if (page && page->pixel_i_events) fx_port_release(page->pixel_i_events);
         if (page) fx_port_release(page);
     }
 }

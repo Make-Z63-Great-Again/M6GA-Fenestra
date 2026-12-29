@@ -1661,12 +1661,28 @@ static FxResult start_pixel(FxPortState *s, uint32_t i, uint32_t ticket, FxDeman
     return FX_OK;
 }
 
-static void test_pixel_reentry(void) {
+static void test_pixel_reentry(uint32_t group, uint32_t id, uint16_t count) {
     setup_common();
     /* A successful menu attach keeps the claim until teardown. */
     g_port.menu_claiming = 1u;
     g_port.menu_attached = 1u;
-    init_mock_native_page(0x33bu, 11u);
+    init_mock_native_page(id, count);
+    int idx = find_mock_native(id);
+    g_stock_native[idx].identity = (id << 16) | group;
+    g_stock_native_desc[idx].flags = group == 3u ? 0x80000808u : 0x1002u;
+    uintptr_t cb[5] = {(uintptr_t)stock_open};
+    g_stock_native[idx].callbacks = (uintptr_t)cb;
+    /* This fixture maps all four select gestures to event 1. The photo i menu
+     * also has its own Back, dial and touch events beyond Setup's table. */
+    FxNativeEvent retouch[30] = {0};
+    if (group == 3u) {
+        retouch[0] = (FxNativeEvent){1u, (uintptr_t)fx_port_noop, 0u, FX_PORT_MENU_STAY_SELECTOR};
+        retouch[1] = (FxNativeEvent){3u, (uintptr_t)fx_port_noop, 0u, 0x606u};
+        retouch[6] = retouch[11] = retouch[0];
+        retouch[19] = (FxNativeEvent){1u, (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop, FX_PORT_MENU_STAY_SELECTOR};
+        retouch[29].event = 2u;
+        g_stock_native_events[idx][count - 1u] = (uintptr_t)retouch;
+    }
     uint8_t catalog[FX_BOOTPKG_MENU_ROW_BYTES] = {0};
     strcpy((char *)catalog, "pixshift");
     strcpy((char *)catalog + 16, "org.m6ga.pixel_shift");
@@ -1688,17 +1704,62 @@ static void test_pixel_reentry(void) {
         .place = FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x33bu), .control = FX_Z63_MENU2_CONTROL_LIST};
     FxServiceReply reply = {0};
     int h = 0;
-    FxNativePage *p = fx_z63_lookup_page(&g_port, 2u, 0x33bu, &h);
+    if (group == 3u) {
+        /* An incomplete donor must never expose the original retouch action. */
+        retouch[19].event = 0u;
+        FxNativePage *invalid = fx_z63_lookup_page(&g_port, group, id, &h);
+        assert(!invalid || ((const FxNativeDescriptor *)invalid->descriptor)->count == count);
+        retouch[19].event = 1u;
+        h = 0;
+    }
+    FxNativePage *p = fx_z63_lookup_page(&g_port, group, id, &h);
     assert(p && h);
+    if (group == 3u) {
+        h = 0;
+        assert(!fx_z63_lookup_page(&g_port, 2u, id, &h) && !h);
+        assert(!fx_z63_lookup_page(&g_port, group, 0x60fu, &h) && !h);
+    }
     assert(!fx_z63_pixel_idle(0) && !fx_z63_pixel_idle(&g_port));
     assert(g_port.reclaim_slots == 1u);
     void *labels = 0;
-    p->content = 1u; /* Nikon retains the projected parent across visits. */
+    if (group == 3u) p->surface = 1u;
+    else p->content = 1u; /* Nikon retains the projected parent across visits. */
     for (uint32_t round = 1u; round <= 100u; ++round) {
-        assert(fx_z63_lookup_page(&g_port, 2u, 0x33bu, &h) == p);
-        assert(((FxNativeDescriptor *)p->descriptor)->count == 12u);
-        assert(find_text_row(p, slot_text(0) + Z63_PIXEL_TITLE) == 11);
-        assert(fx_z63_pixel_pending() == 1 && !invoke_select(p, 11u));
+        assert(fx_z63_lookup_page(&g_port, group, id, &h) == p);
+        assert(((FxNativeDescriptor *)p->descriptor)->count == count + 1u);
+        assert(find_text_row(p, slot_text(0) + Z63_PIXEL_TITLE) == count);
+        if (round == 1u) {
+            const FxNativeDescriptor *desc = (const FxNativeDescriptor *)p->descriptor;
+            assert(!memcmp((void *)desc->rows, g_stock_native_rows[idx], count * sizeof(FxNativeRow)));
+            assert(!memcmp((void *)desc->events, g_stock_native_events[idx], count * sizeof(uintptr_t)));
+            g_current = p;
+            reset_visibility_log();
+            test_gui_lock(0);
+            assert(((uint64_t (*)(FxNativePage *))((uintptr_t *)p->callbacks)[0])(p) == 73u);
+            test_gui_unlock(0);
+            assert(g_vis_called[0] && g_row_visible[0] && g_widget_enabled[0] && g_arrow_visible[0]);
+            assert(fx_native_page_rows(p) == (void *)(uintptr_t)1u);
+            assert(g_port.deferred_slots == 1u && g_fs.pixel_ticket == PX_IDLE);
+            if (group == 3u) {
+                const FxNativeEvent *ev = (const FxNativeEvent *)((uintptr_t *)desc->events)[count];
+                assert(ev[0].next == FX_PORT_MENU_STAY_SELECTOR && ev[0].callback != retouch[0].callback);
+                assert(!memcmp(&ev[1], &retouch[1], sizeof(*ev)));
+                assert(ev[6].callback == ev[0].callback && ev[11].callback == ev[0].callback);
+                assert(ev[19].condition == retouch[19].condition && ev[19].callback == ev[0].callback);
+                assert(ev[29].event == 2u);
+                g_fs.gate.next_mask = 0u;
+                fx_z63_refresh_projection(&g_port, p);
+                assert(!g_row_visible[0] && !g_widget_enabled[0] && !invoke_select(p, count));
+                assert(g_fs.pixel_ticket == PX_IDLE);
+                g_fs.gate.next_mask = g_fs.gate.enabled_mask;
+                fx_z63_refresh_projection(&g_port, p);
+                assert(!invoke_select(p, count) && (g_fs.pixel_ticket & 3u) == PX_REQUEST);
+                g_current = &g_core.page;
+                fx_z63_refresh_pending_menu(&g_port);
+                assert(!g_destination && fx_z63_pixel_pending() == 1);
+            }
+        }
+        assert(fx_z63_pixel_pending() == 1 && !invoke_select(p, count));
         assert((g_fs.pixel_ticket & 3u) == PX_REQUEST);
         assert(!fx_z63_pixel_idle(&g_port));
         owner.generation = round;
@@ -1725,8 +1786,21 @@ static void test_pixel_reentry(void) {
         g_destination = 0u;
         FxNativePage *list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &h);
         assert(list && m->list_slot_idx == 2u && m->list_origin == p->identity);
+        if (group == 3u) {
+            check_back(list, p);
+            g_destination = 0u;
+            /* Already loaded: do not hand group 3 a group-2 LIST selector. */
+            assert(!invoke_select(p, count));
+            g_current = &g_core.page;
+            fx_z63_refresh_pending_menu(&g_port);
+            assert(!g_destination);
+            assert(!invoke_select(p, count));
+            fx_z63_refresh_pending_menu(&g_port);
+            assert(g_destination == ((Z63_PAGE_LIST << 16) | 2u) && m->list_origin == p->identity);
+            g_destination = 0u;
+        }
         assert(!fx_z63_pixel_idle(&g_port)); /* projected Retouch */
-        g_current = fx_port_stock_page(2u, 0x33bu);
+        g_current = fx_port_stock_page(group, id);
         assert(!fx_z63_pixel_idle(&g_port));
         g_current = list;
         assert(!fx_z63_pixel_idle(&g_port));
@@ -1785,7 +1859,7 @@ static void test_pixel_reentry(void) {
         m->lock = 0u;
         g_fs.pixel_stopping = 1u;
         assert(g_port.menu_claiming && g_port.menu_attached);
-        assert(fx_z63_pixel_idle(&g_port) && !invoke_select(p, 11u));
+        assert(fx_z63_pixel_idle(&g_port) && !invoke_select(p, count));
         g_current = &g_core.page;
         if (round % 2u) {
             assert(menu_call_as(&owner, token, FX_Z63_MENU2_UNREGISTER, &req, sizeof(req), &reply) == FX_OK);
@@ -2318,7 +2392,8 @@ int main(void) {
     test_native_capacity_and_gates();
     test_native_instance_and_open();
     test_retouch_demand();
-    test_pixel_reentry();
+    test_pixel_reentry(2u, 0x33bu, 11u);
+    test_pixel_reentry(3u, 0x60eu, 17u);
     test_retouch_list_refresh();
     test_dynamic_native_page();
     test_native_replaces_category_slot();
