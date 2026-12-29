@@ -240,13 +240,6 @@ static void vn_single_pick(void *owner) {
             Z63_VN_M3_GROUP_SINGLE, Z63_VN_FILE_SINGLE_ID, 0);
 }
 
-static void vn_single_stock(uint32_t id) {
-    if (fx_z63_r3d_ne_stock_selected) fx_z63_r3d_ne_stock_selected();
-    if (fx_z63_menu3_dispatch_mutex_pick)
-        (void)fx_z63_menu3_dispatch_mutex_pick(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
-            Z63_VN_M3_GROUP_SINGLE, id, 1);
-}
-
 static void vn_file_pick(FxNativePage **nav) {
     void *owner = s_vn.active_owner;
     if (!vn_can_pick(nav, &s_vn.files, owner)) return;
@@ -277,6 +270,8 @@ static void vn_file_pick(FxNativePage **nav) {
     }
     /* The stock picker confirms before returning. Publish a registered grade first. */
     int applied = 1;
+    FxZ63Menu3GradePick pick;
+    if (!vn_reserve_grade(grade, grades, &pick)) return;
     if (grades) applied = fxi_vn_stock_set_file(type);
     else {
         uint32_t donor = grade >= 0 ? Z63_VN_FILE_DONOR_INDEX :
@@ -284,13 +279,15 @@ static void vn_file_pick(FxNativePage **nav) {
         fxi_vn_stock_file_pick(nav, donor);
     }
     uint32_t observed = vn_file_type(owner);
-    if (!applied || observed != type || !vn_grade_selected(grade, grades)) {
+    applied = applied && observed == type && vn_grade_selected(grade, grades, &pick);
+    if (!applied) {
         if (grade_changed && s_vn_cbs.grades_revert) s_vn_cbs.grades_revert(owner);
         if (grades && (observed != prior_type || fxi_vn_stock_get(&s_vn_cbs, Z63_VN_KEY_TONE_PRORES) != prior_tone) &&
             !fxi_vn_stock_pair(&s_vn_cbs, Z63_VN_KEY_FILE_TYPE, prior_type, Z63_VN_KEY_TONE_PRORES, prior_tone))
             atomic_store_explicit(&s_vn_fault, 1u, memory_order_release);
-        return;
     }
+    if (pick.commit) fx_z63_video_grade_end(&pick);
+    if (!applied) return;
     if (grades && prior_type != type) fxi_vn_stock_commit_fx();
     vn_rate_selected(id);
     vn_single_stock(id);
@@ -404,6 +401,8 @@ static void vn_tone_pick(FxNativePage **nav) {
     }
     /* Registered HQ uses the same stock pair and deferred confirmation as the other grades. */
     int defer_confirmation = (grade >= 0 && grades) || rate;
+    FxZ63Menu3GradePick pick;
+    if (!vn_reserve_grade(grade, grades, &pick)) return;
     if (applied) {
         if (!defer_confirmation) {
             fxi_vn_stock_tone_pick(nav);
@@ -415,23 +414,19 @@ static void vn_tone_pick(FxNativePage **nav) {
     }
     /* Both commits precede confirmation effects. On a service refusal undo
      * the stock pair before any dependent menu or Log event can escape. */
-    if (applied) applied = vn_grade_selected(grade, grades);
+    if (applied) applied = vn_grade_selected(grade, grades, &pick);
     if (!applied) {
         if (graded && s_vn_cbs.grades_revert)
             s_vn_cbs.grades_revert(owner);
         if (!fxi_vn_stock_pair(&s_vn_cbs, Z63_VN_KEY_FILE_TYPE, prior, key, before))
             atomic_store_explicit(&s_vn_fault, 1u, memory_order_release);
-        return;
     }
+    if (pick.commit) fx_z63_video_grade_end(&pick);
+    if (!applied) return;
     if (defer_confirmation && prior != type) fxi_vn_stock_commit_fx();
     vn_rate_selected(raw_parent);
     vn_single_stock(parent);
-    int notified = fx_z63_menu3_dispatch_mutex_pick &&
-        fx_z63_menu3_dispatch_mutex_pick(Z63_VN_MENU_GROUP, Z63_VN_PAGE_TONE,
-                                         Z63_VN_M3_GROUP_LOGS, s_vn.tones.rows[row].word[6], 1);
-    /* Only the stock-tone mailbox carries the SDR/HLG restore target. */
-    if ((!notified || tone != 2u) && s_vn_cbs.logs_stock_tone)
-        (void)s_vn_cbs.logs_stock_tone(owner, tone);
+    vn_notify_stock_tone(owner, row, tone);
 }
 
 static uint64_t vn_file_refresh(FxNativePage *p) {

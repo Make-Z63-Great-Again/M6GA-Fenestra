@@ -721,6 +721,53 @@ static void menu_during_busy(void) {
     assert(rate_call(&menu_owner, 7u, RWHQ_OP_STATUS, 0, 0, &a) == FX_BUSY);
     assert(grade_op(&menu_owner, PRORES_GRADE_STATUS, 0, 0, &a) == FX_BUSY);
 }
+static void test_grade_reservation(const RwprPolicyRecord *policy) {
+    const FxZ63ModuleService *rate = &fx_z63_h265_rate_service;
+    const uint32_t choices[] = {100u, 60u};
+    FxServiceReply a;
+    int ticket = 0, nested = 0;
+    assert(rate->shared(FX_RESOURCE_ATTACH, &menu_owner, 7u, 0, 0) == FX_OK);
+    assert(rate_call(&menu_owner, 7u, VIDEO_MENU_BIND, choices, sizeof choices, &a) == FX_OK);
+    assert(fx_z63_video_menu_rate(23u, 6u, 1u));
+    assert(grade_op(&menu_owner, VIDEO_MENU_BIND, policy, sizeof *policy, &a) == FX_OK);
+    assert(fx_z63_video_grade_begin(&ticket));
+    assert(!fx_z63_video_grade_begin(&nested));
+    assert(!fx_z63_video_grade_reserved(23u, 6u, RWPR_422, &nested));
+    fx_z63_video_grade_end(&nested);
+    menu_during_busy(); /* direct menu entries, STATUS and wrong release cannot steal it */
+    assert(!fx_z63_video_grade_reserved(23u, 7u, RWPR_LT, &ticket));
+    on_view = menu_during_busy; /* reentry from the writer's own precheck */
+    assert(fx_z63_video_grade_reserved(23u, 6u, RWPR_LT, &ticket) == FX_VIDEO_MENU_COMMITTED && !on_view);
+    fx_z63_video_grade_end(&ticket);
+    assert(!fx_z63_video_grade_reserved(23u, 6u, RWPR_422, &ticket));
+    assert(grade_op(&menu_owner, PRORES_GRADE_STATUS, 0, 0, &a) == FX_OK);
+    assert(a.value[2] == RWPR_LT + 1u && a.value[3] == VIDEO_MENU_SYNC_V1);
+    assert(rate_call(&menu_owner, 7u, RWHQ_OP_STATUS, 0, 0, &a) == FX_OK && a.value[2] == 2u);
+    RwhqStatus h;
+    memcpy(&h, a.data, sizeof h);
+    assert(h.percent == 60u);
+    ProresGradeSet old = {.grade=RWPR_422};
+    memcpy(old.policy, policy, sizeof *policy);
+    assert(grade_op(&menu_owner, PRORES_GRADE_SET, &old, sizeof old, &a) == FX_STALE);
+
+    /* A detached owner and an interrupted shutdown must drain without another tick. */
+    assert(fx_z63_video_grade_begin(&ticket));
+    assert(rate->shared(FX_RESOURCE_DETACH, &menu_owner, 7u, 0, 0) == FX_OK);
+    fx_z63_video_grade_end(&ticket);
+    assert(rate->shared(FX_RESOURCE_ATTACH, &next_owner, 8u, 0, 0) == FX_OK);
+    assert(fx_z63_video_grade_begin(&ticket));
+    on_view = fx_z63_rewrite_shutdown;
+    assert(!fx_z63_video_grade_reserved(23u, 6u, RWPR_422, &ticket) && !on_view);
+    fx_z63_video_grade_end(&ticket);
+    assert(rwpr_writer_state().grade == RWPR_HQ);
+    assert(rate->shared(FX_RESOURCE_ATTACH, &menu_owner, 7u, 0, 0) == FX_STATE);
+    fx_z63_rewrite_resume();
+    assert(rate->shared(FX_RESOURCE_ATTACH, &menu_owner, 7u, 0, 0) == FX_OK);
+    assert(rate->shared(FX_RESOURCE_DETACH, &menu_owner, 7u, 0, 0) == FX_OK);
+    assert(grade_op(&next_owner, VIDEO_MENU_BIND, policy, sizeof *policy, &a) == FX_OK);
+    assert(fx_z63_video_menu_grade(23u, 7u, RWPR_422));
+    fx_z63_prores_grade_service.stop();
+}
 static void test_menu_binding(void) {
     const FxZ63ModuleService *rate = &fx_z63_h265_rate_service;
     const uint32_t choices[] = {100u, 60u, 45u};
@@ -806,6 +853,7 @@ static void test_menu_binding(void) {
     assert(!fx_z63_video_menu_grade(23u, 6u, RWPR_LT));
     assert(fx_z63_video_menu_grade(23u, 7u, RWPR_LT));
     fx_z63_prores_grade_service.stop();
+    test_grade_reservation(&p);
 }
 #endif
 

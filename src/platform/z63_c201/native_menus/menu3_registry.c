@@ -423,7 +423,8 @@ int fx_z63_menu3_lookup_badge(uint32_t g, uint32_t p, uint32_t row,
     return s != 0;
 }
 
-int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint32_t oid, int is_stock) {
+static int dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint32_t oid, int is_stock,
+                               const FxZ63Menu3GradePick *ticket) {
     int sent = 0;
     if (!m3_lock()) return 0;
     /* The video format pick supersedes a saved preference before it is restored. */
@@ -436,7 +437,7 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
             return 0;
         }
     }
-    int committed = commit_video_grade(g, p, gkey, oid, is_stock, first);
+    int committed = commit_video_grade(g, p, gkey, oid, is_stock, first, ticket);
     if (!committed) {
         m3_unlock();
         return 0;
@@ -468,6 +469,14 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
     }
     m3_unlock();
     return sent;
+}
+
+int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint32_t oid, int is_stock) {
+    return dispatch_mutex_pick(g, p, gkey, oid, is_stock, 0);
+}
+
+int fx_z63_menu3_dispatch_grade(uint32_t oid, int is_stock, const FxZ63Menu3GradePick *ticket) {
+    return dispatch_mutex_pick(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE, Z63_VN_M3_GROUP_GRADES, oid, is_stock, ticket);
 }
 
 int fx_z63_menu3_dispatch_shortcut(uint32_t ctx, uint32_t key_role) {

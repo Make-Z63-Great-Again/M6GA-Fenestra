@@ -13,8 +13,14 @@ _Static_assert(H265_RATE_VERSION == RWHQ_VERSION && sizeof H265_RATE_NAME == siz
 _Static_assert(sizeof(RwprPolicyRecord) == PRORES_GRADE_POLICY_BYTES && sizeof(RwhqStatus) <= FX_SERVICE_BYTES, "messages");
 
 _Static_assert(sizeof(RwhqCopies) <= FX_SERVICE_BYTES, "rate history reply");
-static _Atomic uint32_t busy;
-static int enter(void) { return !atomic_exchange_explicit(&busy, 1u, memory_order_acquire); }
+/* The setter can publish dependent settings which a pair rollback cannot undo.
+ * Reserve before touching stock. Contenders never wait or replace the holder. */
+static _Atomic uintptr_t busy;
+static int claim(uintptr_t holder, uintptr_t next)
+{
+    return atomic_compare_exchange_strong(&busy, &holder, next);
+}
+static int enter(void) { return claim(0u, 1u); }
 static void leave(void) { atomic_store_explicit(&busy, 0u, memory_order_release); }
 
 static _Atomic uint64_t rate_user, rate_closing;
@@ -94,9 +100,8 @@ int fx_z63_video_menu_rate(uint32_t owner, uint32_t generation, uint32_t index)
     return ok;
 }
 
-int fx_z63_video_menu_grade(uint32_t owner, uint32_t generation, uint32_t grade)
+static int commit_grade(uint32_t owner, uint32_t generation, uint32_t grade)
 {
-    if (!enter()) return 0;
     int ok = !grade_menu.owner;
     if (menu_owner(&grade_menu, owner, generation) && grade < RWPR_GRADES &&
         !atomic_load(&grade_closing) && fx_z63_service_master_allowed() &&
@@ -108,10 +113,25 @@ int fx_z63_video_menu_grade(uint32_t owner, uint32_t generation, uint32_t grade)
             grade_reason = 0u;
         }
     }
+    return ok;
+}
+
+int fx_z63_video_menu_grade(uint32_t owner, uint32_t generation, uint32_t grade)
+{
+    if (!enter()) return 0;
+    int ok = commit_grade(owner, generation, grade);
     leave();
     return ok;
 }
 
+int fx_z63_video_grade_reserved(uint32_t owner, uint32_t generation, uint32_t grade, const void *ticket)
+{
+    uintptr_t key = (uintptr_t)ticket;
+    if (key <= 1u || !claim(key, 1u)) return 0;
+    int ok = commit_grade(owner, generation, grade);
+    atomic_store_explicit(&busy, key, memory_order_release);
+    return atomic_load(&grade_closing) ? FX_VIDEO_MENU_REFUSED : ok;
+}
 
 /* A detached selection can outlive its take until the next idle service tick. */
 int rwpr_port_can_start(void)
@@ -139,6 +159,22 @@ static void finish_closing(void)
     }
 }
 static void try_closing(void) { if (enter()) { finish_closing(); leave(); } }
+
+void fx_z63_video_grade_end(const void *ticket)
+{
+    if ((uintptr_t)ticket <= 1u || !claim((uintptr_t)ticket, 0u)) return;
+    /* Stop/detach can run inside the setter. There may be no next tick. */
+    if (atomic_load(&grade_closing) || atomic_load(&rate_closing) || atomic_load(&rate_revoke))
+        try_closing();
+}
+
+int fx_z63_video_grade_begin(const void *ticket)
+{
+    if ((uintptr_t)ticket <= 1u || !claim(0u, (uintptr_t)ticket)) return 0;
+    if (!atomic_load(&grade_closing)) return 1;
+    fx_z63_video_grade_end(ticket);
+    return 0;
+}
 
 static FxResult rate(uint32_t op, FxPlatformOwner *owner, uint64_t token, const FxServiceRequest *q, FxServiceReply *a)
 {

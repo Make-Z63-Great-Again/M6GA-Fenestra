@@ -4,6 +4,11 @@
 
 #include "video_native_pages_internal.h"
 #include "menu3_projection.h"
+#include "../module_services/rewrite_port.h"
+#pragma weak fx_z63_video_grade_begin
+#pragma weak fx_z63_video_grade_end
+#pragma weak fx_z63_video_grade_reserved
+#pragma weak fx_z63_menu3_dispatch_grade
 #pragma weak fx_z63_m3_proj_bind_mutex_label
 
 
@@ -43,6 +48,13 @@ static void vn_sync_rates(FxNativePage *p, uint32_t type, int available, int ent
     (void)fxi_vn_stock_mark(p, id, 1u);
 }
 
+static void vn_single_stock(uint32_t id) {
+    if (fx_z63_r3d_ne_stock_selected) fx_z63_r3d_ne_stock_selected();
+    if (fx_z63_menu3_dispatch_mutex_pick)
+        (void)fx_z63_menu3_dispatch_mutex_pick(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
+            Z63_VN_M3_GROUP_SINGLE, id, 1);
+}
+
 static void vn_rate_selected(uint32_t id) {
     if (!fx_z63_menu3_dispatch_mutex_pick) return;
     uint32_t type = fxi_vn_stock_file_type(fxi_vn_rate_parent(id));
@@ -56,11 +68,30 @@ static int vn_valid_tone_parent(uint32_t id, FxNativePage *files) {
     return fxi_vn_rate_parent(id) == Z63_VN_STOCK_HV10 && vn_rate_labels(files);
 }
 
-static int vn_grade_selected(int grade, int registered) {
+static void vn_notify_stock_tone(void *owner, uint32_t row, uint32_t tone) {
+    int notified = fx_z63_menu3_dispatch_mutex_pick &&
+        fx_z63_menu3_dispatch_mutex_pick(Z63_VN_MENU_GROUP, Z63_VN_PAGE_TONE,
+                                         Z63_VN_M3_GROUP_LOGS, s_vn.tones.rows[row].word[6], 1);
+    /* Only the stock-tone mailbox carries the SDR/HLG restore target. */
+    if ((!notified || tone != 2u) && s_vn_cbs.logs_stock_tone)
+        (void)s_vn_cbs.logs_stock_tone(owner, tone);
+}
+
+static int vn_reserve_grade(int grade, int grades, FxZ63Menu3GradePick *pick) {
+    pick->commit = 0;
+    if (grade < 0 || !grades || s_vn_cbs.grades_apply || !fx_z63_video_grade_begin ||
+        !fx_z63_video_grade_end || !fx_z63_video_grade_reserved || !fx_z63_menu3_dispatch_grade) return 1;
+    if (!fx_z63_video_grade_begin(pick)) return 0;
+    pick->commit = fx_z63_video_grade_reserved;
+    return 1;
+}
+
+static int vn_grade_selected(int grade, int registered, const FxZ63Menu3GradePick *pick) {
     if (grade < 0 || !fx_z63_menu3_dispatch_mutex_pick) return 1;
+    uint32_t id = grade ? Z63_VN_FILE_EXTRA_BASE + (uint32_t)grade - 1u : Z63_VN_STOCK_PR_HQ;
+    if (pick->commit) return fx_z63_menu3_dispatch_grade(id, grade == 0, pick);
     int sent = fx_z63_menu3_dispatch_mutex_pick(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
-        Z63_VN_M3_GROUP_GRADES, grade ? Z63_VN_FILE_EXTRA_BASE + (uint32_t)grade - 1u : Z63_VN_STOCK_PR_HQ,
-        grade == 0);
+                                                Z63_VN_M3_GROUP_GRADES, id, grade == 0);
     /* Stock HQ is also available without a grade module. */
     return sent || !registered || s_vn_cbs.grades_apply;
 }

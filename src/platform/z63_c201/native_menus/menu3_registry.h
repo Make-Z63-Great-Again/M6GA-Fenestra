@@ -51,6 +51,11 @@ int fx_z63_menu3_lookup_badge(uint32_t group, uint32_t page_id, uint32_t row_id,
                               uint16_t out[FX_Z63_MENU3_LIST_LABEL_UTF16]);
 int fx_z63_menu3_dispatch_mutex_pick(uint32_t group, uint32_t page_id, uint32_t group_key,
                                      uint32_t option_id, int is_stock);
+/* Synchronous only. The registry passes the same object back to its creator. */
+typedef struct {
+    int (*commit)(uint32_t owner, uint32_t generation, uint32_t grade, const void *ticket);
+} FxZ63Menu3GradePick;
+int fx_z63_menu3_dispatch_grade(uint32_t option_id, int is_stock, const FxZ63Menu3GradePick *ticket);
 int fx_z63_menu3_dispatch_shortcut(uint32_t context, uint32_t key_role);
 int fx_z63_menu3_dispatch_list_pick(uint32_t target_kind, uint32_t group, uint32_t page_id,
                                     uint32_t stock_row_id, uint32_t value);
