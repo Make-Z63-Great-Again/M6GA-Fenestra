@@ -88,7 +88,7 @@ static bool image_as_expected(void) {
 
 /* ---- encoder grade field ---- */
 
-static RwprFieldState field_state(void) {
+RwprFieldState rwpr_writer_field_state(void) {
     if (!RWPR_WRITER_FACTS_VERIFIED) return RWPR_FIELD_STOCK;
     if (!fw_view(RWPR_ENCODER_GRADE_FIELD, sizeof(uint32_t))) return RWPR_FIELD_FOREIGN;
     uint32_t now = rw_read32(RWPR_ENCODER_GRADE_FIELD);
@@ -145,7 +145,7 @@ FxResult rwpr_writer_precheck(void) {
         return FX_CAPABILITY;
     if (!image_as_expected() || !fw_writable(RWPR_ENCODER_GRADE_FIELD, sizeof(uint32_t)) ||
         !fw_view(RWPR_DISPATCH_GRADE, 1u) ||
-        !fw_view(RWPR_ENCODER_GRADE_COPY, sizeof(uint32_t)) || field_state() == RWPR_FIELD_FOREIGN)
+        !fw_view(RWPR_ENCODER_GRADE_COPY, sizeof(uint32_t)) || rwpr_writer_field_state() == RWPR_FIELD_FOREIGN)
         return FX_INTEGRITY;
     return atomic_load(&failed) ? FX_STATE : FX_OK;
 }
@@ -174,7 +174,7 @@ FxResult rwpr_writer_disable(void) {
     put_field_back();
     if (atomic_load(&field_value)) return FX_BUSY;
     atomic_store(&failed, 0u);
-    return field_state() == RWPR_FIELD_STOCK ? FX_OK : FX_INTEGRITY;
+    return rwpr_writer_field_state() == RWPR_FIELD_STOCK ? FX_OK : FX_INTEGRITY;
 }
 
 RwprWriterState rwpr_writer_state(void) {
@@ -187,7 +187,7 @@ RwprWriterState rwpr_writer_state(void) {
         publish(&selection, &selected);
     }
     return (RwprWriterState){.ready = ready, .active = ready && selected.grade != RWPR_HQ,
-                             .grade = selected.grade, .field = field_state()};
+                             .grade = selected.grade, .field = rwpr_writer_field_state()};
 }
 
 /* ---- stock paths ---- */

@@ -20,6 +20,10 @@ typedef struct {
     RwprFieldState field;  /* who owns the value in the encoder grade field */
 } RwprWriterState;
 
+/* Read only. The native menu must not publish a linked setting if the
+ * encoder field already belongs to somebody else. */
+RwprFieldState rwpr_writer_field_state(void);
+
 /* The four capabilities for the lease layer. Callers are serialized (service
  * layer). All can be called again at any time.
  *

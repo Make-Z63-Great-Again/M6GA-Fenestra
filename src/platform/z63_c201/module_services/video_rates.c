@@ -181,7 +181,12 @@ void fx_z63_video_grade_end(const void *ticket)
 int fx_z63_video_grade_begin(const void *ticket)
 {
     if ((uintptr_t)ticket <= 1u || !claim(0u, (uintptr_t)ticket)) return 0;
-    if (!atomic_load(&grade_closing)) return 1;
+    /* Stock may also publish an aperture change. A known refusal must
+     * precede its setter. Still validate ownership again at commit. */
+    if ((!grade_menu.owner || (fx_z63_service_master_allowed() &&
+            fx_z63_recording_phase() == FX_Z63_RECORDING_IDLE &&
+            rwpr_writer_field_state() != RWPR_FIELD_FOREIGN)) &&
+        !atomic_load(&grade_closing)) return 1;
     fx_z63_video_grade_end(ticket);
     return 0;
 }

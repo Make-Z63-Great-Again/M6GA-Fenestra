@@ -730,6 +730,21 @@ static void test_grade_reservation(const RwprPolicyRecord *policy) {
     assert(rate_call(&menu_owner, 7u, VIDEO_MENU_BIND, choices, sizeof choices, &a) == FX_OK);
     assert(fx_z63_video_menu_rate(23u, 6u, 1u));
     assert(grade_op(&menu_owner, VIDEO_MENU_BIND, policy, sizeof *policy, &a) == FX_OK);
+    /* A refused pick must stop before Nikon publishes linked exposure settings. */
+    assert(field == 0u);
+    for (field = 1u; field <= 3u; ++field) {
+        uint32_t before = field;
+        assert(!fx_z63_video_grade_begin(&ticket));
+        assert(field == before);
+    }
+    for (field = 4u; field <= 5u; ++field) {
+        assert(fx_z63_video_grade_begin(&ticket));
+        fx_z63_video_grade_end(&ticket);
+    }
+    field = 0u;
+    deny_field = 1;
+    assert(!fx_z63_video_grade_begin(&ticket));
+    deny_field = 0;
     assert(fx_z63_video_grade_begin(&ticket));
     assert(!fx_z63_video_grade_begin(&nested));
     assert(!fx_z63_video_grade_reserved(23u, 6u, RWPR_422, &nested));
