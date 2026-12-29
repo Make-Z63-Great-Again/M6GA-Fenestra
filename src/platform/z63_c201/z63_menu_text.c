@@ -22,7 +22,7 @@ int fx_z63_skip_font_fallback(FxPortState *s, const void *request) {
 }
 
 #ifndef FX_PORT_VERSION_STR
-#define FX_PORT_VERSION_STR "v0.5.2-beta.13"
+#define FX_PORT_VERSION_STR "v0.5.2-beta.14"
 #endif
 
 #ifdef FX_CORE_PORT_DYNAMIC_DRIVE
