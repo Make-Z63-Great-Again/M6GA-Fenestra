@@ -387,7 +387,9 @@ def install_defaults(directory, dest, stems):
     # These files are opened separately by the plugins. Never reset existing user choices.
     defaults = {}
     if "shutter" in stems:
-        wav = Path("SHUTTER_SOUND/HAJIMI.WAV")
+        wav = Path("SHUTSND/HAJIMI.WAV")
+        if not (directory.parent / wav).is_file():
+            wav = Path("SHUTTER_SOUND/HAJIMI.WAV")  # Staging trees from shutter < 0.3.2.
         defaults[wav] = directory.parent / wav
     if "fn3" in stems:
         defaults[Path("FN3.CFG")] = None
