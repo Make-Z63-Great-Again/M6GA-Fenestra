@@ -140,6 +140,9 @@
 #define Z63_VN_STOCK_VIDEO_PAIR         VN_U64(0x403ffcec)
 #define Z63_VN_STOCK_PAGE_STACK         VN_U64(0x403ee108)
 #define Z63_VN_STOCK_ROW_STATE          VN_U64(0x403c2f78)
+/* C2.01 0x403c3018 writes the byte read by 0x403c2eac, indexed by row ID. */
+#define Z63_VN_STOCK_ROW_FLAGS          VN_U64(0xa03415a48)
+#define Z63_VN_STOCK_ROW_FIRST          VN_U32(0x298a)
 #define Z63_VN_STOCK_CURSOR_MODE        VN_U64(0x403bf168)
 #define Z63_VN_STOCK_CURSOR_SET         VN_U64(0x403c0f8c)
 #define Z63_VN_STOCK_MARK               VN_U64(0x403c0ffc)

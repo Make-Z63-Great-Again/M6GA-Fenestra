@@ -150,6 +150,7 @@ class ToneReplay(rec.RecorderReplay):
             off = source - rec.build.BASE
             u.mem_write(start, self.image[off:off + size])
         u.mem_map(0xa0305f000, 4096)
+        u.mem_map(0xa03415000, 0x3000)  # C2.01 shared per-row flags
         self.settings = {0x06000f06: 3, 0x06000f3d: 2, 0x06000f3e: 2}
         self.marked, self.visible = set(), set()
         self.writes = []
@@ -170,6 +171,9 @@ class ToneReplay(rec.RecorderReplay):
                 (self.marked.add if c else self.marked.discard)(b)
             elif pc == 0x403c2f78:
                 (self.visible.discard if c else self.visible.add)(b)
+                if getattr(self, 'run_stock_flags', False):
+                    self.tone_page = a
+                    return  # execute the stock row-state setter and its real store
             elif pc == 0x403ada94:
                 result = 0
             cpu.reg_write(rec.X0, result)
@@ -196,6 +200,47 @@ class ToneReplay(rec.RecorderReplay):
         if ptr < 65536:
             return 'N-Log' if ptr == 0x714 else ptr
         return self.cpu.mem_read(ptr, 16).decode('utf-16le').split('\0')[0]
+
+    def test_tone_close_restores_shared_stock_flags(self):
+        self.assertEqual(self.call('tone_init', 1), 0)
+        self.run_stock_flags = True
+        u = self.cpu
+        flags = [0xa03415a48 + rid - 0x298a for rid in (11824, 11825, 11826, 11828)]
+
+        def values():
+            return [u.mem_read(at, 1)[0] for at in flags]
+
+        def close():
+            callbacks = struct.unpack('<Q', u.mem_read(self.tone_page + 40, 8))[0]
+            callback = struct.unpack('<Q', u.mem_read(callbacks + 8, 8))[0]
+            u.reg_write(rec.X0, self.tone_page)
+            done = rec.PIE + self.pie_extent - 4096
+            u.reg_write(rec.LR, done)
+            self.run_to(callback, done, 2500000)
+
+        for initial in ([0, 1, 1, 0], [1, 0, 0, 1]):
+            for at, value in zip(flags, initial):
+                u.mem_write(at, bytes([value]))
+            self.open_tone(parent=0x31b9)
+            self.assertEqual(values(), [1, 1, 1, 1])
+            self.open_tone(parent=0x31ba)
+            self.assertEqual(values(), [1, 1, 0, 0])
+            close()
+            self.assertEqual(values(), initial)
+            close()
+            self.assertEqual(values(), initial)
+
+        # An intervening owner wins on close. A repeated refresh must capture
+        # that owner's value instead of restoring our first, now stale, copy.
+        for refresh in (False, True):
+            u.mem_write(flags[0], bytes([1]))
+            self.open_tone(parent=0x31ba)
+            u.mem_write(flags[0], bytes([0]))
+            if refresh:
+                self.open_tone(parent=0x31ba)
+                self.assertEqual(values()[0], 1)
+            close()
+            self.assertEqual(values()[0], 0)
 
     def test_first_open_titles(self):
         self.assertEqual(self.call('tone_init', 1), 0)

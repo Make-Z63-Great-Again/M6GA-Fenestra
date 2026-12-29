@@ -4,6 +4,7 @@
 #include "video_native_pages_internal.h"
 #include "menu3_projection.h"
 #include "fenestra_memory.h"
+#include <stdatomic.h>
 
 #pragma weak fx_z63_m3_proj_is_row
 #pragma weak fx_z63_m3_proj_enabled
@@ -51,7 +52,62 @@ FXI_VN_HIDDEN uint32_t fxi_vn_stock_parent(void) {
     return (d && d->rows && i < d->count) ? ((const FxNativeRow *)d->rows)[i].word[6] : 0u;
 }
 
+/* The plugin IDs also belong to unrelated stock menus. Keep the stock flags
+ * live until close, including during a refresh or a nested tone picker. */
+static const uint16_t vn_shared_ids[2][4] = {
+    {Z63_VN_FILE_EXTRA_BASE, Z63_VN_FILE_EXTRA_BASE + 1u, Z63_VN_FILE_EXTRA_BASE + 2u, Z63_VN_FILE_SINGLE_ID},
+    {Z63_VN_TONE_EXTRA_A, Z63_VN_TONE_EXTRA_A + 1u, Z63_VN_TONE_EXTRA_B, Z63_VN_TONE_EXTRA_B2}
+};
+static _Atomic uint32_t vn_saved[2][4]; /* valid | last written byte | original byte */
+
+static volatile uint8_t *vn_flag(uint32_t id) {
+    return (volatile uint8_t *)(uintptr_t)Z63_VN_STOCK_ROW_FLAGS + (id - Z63_VN_STOCK_ROW_FIRST);
+}
+
+static void vn_save_row_flag(uint32_t identity, uint32_t id, uint32_t disabled) {
+    unsigned tone = identity == Z63_VN_IDENT_TONE;
+    if (!tone && identity != Z63_VN_IDENT_FILE) return;
+    for (unsigned i = 0; i < 4; ++i) {
+        if (vn_shared_ids[tone][i] != id) continue;
+        uint8_t before = *vn_flag(id);
+        uint32_t saved = atomic_load(&vn_saved[tone][i]);
+        if (saved && before == (uint8_t)(saved >> 8)) before = (uint8_t)saved;
+        atomic_store(&vn_saved[tone][i], 0x10000u | ((disabled & 1u) << 8) | before);
+        return;
+    }
+}
+
+static void vn_restore_row_flags(unsigned tone) {
+    for (unsigned i = 0; i < 4; ++i) {
+        uint32_t saved = atomic_exchange(&vn_saved[tone][i], 0u);
+        if (!saved) continue;
+        uint8_t expected = (uint8_t)(saved >> 8);
+        (void)__atomic_compare_exchange_n(vn_flag(vn_shared_ids[tone][i]), &expected,
+                                          (uint8_t)saved, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+    }
+}
+
+FXI_VN_HIDDEN void fxi_vn_release_row_flags(void) {
+    vn_restore_row_flags(1);
+    vn_restore_row_flags(0);
+}
+
+static uint64_t vn_close(FxNativePage *page) {
+    if (!page || (page->identity != Z63_VN_IDENT_FILE && page->identity != Z63_VN_IDENT_TONE)) return 0;
+    unsigned tone = page->identity == Z63_VN_IDENT_TONE;
+    const uintptr_t *original = (const uintptr_t *)(uintptr_t)
+        (tone ? Z63_VN_TONE_CALLBACKS_VA : Z63_VN_FILE_CALLBACKS_VA);
+    vn_restore_row_flags(tone);
+    return original[1] ? VN_FN(original[1], uint64_t (*)(FxNativePage *))(page) : 0;
+}
+
 FXI_VN_HIDDEN void fxi_vn_stock_row_state(uintptr_t page, uint32_t row, uint32_t disabled) {
+    const FxNativePage *p = (const FxNativePage *)page;
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)p->descriptor;
+    if (d && row < d->count && d->rows) {
+        uint32_t id = ((const FxNativeRow *)d->rows)[row].word[6];
+        vn_save_row_flag(p->identity, id, disabled);
+    }
     (void)VN_FN(Z63_VN_STOCK_ROW_STATE,
                 uint64_t (*)(uintptr_t, uint32_t, uint32_t))(page, row, disabled);
 }
@@ -173,6 +229,7 @@ FXI_VN_HIDDEN void fxi_vn_stock_move_call(FxNativePage **nav, int tone, int touc
 }
 #undef VN_FN
 #else
+FXI_VN_HIDDEN void fxi_vn_release_row_flags(void) {}
 FXI_VN_HIDDEN uint32_t fxi_vn_stock_get(const FxZ63VideoNativeCallbacks *cbs, uint32_t key) {
     return (cbs && cbs->get_setting) ? cbs->get_setting(key) : 0u;
 }
@@ -351,6 +408,9 @@ FXI_VN_HIDDEN void fxi_vn_build_list(FxVideoList *v, const FxNativePage *p,
 
     memcpy(v->callbacks, (const void *)p->callbacks, sizeof(v->callbacks));
     v->callbacks[0] = entry;
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    v->callbacks[1] = (uintptr_t)vn_close;
+#endif
     fx_native_page_initialize(&v->page, p, p->identity, (uintptr_t)&v->desc, v->callbacks, 0);
     v->desc = *d;
     memcpy(v->tail, d + 1, sizeof(v->tail));

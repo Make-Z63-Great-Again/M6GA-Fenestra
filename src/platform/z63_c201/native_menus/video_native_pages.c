@@ -480,6 +480,7 @@ void fx_z63_video_native_set_callbacks(const FxZ63VideoNativeCallbacks *cbs) {
         s_vn_cbs = *cbs;
     else
         memset(&s_vn_cbs, 0, sizeof(s_vn_cbs));
+    fxi_vn_release_row_flags();
     memset(&s_vn, 0, sizeof(s_vn));
     atomic_store_explicit(&s_vn_fault, 0u, memory_order_release);
     vn_unlock();
@@ -508,6 +509,7 @@ void fx_z63_video_native_stop(void) {
     atomic_store_explicit(&s_vn_inited, 0u, memory_order_release);
     if (!vn_lock())
         return;
+    fxi_vn_release_row_flags();
     memset(&s_vn, 0, sizeof(s_vn));
     vn_unlock();
 }

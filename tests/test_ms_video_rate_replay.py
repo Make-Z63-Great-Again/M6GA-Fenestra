@@ -34,6 +34,11 @@ FxResult check_grades(uint32_t count);
 int fx_z63_app_ready(void) { return 1; }
 static int master_off;
 int fx_z63_port_master_on(void) { return !master_off; }
+FxResult detach_grades(void) {
+    if (check_grades(3u) != FX_OK) return FX_STATE;
+    fx_z63_menu3_detach_token(2u); /* MENU in run_plugin */
+    return check_grades(0u);
+}
 FxResult lose_capability(void) {
     master_off = 1;
     for (unsigned i = 0; i < 3; ++i) fx_z63_rewrite_tick();
@@ -278,7 +283,7 @@ class RateReplay(rec.RecorderReplay):
             rates.H265 / 'h265_quality_gates.S',
         ], defines=cls.facts,
             includes=(out, MS, MS.parent, MS / 'port_abi', rates.H265, rates.PRORES, MS / 'rewrite/common'))
-        return objects, HOOKS + ['rwhq_attach', 'select_percent', 'rwpr_writer_enable', 'run_plugin', 'lose_capability', 'video_page', 'check_video_titles']
+        return objects, HOOKS + ['rwhq_attach', 'select_percent', 'rwpr_writer_enable', 'run_plugin', 'lose_capability', 'video_page', 'check_video_titles', 'detach_grades']
 
     def setUp(self):
         super().setUp()
@@ -295,6 +300,7 @@ class RateReplay(rec.RecorderReplay):
         for page in (0xa02e61000, 0xa02e62000, 0xa02e63000, 0xa02e76000, 0xa02fcd000,
                      0xa02fce000, 0xa03058000, 0xa03059000, 0xa03324000):
             u.mem_map(page, 4096)
+        u.mem_map(0xa03415000, 0x3000)  # C2.01 shared per-row flags
         routes = rec.build._load_z63_module_service_routes(self.image)
         hooks = {r['symbol']: r for r in routes if r['symbol'] in HOOKS}
         for name in HOOKS:
@@ -470,6 +476,9 @@ class RateConsumers(RateReplay):
         parent = STACK + 0x6500
         file, prores, h265 = 0x06000f06, 0x06000f3d, 0x06000f3e
         settings = {file: 3, prores: 2, h265: 0}
+        flags = [0xa03415a48 + rid - 0x298a for rid in (11821, 11822, 11823, 0x31e1)]
+        for at, value in zip(flags, (1, 1, 1, 0)):
+            u.mem_write(at, bytes([value]))
         marked, disabled = set(), set()
         reject = []
         confirmation = []
@@ -509,6 +518,7 @@ class RateConsumers(RateReplay):
                 (marked.add if c else marked.discard)(b)
             elif pc == 0x403c2f78:
                 (disabled.add if c else disabled.discard)(b)
+                return  # run the original C2.01 shared row-state setter
             elif pc == 0x403ada94:
                 result = 0  # no label widget
             cpu.reg_write(X0, result)
@@ -589,6 +599,15 @@ class RateConsumers(RateReplay):
         pick(0x116, 11822, 0x2b8, 0x713)
         self.tick(0)
         self.assertEqual((settings[file], self.active_grade), (3, 11823))
+
+        # Registry teardown while the projected page is still on the GUI stack.
+        self.assertEqual([u.mem_read(at, 1)[0] for at in flags], [0, 0, 0, 1])
+        self.call('detach_grades', count=2500000)
+        done = PIE + self.pie_extent - 4096
+        u.reg_write(X0, struct.unpack('<Q', u.mem_read(parent, 8))[0])
+        u.reg_write(rec.LR, done)
+        self.run_to(0x403edc84, done, 2500000)
+        self.assertEqual([u.mem_read(at, 1)[0] for at in flags], [1, 1, 1, 0])
 
     def test_h265_display_keeps_frame_rate_and_stack(self):
         from unicorn import UC_HOOK_CODE
