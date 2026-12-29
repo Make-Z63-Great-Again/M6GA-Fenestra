@@ -47,10 +47,10 @@ uint32_t fxi_gyro_card_rename(const char *from, const char *to)
     if (fx_port_media_removed()) return (uint32_t)FX_INTERRUPTED;
     return ((uint32_t (*)(const char *, const char *))(uintptr_t)Z63_GYRO_CARD_RENAME_FN)(from, to);
 }
-static void *stock_pool_alloc(uint32_t bytes)
-{
-    return ((void *(*)(uint32_t))(uintptr_t)Z63_GYRO_POOL_ALLOC_FN)(bytes);
-}
+/* Keep all retained buffers in pool 0. The stock allocator takes a
+ * second argument, which the common Port wrapper supplies on every call. */
+extern void *fx_port_allocate(uint32_t bytes);
+static void *stock_pool_alloc(uint32_t bytes) { return fx_port_allocate(bytes); }
 #else
 static uint32_t host_movie_state_fallback(void)
 {

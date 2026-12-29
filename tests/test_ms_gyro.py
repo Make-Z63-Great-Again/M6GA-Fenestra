@@ -887,6 +887,10 @@ class GyroModuleServiceTests(unittest.TestCase):
                 self.assertEqual(syms_c.returncode, 0)
                 self.assertIn('fx_z63_gyro_service', syms_c.stdout)
                 self.assertIn('fx_z63_gyro_tick', syms_c.stdout)
+                # Host buffers bypass the firmware allocator. Verify the target
+                # object uses the Port wrapper that supplies the pool selector.
+                hooks = subprocess.check_output([str(nm), '-u', str(obj_h)], text=True)
+                self.assertRegex(hooks, r'\bU\s+fx_port_allocate\b')
                 self.assertNotIn('__udivti3', syms_c.stdout)
                 syms_s = subprocess.run([str(nm), str(obj_s)], capture_output=True, text=True)
                 self.assertEqual(syms_s.returncode, 0)
