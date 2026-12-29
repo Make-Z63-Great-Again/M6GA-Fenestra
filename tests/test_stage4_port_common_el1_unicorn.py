@@ -754,6 +754,24 @@ uint32_t drv_exercise_session_and_worker(void) {
             # Run 1: Transient OOM recovery -> clean attach -> menu_page/text/navigate -> bg loader -> state getters -> session/worker -> shutdown/cancel
             vm1 = sym_mod.PortUnicornVM(image)
             _install_hooks(vm1)
+            # Before attach, extension IDs must not use the stock table's terminal offset.
+            pt = vm1.port
+            txt_ptr_out = sym_mod.STOCK_TABLES_BASE + 0xF1000
+            txt_len_out = sym_mod.STOCK_TABLES_BASE + 0xF1010
+            text_id = pt['STOCK_TEXT_COUNT']
+            offsets = sym_mod.STOCK_TABLES_BASE + 0xB0000
+            pool = offsets + 0x10000
+            for key, target_ptr in [('TEXT_OFFSETS_ROOT', offsets), ('TEXT_POOL_ROOT', pool)]:
+                vm1._map_range(pt[key], 8)
+                vm1._w64(pt[key], target_ptr - 8)
+                vm1._w64(target_ptr - 8, target_ptr)
+            for idx, off in [(0, 0), (1, 12), (text_id - 1, 80), (text_id, 96)]:
+                vm1._w32(offsets + idx * 4, off)
+            for limit, query, length in [(65535, text_id, 12), (65535, text_id - 1, 16),
+                                         (text_id - 1, text_id - 1, 12), (text_id, -1, 12)]:
+                vm1._w32(pt['TEXT_COUNT_ADDR'], limit)
+                vm1.call_fn('fx_port_menu_text', 0, query & 0xFFFFFFFF, txt_ptr_out, txt_len_out)
+                self.assertEqual(vm1._r32(txt_len_out), length, (limit, query))
             vm1.card_dir_entries = [('demo.wlm', 256)]
             vm1.card_files['A:\\FENESTRA\\DEMO.WLM'] = b'\x00' * 256
             saved_desc = vm1._r64(vm1.setup_page_addr + sym_mod.PAGE_DESC_OFF)
@@ -768,12 +786,8 @@ uint32_t drv_exercise_session_and_worker(void) {
             vm1.fail_next_alloc = False
             vm1.dispatch_sys_event(vm1.port['EVT_APP_READY'])
 
-            pt = profile['port']
             vm1.call_fn('fx_port_menu_page', 2, pt['SETUP_PAGE_ID'])
             vm1.call_fn('fx_port_menu_page', 2, sym_mod.FX_NATIVE_FENESTRA_PAGE)
-            txt_ptr_out = sym_mod.STOCK_TABLES_BASE + 0xF1000
-            txt_len_out = sym_mod.STOCK_TABLES_BASE + 0xF1010
-            text_id = pt['STOCK_TEXT_COUNT']
             vm1.call_fn('fx_port_menu_text', 0, text_id, txt_ptr_out, txt_len_out)
             vm1.call_fn('fx_port_menu_text', 0, text_id + 1, txt_ptr_out, txt_len_out)
             vm1.call_fn('fx_port_menu_navigate', sym_mod.FX_NATIVE_FENESTRA_PAGE)
