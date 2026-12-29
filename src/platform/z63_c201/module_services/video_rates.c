@@ -27,6 +27,12 @@ static _Atomic uint64_t rate_user, rate_closing;
 static _Atomic uint32_t rate_revoke;
 static _Atomic uint32_t grade_closing;
 static uint32_t grade_reason;
+static _Atomic uint64_t grade_binding;
+
+uint64_t fx_z63_video_grade_binding(void)
+{
+    return atomic_load(&grade_closing) ? 0u : atomic_load(&grade_binding);
+}
 
 /* Optional, lease-scoped policies supplied by the module. The native callback
  * commits under the same short lock as SET. It never waits for a WLM tick,
@@ -77,6 +83,7 @@ static FxResult bind_grades(const FxPlatformOwner *owner, const FxServiceRequest
     for (uint32_t i = 0u; i < RWPR_GRADES; ++i)
         if (!rwpr_policy_offers(&grades, i) || grades.row[i].encoder_value != i) return FX_ARGUMENT;
     grade_menu = (MenuOwner){owner->owner, owner->generation, 0u};
+    atomic_store(&grade_binding, ((uint64_t)owner->generation << 32) | owner->owner);
     return FX_OK;
 }
 
@@ -152,10 +159,13 @@ static void finish_closing(void)
     if (lease) rate_menu = (MenuOwner){0};
     if (lease && rwhq_detach(lease) != FX_BUSY)
         (void)atomic_compare_exchange_strong(&rate_closing, &lease, 0u);
-    if (atomic_load(&grade_closing)) grade_menu = (MenuOwner){0};
-    if (atomic_load_explicit(&grade_closing, memory_order_acquire) && rwpr_writer_disable() != FX_BUSY) {
-        atomic_store_explicit(&grade_closing, 0u, memory_order_release);
-        grade_reason = 0u;
+    if (atomic_load_explicit(&grade_closing, memory_order_acquire)) {
+        atomic_store(&grade_binding, 0u);
+        grade_menu = (MenuOwner){0};
+        if (rwpr_writer_disable() != FX_BUSY) {
+            atomic_store_explicit(&grade_closing, 0u, memory_order_release);
+            grade_reason = 0u;
+        }
     }
 }
 static void try_closing(void) { if (enter()) { finish_closing(); leave(); } }

@@ -99,6 +99,7 @@ static int vn_pick_grades(void *owner, int grade) {
     if (grade < 0) return 0;
     if (!s_vn_cbs.grades_apply && fx_z63_menu3_prepare_grade) {
         int present = fx_z63_menu3_prepare_grade((uint32_t)grade, 0);
+        if (!present && !grade && vn_grade_binding()) return 1;
         if (present <= 0 || grade == 0) return present;
     }
     if (vn_grades_avail(owner)) return 1;
@@ -526,6 +527,9 @@ FxNativePage *fx_z63_video_native_project(void *owner, uint32_t page_id) {
     if (!vn_lock())
         return stock;
     int m3_active = fx_z63_menu3_has_page_content && fx_z63_menu3_has_page_content(Z63_VN_MENU_GROUP, page_id);
+    /* Keep HQ on our confirmation path while the bound service is restoring.
+     * The extra rows stay disabled until their labels are registered. */
+    if (!m3_active && vn_grade_binding()) m3_active = 1;
     /* With no file options, let Nikon open its page without building both lists. */
     if (page_id == Z63_VN_PAGE_FILE && fx_z63_menu3_has_page_content && !m3_active &&
         !s_vn_cbs.grades_available && !s_vn_cbs.single_available && !s_vn_cbs.r3d_ne_available) {

@@ -831,7 +831,21 @@ static void test_menu_binding(void) {
     assert(grade_op(&menu_owner, VIDEO_MENU_BIND, &p, sizeof p - 1u, &a) == FX_ARGUMENT);
     RwprPolicyRecord broken=p; broken.check ^= 1u;
     assert(grade_op(&menu_owner, VIDEO_MENU_BIND, &broken, sizeof broken, &a) == FX_ARGUMENT);
+    assert(!fx_z63_video_grade_binding());
     assert(grade_op(&menu_owner, VIDEO_MENU_BIND, &p, sizeof p, &a) == FX_OK && !a.bytes);
+    /* HQ on the stock row wins even before the first extra option exists. */
+    uint64_t lease = fx_z63_video_grade_binding();
+    assert(lease == ((UINT64_C(6) << 32) | 23u));
+    int ticket = 0;
+    assert(fx_z63_video_grade_begin(&ticket));
+    assert(fx_z63_video_grade_reserved((uint32_t)lease, (uint32_t)(lease >> 32),
+                                       RWPR_HQ, &ticket) == FX_VIDEO_MENU_COMMITTED);
+    fx_z63_video_grade_end(&ticket);
+    ProresGradeSet restore = {.grade = RWPR_PROXY};
+    memcpy(restore.policy, &p, sizeof p);
+    assert(grade_op(&menu_owner, PRORES_GRADE_SET, &restore, sizeof restore, &a) == FX_STALE);
+    assert(grade_op(&menu_owner, PRORES_GRADE_STATUS, 0, 0, &a) == FX_OK);
+    assert(a.value[2] == 1u && rwpr_writer_state().grade == RWPR_HQ);
     assert(grade_op(&next_owner, VIDEO_MENU_BIND, &p, sizeof p, &a) == FX_STATE);
     assert(!fx_z63_video_menu_grade(23u, 7u, RWPR_422));
     assert(!fx_z63_video_menu_grade(23u, 6u, 4u));
@@ -853,6 +867,7 @@ static void test_menu_binding(void) {
     assert(!fx_z63_video_menu_grade(23u, 6u, RWPR_LT));
     assert(fx_z63_video_menu_grade(23u, 7u, RWPR_LT));
     fx_z63_prores_grade_service.stop();
+    assert(!fx_z63_video_grade_binding());
     test_grade_reservation(&p);
 }
 #endif

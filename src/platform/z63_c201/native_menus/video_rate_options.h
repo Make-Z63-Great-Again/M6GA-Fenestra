@@ -5,6 +5,7 @@
 #include "video_native_pages_internal.h"
 #include "menu3_projection.h"
 #include "../module_services/rewrite_port.h"
+#pragma weak fx_z63_video_grade_binding
 #pragma weak fx_z63_video_grade_begin
 #pragma weak fx_z63_video_grade_end
 #pragma weak fx_z63_video_grade_reserved
@@ -78,14 +79,29 @@ static void vn_notify_stock_tone(void *owner, uint32_t row, uint32_t tone) {
         (void)s_vn_cbs.logs_stock_tone(owner, tone);
 }
 
+static uint64_t vn_grade_binding(void) {
+    return fx_z63_video_grade_binding ? fx_z63_video_grade_binding() : 0u;
+}
+
 static int vn_reserve_grade(int grade, int grades, FxZ63Menu3GradePick *pick) {
     pick->commit = 0;
+    pick->before_registration = 0u;
     if (grade < 0 || s_vn_cbs.grades_apply || !fx_z63_video_grade_begin ||
         !fx_z63_video_grade_end || !fx_z63_video_grade_reserved || !fx_z63_menu3_dispatch_grade) return 1;
     if (!fx_z63_menu3_prepare_grade) return 0;
     if (!grades) return grade == 0 && fx_z63_menu3_prepare_grade(0u, 0) == 0;
     if (!fx_z63_video_grade_begin(pick)) return 0;
-    if (fx_z63_menu3_prepare_grade((uint32_t)grade, pick) != 1) {
+    int prepared = fx_z63_menu3_prepare_grade((uint32_t)grade, pick);
+    /* A bound module can restore Proxy before it registers its first row.
+     * Re-read the lease under the service ticket. Never bypass a refused
+     * or busy registry, and never publish a notice for a missing option. */
+    uint64_t lease = !grade && !prepared ? vn_grade_binding() : 0u;
+    if (lease) {
+        pick->owner = (uint32_t)lease;
+        pick->generation = (uint32_t)(lease >> 32);
+        pick->grade = 0u;
+        pick->before_registration = 1u;
+    } else if (prepared != 1) {
         fx_z63_video_grade_end(pick);
         return 0;
     }
@@ -96,6 +112,8 @@ static int vn_reserve_grade(int grade, int grades, FxZ63Menu3GradePick *pick) {
 static int vn_grade_selected(int grade, int registered, const FxZ63Menu3GradePick *pick) {
     if (grade < 0 || !fx_z63_menu3_dispatch_mutex_pick) return 1;
     uint32_t id = grade ? Z63_VN_FILE_EXTRA_BASE + (uint32_t)grade - 1u : Z63_VN_STOCK_PR_HQ;
+    if (pick->before_registration)
+        return pick->commit(pick->owner, pick->generation, 0u, pick) == FX_VIDEO_MENU_COMMITTED;
     if (pick->commit) return fx_z63_menu3_dispatch_grade(id, grade == 0, pick);
     int sent = fx_z63_menu3_dispatch_mutex_pick(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
                                                 Z63_VN_M3_GROUP_GRADES, id, grade == 0);

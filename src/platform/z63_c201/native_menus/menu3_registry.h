@@ -55,6 +55,7 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t group, uint32_t page_id, uint32_t 
 typedef struct {
     int (*commit)(uint32_t owner, uint32_t generation, uint32_t grade, const void *ticket);
     uint32_t owner, generation, grade;
+    uint32_t before_registration; /* No Menu3 option to notify yet. */
 } FxZ63Menu3GradePick;
 /* Negative on contention or invalid selection, zero only for unregistered HQ. */
 int fx_z63_menu3_prepare_grade(uint32_t grade, FxZ63Menu3GradePick *ticket);
