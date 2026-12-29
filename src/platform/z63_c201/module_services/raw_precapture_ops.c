@@ -108,7 +108,21 @@ enum {
     PC_REFUSE_STRIP_PAYLOAD,
 };
 
-static uint32_t pc_strip_ok(uint64_t strip, uint32_t *reason)
+/* The stock allocator places an allocation descriptor at E+8. It
+ * rounds the base up to a 512-byte boundary before publishing E+0x40.
+ * Verify available bytes after this adjustment, without adding pointers. */
+static int pc_dx_allocation_ok(uint64_t strip, uint64_t pay)
+{
+    const uint64_t allocation = pc_ld64(strip + PC_E_ALLOCATION);
+    if (!pc_win(allocation, 12u)) return 0;
+    const uint64_t base = pc_ld64(allocation);
+    const uint32_t capacity = pc_ld32(allocation + 8u);
+    if (!base || pay < base || pay - base >= 512u) return 0;
+    return capacity >= PC_HE_BYTES_4000x2664 &&
+           pay - base <= capacity - PC_HE_BYTES_4000x2664;
+}
+
+static uint32_t pc_strip_ok(uint64_t strip, uint64_t metadata, uint32_t *reason)
 {
     if (!pc_ram_block(strip, PC_E_LEN + 4u)) {
         if (reason) *reason = PC_REFUSE_STRIP_ADDRESS;
@@ -122,22 +136,31 @@ static uint32_t pc_strip_ok(uint64_t strip, uint32_t *reason)
     const uint32_t dims = pc_ld32(strip + PC_E_BLK + 8u);
     const uint32_t raw48 = pc_ld32(strip + PC_E_LEN);
     const uint64_t pay = pc_ld64(strip + PC_E_PAY);
-    /* 6064x4040 HE/HE* strips are measured at 9186816 B (allocation 9308160 B).
-     * Non-full-frame crop geometry (e.g. C120) is not established: fail closed
-     * at admission so no half-configured frame can be marked. */
-    if (dims != PC_DIMS) {
+    const uint32_t release = pc_ld32(metadata + PC_M_RELEASE);
+    const uint32_t area = pc_ld32(metadata + PC_M_Q);
+    const uint64_t rect = pc_ld64(metadata + PC_M_RAW_RECT);
+    const int dx = area == PC_AREA_DX && dims == PC_DX_DIMS;
+    const int fx = area == PC_AREA_FX && dims == PC_FX_DIMS && release != PC_RELEASE_C120;
+    if (release - 3u >= 4u || (!fx && !dx) ||
+        (dx && rect && rect != PC_DX_RECT)) {
         fxi_pc_note_strip(dims, raw48, pay, 1);
         if (reason) *reason = PC_REFUSE_STRIP_DIMS;
         return 0u;
     }
-    if (!pc_pay_ok(pay, PC_HE_BYTES_6064x4040)) {
+    const uint32_t bytes = dx ? PC_HE_BYTES_4000x2664 : PC_HE_BYTES_6064x4040;
+    if (!pc_pay_ok(pay, bytes)) {
         fxi_pc_note_strip(dims, raw48, pay, 1);
         if (reason) *reason = PC_REFUSE_STRIP_PAYLOAD;
         return 0u;
     }
+    if (dx && !pc_dx_allocation_ok(strip, pay)) {
+        fxi_pc_note_strip(dims, raw48, pay, 1);
+        if (reason) *reason = PC_REFUSE_STRIP_LENGTH;
+        return 0u;
+    }
     fxi_pc_note_strip(dims, raw48, pay, 0);
     if (reason) *reason = 0u;
-    return PC_HE_BYTES_6064x4040;
+    return bytes;
 }
 
 static int pc_ent_ok(uint64_t entry)
@@ -181,7 +204,8 @@ static uint64_t pc_marked(uint64_t frame)
     return pc_has_raw(frame) ? metadata : 0u;
 }
 
-static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t *reason)
+static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q,
+                         uint32_t planned, uint32_t *reason)
 {
     if (!pc_win(req, 0x34u) || ids < PC_F_IDS) {
         if (reason) *reason = PC_REFUSE_FRAME;
@@ -192,13 +216,14 @@ static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t *reaso
     if (!pc_m_ok(metadata) || !pc_ram_block(frame, 0x720u) ||
         pc_ld64(req + 0x20u) != metadata + PC_M_Q || q != frame + 0x38u ||
         pc_ld64(frame + PC_F_M) != metadata ||
+        pc_ld32(metadata + PC_M_RELEASE) != planned ||
         pc_ld32(metadata) != PC_FRAME_M_KIND ||
         pc_ld32(metadata + PC_M_MODE) != FX_Z63_RAW_PRECAPTURE_FRAME_JPEG ||
         pc_ld32(metadata + PC_M_WRITE) != 0u) {
         if (reason) *reason = PC_REFUSE_FRAME;
         return 0u;
     }
-    if (!pc_strip_ok(pc_ld64(frame + PC_F_E), reason))
+    if (!pc_strip_ok(pc_ld64(frame + PC_F_E), metadata, reason))
         return 0u;
     uint32_t sequence = pc_ld32(req + 0x30u);
     if (!sequence || sequence != pc_ld32(metadata + PC_M_SEQ)) {
@@ -237,7 +262,7 @@ static int pc_admit(uint64_t req, uint64_t ids, uint64_t q, uint32_t *mode)
         return 0;
     }
     uint32_t reason = 0u;
-    if (pc_frame(req, ids, q, &reason) != 0u) {
+    if (pc_frame(req, ids, q, planned, &reason) != 0u) {
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_NONE);
         return 1;
     }
@@ -294,7 +319,7 @@ uint64_t fx_z63_pc_keep(uint64_t strip, uint64_t frame, uint64_t slot)
     /* Completion steps follow the frame itself, never the current plan/gate. */
     uint64_t metadata = pc_marked(frame);
     if (metadata && strip && slot && pc_ld64(frame + PC_F_E) == strip &&
-        pc_strip_ok(strip, 0)) {
+        pc_strip_ok(strip, metadata, 0)) {
         FxZ63PcRingResult pinned = fx_z63_pc_ring_pin(ring, (uintptr_t)strip, metadata);
         if (pinned == FX_Z63_PC_RING_OK ||
             (pinned == FX_Z63_PC_RING_DUPLICATE && pc_owns(ring, strip, metadata))) {
@@ -348,25 +373,6 @@ static int pc_preview(uint64_t y, uint32_t source, uint32_t dest)
     return 1;
 }
 
-/* NEF header and TIFF tags read [M+0x178]/[M+0x17c] for ImageWidth and
- * ImageLength. Stock zeroes +0x170..0x188 when its global crop-context flags
- * disagree. Refill only from the verified strip window when zero, so a
- * published RAW descriptor never produces a zero-dimension NEF. */
-static void pc_ensure_nef_dims(uint64_t metadata, uint32_t dims)
-{
-    if (!pc_ld32(metadata + PC_M_IMG_W) || !pc_ld32(metadata + PC_M_IMG_H)) {
-        pc_st32(metadata + PC_M_IMG_W, dims & 0xffffu);
-        pc_st32(metadata + PC_M_IMG_H, dims >> 16);
-        pc_barrier();
-    }
-    if (!pc_ld64(metadata + PC_M_RAW_RECT)) {
-        uint64_t rect = (UINT64_C(4036) << 48) | (UINT64_C(6056) << 32) |
-                        (UINT64_C(4) << 16) | 8u;
-        pc_st64(metadata + PC_M_RAW_RECT, rect);
-        pc_barrier();
-    }
-}
-
 static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry)
 {
     /* Completion follows the frame's own records, not the live plan or pin
@@ -374,7 +380,8 @@ static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry)
      * job teardown frees R+0x6c0 once. */
     if (!pc_ram_block(frame, 0x720u)) return;
     uint64_t strip = pc_ld64(frame + PC_F_E);
-    if (!strip || !pc_marked(frame)) return;
+    uint64_t metadata = pc_marked(frame);
+    if (!strip || !metadata) return;
     if (pc_ld32(entry + PC_ENTRY_WMODE) != 1u ||
         pc_ld64(entry) != y + PC_Y_DESC)
         return;
@@ -384,11 +391,14 @@ static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry)
     if (pc_ld64(desc) || pc_ld64(desc + 8u) || pc_ld64(desc + 0x10u) ||
         pc_ld64(desc + 0x18u))
         return;
-    uint32_t bytes = pc_strip_ok(strip, 0);
-    if (!bytes)
-        return;
-    uint64_t metadata = pc_ld64(frame + PC_F_M);
-    pc_ensure_nef_dims(metadata, pc_ld32(strip + PC_E_BLK + 8u));
+    uint32_t bytes = pc_strip_ok(strip, metadata, 0);
+    if (!bytes) return;
+    /* RAW IFD width/height come from the descriptor below. M+0x178 and
+     * M+0x17c are FNumber, even when zero. Restore only an empty RAW crop
+     * rectangle using the original HSFC margins, never regular DX margins. */
+    if (!pc_ld64(metadata + PC_M_RAW_RECT))
+        pc_st64(metadata + PC_M_RAW_RECT,
+                bytes == PC_HE_BYTES_4000x2664 ? PC_DX_RECT : PC_FX_RECT);
     pc_st64(desc, pc_ld64(strip + PC_E_BLK));
     pc_st64(desc + 8u, pc_ld64(strip + PC_E_BLK + 8u));
     pc_st64(desc + 0x18u, bytes);

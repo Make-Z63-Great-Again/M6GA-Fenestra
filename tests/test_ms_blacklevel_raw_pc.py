@@ -368,6 +368,7 @@ static FxZ63RawPrecapturePlan make_plan(void) {
 static void setup_frame(uint8_t *strip, uint8_t *frame, uint8_t *meta,
                         uint8_t *req, uint8_t *ybuf, uint64_t *slot) {
     static _Alignas(512) uint8_t payload[0x200];
+    static _Alignas(8) uint64_t allocation[2];
     memset(strip, 0, 0x80u);
     memset(frame, 0, 0x800u);
     memset(meta, 0, 0x2600u);
@@ -375,6 +376,9 @@ static void setup_frame(uint8_t *strip, uint8_t *frame, uint8_t *meta,
     uint32_t f0 = 3u, f1 = 5u, dims = (4040u << 16) | 6064u;
     uint32_t raw48 = 9186816u;
     uint64_t pay = (uint64_t)(uintptr_t)payload;
+    allocation[0] = pay; allocation[1] = 9308160u;
+    const uint64_t backing = (uintptr_t)allocation;
+    memcpy(strip + 8u, &backing, 8u);
     memcpy(strip + 0x30u, &f0, 4u);
     memcpy(strip + 0x34u, &f1, 4u);
     memcpy(strip + 0x38u, &dims, 4u);
@@ -385,6 +389,7 @@ static void setup_frame(uint8_t *strip, uint8_t *frame, uint8_t *meta,
     memcpy(meta + 0x0u, &mkind, 4u);
     memcpy(meta + 0x120u, &mseq, 4u);
     memcpy(meta + 0x294u, &mmode, 4u);
+    memcpy(meta + 0x24a4u, &g_pc_release, 4u);
 
     uint32_t groups = 1u, id_count = 1u, id_val = 0x12u;
     uint64_t y_addr = (uint64_t)(uintptr_t)ybuf;
@@ -476,7 +481,7 @@ static void test_quality_picker(void) {
     for (g_pc_release = 2u; g_pc_release <= 7u; ++g_pc_release) {
         for (g_pc_comp = 2u; g_pc_comp <= 4u; ++g_pc_comp) {
             int stock = g_pc_release >= 3 && g_pc_release <= 6;
-            int regular = stock && g_pc_release != 4 && g_pc_comp >= 3;
+            int regular = stock && g_pc_comp >= 3;
             assert(fx_z63_pc_ui_hsfc() == (unsigned)(stock && !regular));
             assert(fx_z63_pc_stock_hsfc() == (unsigned)stock);
             for (g_pc_tier = 0u; g_pc_tier <= 2u; ++g_pc_tier) {
@@ -628,7 +633,12 @@ static void test_raw_precapture(void) {
     memcpy(&nw, meta + 0x178u, 4u);
     memcpy(&nh, meta + 0x17cu, 4u);
     memcpy(&nrect, meta + 0x280u, 8u);
-    assert(nw == 6064u && nh == 4040u && nrect != 0u);
+    /* These two words are FNumber numerator/denominator. The native TIFF
+     * ImageWidth and ImageLength callbacks take dimensions from Y+0x60. */
+    uint32_t tiff_dims;
+    memcpy(&tiff_dims, ybuf + 0x60u, 4u);
+    assert(tiff_dims == (6064u | (4040u << 16)));
+    assert(nw == 0u && nh == 0u && nrect == UINT64_C(0x0fc417a800040008));
 
     /* 2. Restore after plan clear / gate off still returns E to R+0x6c0 (no pool leak) */
     setup_frame(strip, frame, meta, req, ybuf, &slot);
@@ -657,9 +667,10 @@ static void test_raw_precapture(void) {
     memcpy(&restored, frame + 0x6c0u, 8u);
     assert(restored == other && fx_z63_pc_ring()->used == 0u);
 
-    /* 4. C120 non-full-frame strip is refused fail-closed before stock mark adds RAW */
+    /* A guessed regular DX size must still fail before RAW is marked. */
     setup_frame(strip, frame, meta, req, ybuf, &slot);
     g_pc_release = 4u;
+    memcpy(meta + 0x24a4u, &g_pc_release, 4u);
     plan = make_plan(); plan.release = 4u;
     memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
     assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
@@ -687,10 +698,89 @@ static void test_raw_precapture(void) {
     g_route_fail_addr = 0u;
 }
 
+static void put32(uint8_t *p, uint32_t n) { memcpy(p, &n, 4u); }
+static void put64(uint8_t *p, uint64_t n) { memcpy(p, &n, 8u); }
+static uint64_t get64(const uint8_t *p) { uint64_t n; memcpy(&n, p, 8u); return n; }
+
+static void test_dx_capture(void) {
+    FxPlatformOwner owner = {.owner = 1u, .generation = 1u};
+    FxServiceReply a = {0};
+    static _Alignas(16) uint8_t strip[0x80], frame[0x800], meta[0x2600], y[0x200], entry[0x300], req[0x80];
+    static _Alignas(16) uint64_t slot;
+    const uintptr_t f = (uintptr_t)frame, s = (uintptr_t)strip, addr = (uintptr_t)y;
+    const uint32_t dims = 4000u | (2664u << 16);
+    const uint64_t rect = UINT64_C(0x0a640f9800040008);
+    g_ready = g_pc_gate = 1;
+    for (unsigned r = 3; r <= 6; ++r) for (unsigned c = 3; c <= 4; ++c) {
+        for (unsigned mode = 0; mode <= 1; ++mode) {
+            g_pc_release = r; g_pc_comp = c; g_pc_quality = mode;
+            FxZ63RawPrecapturePlan plan = make_plan();
+            FxServiceRequest q = {.bytes = sizeof(plan)};
+            memcpy(q.data, &plan, sizeof(plan));
+            assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
+            for (unsigned bad = 0; bad <= 15; ++bad) {
+                setup_frame(strip, frame, meta, req, y, &slot);
+                put32(strip + 0x38, dims); put32(strip + 0x48, 0);
+                put32(meta + 0x26c, 1); put32(meta + 0x178, 280); put32(meta + 0x17c, 100);
+                uint8_t *pool = (uint8_t *)(uintptr_t)get64(strip + 8);
+                put32(pool + 8, r == 4 ? 4006656u : 9308160u);
+                switch (bad) {
+                    case 0: break;
+                    case 1: /* The encoder/decoder use a separate length. E+0x48 is diagnostic only. */
+                        put32(strip + 0x48, mode ? 4006656u : UINT32_MAX);
+                        put64(meta + 0x280, rect);
+                        put64(pool, get64(pool) - 511u);
+                        break;
+                    case 2: put32(meta + 0x26c, 0); break;
+                    case 3: put32(meta + 0x24a4, r == 4 ? 3 : 4); break;
+                    case 4: put32(strip + 0x38, 4000u | (2672u << 16)); break;
+                    case 5: put32(strip + 0x38, 6064u | (4040u << 16)); break;
+                    case 6: put64(strip + 8, 0); break;
+                    case 7: put32(pool + 8, 3995647u); break;
+                    case 8: put64(pool, get64(pool) - 512u); break;
+                    case 9: put64(strip + 0x40, get64(strip + 0x40) + 1u); break;
+                    case 10: put64(meta + 0x280, rect + 1u); break;
+                    case 11: put32(strip + 0x34, 4); break;
+                    case 12: put32(req + 0x30, 0); break;
+                    case 13: put32(meta + 0x2498, 1); break;
+                    case 14: put64(pool, get64(pool) + 8u); break;
+                    case 15: put32(pool + 8u, 3995648u); put64(pool, get64(pool) - 1u); break;
+                }
+                uint32_t before = fx_z63_pc_ring()->admitted;
+                assert(fx_z63_pc_mark((uintptr_t)req, f + 0x14, f + 0x38, 0, 0, 0, 0, 0) == 0x42u);
+                if (bad > 1) {
+                    assert(g_pc_mark_seen_mode == 3u && fx_z63_pc_ring()->admitted == before);
+                    continue;
+                }
+                assert(g_pc_mark_seen_mode == mode && fx_z63_pc_ring()->admitted == before + 1u);
+                assert(fx_z63_pc_keep(s, f, (uintptr_t)&slot) == 0);
+                assert(slot == s && fx_z63_pc_ring()->used == 1u);
+                put64(frame + 0x6c0, 0);
+                g_pc_gate = 0; g_pc_release = 2;
+                (void)fx_z63_pc_restore((uintptr_t)&slot, f);
+                assert(get64(frame + 0x6c0) == s && !fx_z63_pc_ring()->used);
+                make_raw_entry(addr, entry);
+                before = fx_z63_pc_ring()->published;
+                (void)fx_z63_pc_fill(2, f, addr, 0, 0, (uintptr_t)entry, 0, 0);
+                assert(fx_z63_pc_ring()->published == before + 1u);
+                assert(get64(y + 0x60) == dims && get64(y + 0x70) == 3995648u);
+                assert(get64(y + 0x68) == get64(strip + 0x40));
+                assert(get64(meta + 0x280) == rect);
+                assert(get64(meta + 0x178) == (UINT64_C(100) << 32 | 280u));
+                (void)fx_z63_pc_fill(2, f, addr, 0, 0, (uintptr_t)entry, 0, 0);
+                assert(fx_z63_pc_ring()->published == before + 1u);
+                g_pc_gate = 1; g_pc_release = r;
+            }
+        }
+    }
+    fx_z63_raw_precapture_service.stop();
+}
+
 int main(void) {
     test_blacklevel();
     test_quality_picker();
     test_raw_precapture();
+    test_dx_capture();
     printf("PASS blacklevel + raw_precapture\n");
     return 0;
 }

@@ -161,8 +161,6 @@ static int pc_regular_picker(void)
     if (!atomic_load_explicit(&s_pc_ui_attached, memory_order_acquire) ||
         !video_feature_on(Z63_FEATURE_RAW_PRECAPTURE)) return 0;
     const uint32_t release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
-    /* C120 uses unverified cropped strips. Keep its two stock choices. */
-    if (release == 4u) return 0;
     return fxi_pc_he_release(release, fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION));
 }
 
