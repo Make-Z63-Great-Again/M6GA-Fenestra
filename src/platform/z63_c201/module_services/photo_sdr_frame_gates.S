@@ -79,6 +79,10 @@ fx_z63_sdr_frame_\name\()_gate:
 .if \field == PT_SDR_FILE_TONE
     tbz w16, #1, 2f
     mov w10, wzr
+.elseif \field == PT_SDR_EMBEDDED
+    /* Stock csel uses w9 for the SDR colour, 1 = sRGB, 2 = Adobe RGB. */
+    tbz w16, #1, 2f
+    mov w9, #1
 .elseif \field == PT_SDR_CACHE_COLOR
     mov w8, wzr
 .endif
@@ -98,6 +102,6 @@ PT_LOAD maker_space, Z63_PTF_MAKER_SPACE_SITE, x9,  w9,  0x2fc, x1,  PT_SDR_FILE
 PT_LOAD maker_tone,  Z63_PTF_MAKER_TONE_SITE,  x8,  w8,  0x2fc, xzr, PT_SDR_TONE
 PT_LOAD interop,     Z63_PTF_INTEROP_SITE,     x8,  w8,  0x4d0, x1,  PT_SDR_FILE_COLOR
 PT_LOAD gamma,       Z63_PTF_GAMMA_SITE,       x8,  w8,  0x4d0, x1,  PT_SDR_FILE_COLOR
-PT_LOAD embedded,    Z63_PTF_EMBEDDED_SITE,    x8,  w8,  0x2fc, xzr, PT_SDR_TONE
+PT_LOAD embedded,    Z63_PTF_EMBEDDED_SITE,    x8,  w8,  0x2fc, x21, PT_SDR_EMBEDDED
 PT_LOAD cache_space, Z63_PTF_CACHE_SPACE_SITE, x20, w9,  0x2fc, xzr, PT_SDR_CACHE_COLOR
 PT_LOAD cache_tone,  Z63_PTF_CACHE_TONE_SITE,  x20, w8,  0x2fc, xzr, PT_SDR_CACHE_TONE
