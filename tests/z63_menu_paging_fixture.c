@@ -941,12 +941,12 @@ static void test_static_switches(void) {
     fx_z63_pixel_request(1);
     fx_z63_demand_tick(&g_port, start_requested);
     fx_z63_demand_tick(&g_port, start_requested);
-    assert(attempts == 2 && fx_z63_pixel_pending() == 3);
+    assert(attempts == 2 && fx_z63_pixel_pending() == 3 && g_fs.pixel_result == FX_BUDGET);
     fx_z63_pixel_request(1);
     fx_z63_demand_tick(&g_port, start_requested);
     fx_z63_pixel_request(0); fx_z63_pixel_request(1);
     fx_z63_demand_tick(&g_port, start_requested);
-    assert(attempts == 3 && g_port.deferred_slots == 8);
+    assert(attempts == 3 && g_port.deferred_slots == 8 && g_fs.pixel_result == FX_OK);
     test_session = 75; cancel_request = 1;
     fx_z63_demand_tick(&g_port, start_requested);
     assert(attempts == 4 && g_port.deferred_slots == 8);

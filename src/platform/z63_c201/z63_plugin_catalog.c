@@ -266,6 +266,7 @@ void fx_z63_demand_tick(FxPortState *s, FxZ63DemandStart start) {
     uint32_t slot = atomic_load(&fs->pixel_slot), ticket = atomic_load(&fs->pixel_ticket);
     if (slot && (ticket & 3u) == PX_REQUEST && current_request(s, slot - 1u, ticket)) {
         FxResult r = start(s, slot - 1u, ticket, current_request);
+        atomic_store(&fs->pixel_result, r);
         uint32_t state = (ticket & ~3u) | (r == FX_OK ? PX_STARTED : PX_FAILED);
         if (r == FX_OK) atomic_store(&fs->pixel_ticket, state);
         else (void)atomic_compare_exchange_strong(&fs->pixel_ticket, &ticket, state);

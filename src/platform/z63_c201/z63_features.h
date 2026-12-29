@@ -295,6 +295,7 @@ typedef struct FxZ63FeatureState {
     _Atomic uintptr_t pixel_origin;
     _Atomic uint32_t pixel_timeout, pixel_stopping;
     uint32_t debug_attempt;
+    _Atomic uint32_t pixel_result;
     uint64_t debug_session;
     uint64_t scene_slots, scene_attempted, stopping_slots, isolated_slots;
     uint64_t idle_since[2];

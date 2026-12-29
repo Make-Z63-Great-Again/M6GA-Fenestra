@@ -20,6 +20,9 @@ static FxResult load(FxPortState *s, FxZ63FeatureState *fs, uint32_t i, uint32_t
     s->reclaim_slots |= fs->catalog_reclaim & mask;
     s->deferred_slots |= mask;
     atomic_fetch_or(&fs->switch_enable, mask);
+    /* Arm Retouch just as at boot. Explicit updates still have to start the selected image. */
+    if (i + 1u == fs->pixel_slot && !(fs->scan_wait & mask) && !s->boot_rows[i].staged &&
+        s->update_slot != i + 1u) return FX_OK;
     FxResult r = fx_port_start_deferred(s, i, epoch, still_on);
     if (r != FX_OK) {
         atomic_fetch_and(&fs->switch_enable, ~mask);
@@ -140,7 +143,10 @@ void fx_z63_switch_tick(FxPortState *s, FxZ63FeatureState *fs) {
         /* A newer edge may have arrived while the package was open or STOP was in flight. */
         if (on == !!(fs->gate.next_mask & bit)) {
             if (r != FX_OK) atomic_fetch_or(&fs->switch_failed, mask);
-            else if (on) atomic_fetch_or(&fs->menu2.boot_mask, bit);
+            else if (on) {
+                atomic_fetch_or(&fs->menu2.boot_mask, bit);
+                if (i + 1u == fs->pixel_slot) atomic_fetch_or(&fs->gate.enabled_mask, bit);
+            }
             else {
                 atomic_fetch_and(&fs->menu2.boot_mask, ~bit);
                 atomic_fetch_and(&fs->gate.enabled_mask, ~bit);

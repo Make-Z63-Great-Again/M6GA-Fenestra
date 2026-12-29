@@ -22,11 +22,13 @@ class StartRollback(unittest.TestCase):
         funcs = life[start:life.index('\n}', start)+2]
         funcs += load[load.index('static FxResult publish_slot('):load.index('static int wait_workers_ready(', load.index('static FxResult publish_slot('))]
         load_fn = load[load.index('static FxResult read_boot_entry('):load.index('\n}', load.index('static void load_from_bootpkg('))+2]
+        start = load.index('FxResult fx_port_start_deferred(')
+        load_fn += load[start:load.index('\n}', start)+2]
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             (d/'platform_port_profile.h').write_text(STUB_PROFILE)
             exe = d/'test.exe'
-            subprocess.run([cc, '-std=c11', f'-I{d}', '-Iinclude', f'-I{COMMON}', '-Isrc/platform/z63_c201',
+            subprocess.run([cc, '-std=c11', '-DFX_Z63_SHUTDOWN_CLEANUP=1', f'-I{d}', '-Iinclude', f'-I{COMMON}', '-Isrc/platform/z63_c201',
                             'src/memory.c', '-x', 'c', '-', '-o', exe], input=STUB + funcs + LOAD_STUB + load_fn + MAIN, text=True,
                            cwd=ROOT, check=True)
             subprocess.run([exe], check=True)
@@ -44,6 +46,7 @@ static FxLoadTiming timing;
 static unsigned mode, freed, charged;
 static void *allocated[3];
 static unsigned n;
+static int wait_workers_ready(FxPortState *,uint32_t);
 void *fx_port_allocate(uint32_t size){ assert(n<3);if(mode==5+n)return NULL;return allocated[n++]=calloc(1,size); }
 void fx_port_release(void *p){assert(p);++freed;free(p);}
 void *fx_port_allocate_session(FxPortState *s,uint32_t size){s->session_heap_left-=size;return fx_port_allocate(size);}
@@ -80,7 +83,7 @@ FxResult fx_account_release(FxAccountRow *a,uint64_t b,uint64_t c,uint32_t d){
 #define fx_port_task_start(task,fn,s,sp,bytes) (assert((s)->task_stack==allocated[0]),(task)->id=mode?1:-1,FX_IO)
 #define fx_port_core_startup(s) (&service)
 #define fx_retained_account(...) (++charged)
-#define fx_port_worker_restart(...) FX_STATE
+#define fx_port_worker_restart(...) (mode==7?FX_BUDGET:FX_STATE)
 #define fx_port_worker_bytes() 128u
 #define fx_port_split_layout(a,b,c,p) ((p)->bytes=64u,(p)->image=16u,FX_OK)
 #define fx_port_session_layout_stacks fx_port_split_layout
@@ -115,6 +118,12 @@ static int wait_workers_ready(FxPortState *s,uint32_t c){(void)s;(void)c;++wait_
 static FxResult start_resident_module(FxPortState *s,const FxPlatform *pl,uint32_t i,FxDiscoveredModule *e,FxModuleDirectory *io){
     (void)s;(void)pl;(void)i;(void)e;(void)io;return FX_OK;
 }
+static int valid(FxPortState *s,uint32_t i,uint32_t ticket){return ticket==1;}
+#define demand_live(s,epoch) 1
+#define fx_port_worker_phase(w) FX_PORT_WORKER_QUIESCED
+#define fx_port_platform() ((const FxPlatform *)0)
+#define fx_port_bootpkg_reopen(p,...) (*(p)=(FxBootPkg){.count=1,.raw=dummy_data},FX_OK)
+#define fx_port_bootpkg_selected(p,s,i,updated,e) fx_port_bootpkg_preflight(p,i,NULL,0,e)
 '''
 MAIN = r'''
 int main(void){
@@ -155,6 +164,29 @@ int main(void){
         FxDiscoveredModule e={0};uint8_t pkg[8]={0};mode=4;n=freed=charged=0;
         assert(start_worker_module(&s,0,&e,pkg,sizeof(pkg))==FX_IO);
         assert(s.session_heap_left==(rec?8192u:4032u));
+        free(allocated[0]);free(allocated[1]);free(allocated[2]);
+    }
+    /* Retry only before a worker takes ownership, including a reclaimed worker. */
+    for(unsigned fail=3;fail<=7;++fail){
+        _Atomic(FxPortModuleWorker*) workers[1]={0}; FxResident *residents[1]={0};
+        _Atomic(FxPlatformOwner*) owners[1]={0}; FxPortServices *services[1]={0};
+        FxPortState s={.workers=workers,.owners=owners,.services=services,.residents=residents,.capacity=1,
+                       .static_gates=1,.deferred_slots=1,.phase=2};
+        mode=fail; n=freed=charged=0;
+        FxResult r=fx_port_start_deferred(&s,0,1,valid);
+        assert(!s.error && !s.pending_bootpkg);
+        if(fail<5){
+            assert(r==FX_IO && owners[0] && !s.deferred_slots);
+            assert(fx_port_start_deferred(&s,0,1,valid)==FX_STATE);
+            if(workers[0]){free(allocated[0]);free(allocated[2]);}
+            free(allocated[1]);continue;
+        }
+        assert(r==FX_BUDGET && !owners[0] && !workers[0] && n==freed && s.deferred_slots==1);
+        mode=8;n=freed=0;
+        assert(fx_port_start_deferred(&s,0,1,valid)==FX_OK);
+        assert(s.pending_bootpkg==dummy_data && !s.deferred_slots && workers[0]);
+        s.pending_bootpkg=NULL;s.deferred_slots=1;mode=7;
+        assert(fx_port_start_deferred(&s,0,1,valid)==FX_BUDGET && s.deferred_slots==1);
         free(allocated[0]);free(allocated[1]);free(allocated[2]);
     }
     /* A failed sparse reopen or read must not look like a second allocation failure. */

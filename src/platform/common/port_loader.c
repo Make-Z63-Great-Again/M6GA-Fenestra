@@ -326,8 +326,12 @@ FxResult fx_port_start_deferred(FxPortState *s, uint32_t i, uint32_t ticket, FxD
     if (r == FX_OK && (!demand_live(s, epoch) || !valid(s, i, ticket))) r = FX_INTERRUPTED;
     if (r == FX_OK) {
         /* No replay after committing a task. health/stop owns the staging buffer until it is safe. */
+        int restarting = s->workers[i] != 0;
         s->deferred_slots &= ~(UINT64_C(1) << i);
         r = start_worker_module(s, i, &entry, updated ? s->update_data : pkg.raw, entry.bytes);
+        /* A quiesced restart allocates its session before waking the worker. */
+        if (r == FX_BUDGET && (restarting || (!s->workers[i] && !s->owners[i])))
+            s->deferred_slots |= UINT64_C(1) << i;
         if (s->update_slot == i + 1u) s->update_started = fx_load_ticks_now();
         record_load(s, i, 0, r);
         if (r == FX_OK && !updated) { s->pending_bootpkg = pkg.raw; pkg.raw = 0; }
