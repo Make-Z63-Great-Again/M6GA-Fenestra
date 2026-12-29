@@ -8,6 +8,7 @@
 
 /* SDR and HLG are the only valid tones. Save the original + 1 until restored. */
 static _Atomic uint32_t tone_before;
+static _Atomic uint32_t gate_revoked;
 
 int pt_i_stock_area_valid(uint32_t area)
 {
@@ -78,6 +79,8 @@ static void pt_arm_reset_locked(void)
 
 void pt_i_revoke_wide(void)
 {
+    atomic_store(&gate_revoked, 1u);
+    atomic_store(&fx_z63_pt_state.raw_uncropped, 0u);
     atomic_store_explicit(&fx_z63_pt_state.selected_custom, 0u, memory_order_release);
     atomic_store_explicit(&fx_z63_pt_state.wide_stage, 0u, memory_order_release);
     atomic_store_explicit(&fx_z63_pt_state.wide_roi_x, 0u, memory_order_release);
@@ -187,7 +190,9 @@ static FxResult pt_op_status(FxServiceReply *reply)
     if (!fx_z63_app_ready()) return FX_BUSY;
     FxZ63PhotoToolsStatus st;
     uint32_t flags = FX_Z63_PT_F_BOOTED;
-    if (fx_z63_photo_tools_admitted()) flags |= FX_Z63_PT_F_ADMITTED;
+    /* Deliver an off/on cycle even if both transitions fell between WLM polls. */
+    if (!atomic_exchange(&gate_revoked, 0u) && fx_z63_photo_tools_admitted())
+        flags |= FX_Z63_PT_F_ADMITTED;
     if (fx_z63_photo_tools_menu_preimage_ok()) flags |= FX_Z63_PT_F_PREIMAGE;
     if (fx_z63_photo_tools_sdr_wired()) {
         flags |= FX_Z63_PT_F_SDR_WIRED;
@@ -245,7 +250,8 @@ static FxResult pt_op_report(const FxServiceRequest *q)
      * A cropped sensor readout can never be expanded by rewriting its tags. */
     if (r.selected_custom || (r.flags & (FX_Z63_PT_R_ROUTEB_ACTIVE | FX_Z63_PT_R_WIDE_DIRTY |
                                          FX_Z63_PT_R_RAW_UNCROPPED))) {
-        if (!fx_z63_photo_tools_routeb_preimage_ok() || !fx_z63_photo_tools_menu_preimage_ok() ||
+        if (atomic_load(&gate_revoked) || !fx_z63_photo_tools_routeb_preimage_ok() ||
+            !fx_z63_photo_tools_menu_preimage_ok() ||
             r.image_area != FX_Z63_PHOTO_TOOLS_AREA_FX || !pt_i_full_fx()) return FX_CAPABILITY;
         if (r.selected_custom || (r.flags & (FX_Z63_PT_R_ROUTEB_ACTIVE | FX_Z63_PT_R_WIDE_DIRTY))) {
             const FxZ63PhotoToolsRouteB *cfg = fx_z63_photo_tools_routeb();
@@ -308,8 +314,9 @@ static FxResult pt_op_routeb_config(const FxServiceRequest *q)
         cfg.af_x != cfg.roi_x || cfg.af_y != cfg.roi_y ||
         cfg.af_w != cfg.roi_w || cfg.af_h != cfg.roi_h)
         return FX_ARGUMENT;
-    if (!fx_z63_photo_tools_admitted() || !fx_z63_photo_tools_routeb_preimage_ok() ||
-        !fx_z63_photo_tools_menu_preimage_ok() || fx_z63_photo_tools_record_busy() ||
+    if (atomic_load(&gate_revoked) || !fx_z63_photo_tools_admitted() ||
+        !fx_z63_photo_tools_routeb_preimage_ok() || !fx_z63_photo_tools_menu_preimage_ok() ||
+        fx_z63_photo_tools_record_busy() ||
         fx_z63_photo_tools_release_mode() > 2u ||
         !pt_i_full_fx())
         return FX_CAPABILITY;

@@ -481,6 +481,21 @@ static void test_photo_queues(void) {
     r.flags |= FX_Z63_PT_R_RAW_UNCROPPED;
     assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_OK);
     assert(JPEG()==1u && rb_desc_ptr!=d && !memcmp(&primary[6],&src,sizeof(src)));
+    /* OFF and ON can both precede the next worker poll. Retire the old crop once. */
+    g_gate = 0;
+    fx_z63_photo_tools_sdr_revoke();
+    g_gate = 1;
+    assert(!fx_z63_pt_state.raw_uncropped && JPEG()==1u && rb_desc_ptr==d);
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,&cfg,sizeof(cfg),&rep)==FX_CAPABILITY);
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_CAPABILITY);
+    for (int fresh = 0; fresh < 2; ++fresh) {
+        assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_STATUS,0,0,&rep)==FX_OK);
+        memcpy(&status,rep.data,sizeof(status));
+        assert(!!(status.flags & FX_Z63_PT_F_ADMITTED) == fresh);
+    }
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,&cfg,sizeof(cfg),&rep)==FX_OK);
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_OK);
+    assert(JPEG()==1u && rb_desc_ptr!=d);
     ctx[0x26c/4]=1u; assert(JPEG()==1u && rb_desc_ptr==d); ctx[0x26c/4]=0u;
     g_effective_area=1u; assert(JPEG()==1u && rb_desc_ptr==d);
     assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_CAPABILITY);
