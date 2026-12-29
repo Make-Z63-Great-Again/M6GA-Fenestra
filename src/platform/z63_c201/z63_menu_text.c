@@ -382,6 +382,21 @@ static void append_m2_toggle(FxZ63FeatureState *fs, FxZ63Menu2Slot *sl,
         (void)append_u16(sl->text_buf, 64u, pos, li ? u" (已載入，待開啟)" : u" (已加载，待开启)");
 }
 
+static const uint16_t *pixel_title(FxZ63FeatureState *fs, uint32_t li) {
+    int state = fx_z63_pixel_pending ? fx_z63_pixel_pending() : 0;
+    if (state == 2) {
+        int ready = 0;
+        if (!atomic_exchange(&fs->menu2.lock, 1u)) {
+            ready = z63_pixel_list(fs) < Z63_MENU2_SLOTS;
+            atomic_store(&fs->menu2.lock, 0u);
+        } else atomic_store(&fs->menu2.dirty, 1u);
+        if (!ready) return li ? u"像素位移合成 (準備中)" : u"像素位移合成 (准备中)";
+    }
+    if (state == 4) return li ? u"像素位移合成 (請重啟)" : u"像素位移合成 (请重启)";
+    if (state == 3) return li ? u"像素位移合成 (載入失敗)" : u"像素位移合成 (加载失败)";
+    return u"像素位移合成";
+}
+
 static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                             const uint16_t **text, uint32_t *bytes) {
     uint32_t idx = (off - Z63_TEXT_M2_OFFSET) / Z63_TEXT_M2_STRIDE;
@@ -399,22 +414,19 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
         if (sub == Z63_PIXEL_HELP)
             return (int)set_out(li ? u"開啟後選取掃描照片。" : u"打开后选择扫描照片。", text, bytes);
         if (sub == Z63_PIXEL_TITLE) {
-            int state = fx_z63_pixel_pending ? fx_z63_pixel_pending() : 0;
-            if (state == 2) {
-                int ready = 0;
-                if (!atomic_exchange(&fs->menu2.lock, 1u)) {
-                    ready = z63_pixel_list(fs) < Z63_MENU2_SLOTS;
-                    atomic_store(&fs->menu2.lock, 0u);
-                } else atomic_store(&fs->menu2.dirty, 1u);
-                if (!ready) return (int)set_out(li ? u"像素位移合成 (準備中)" : u"像素位移合成 (准备中)", text, bytes);
-            }
-            if (state == 4) return (int)set_out(li ? u"像素位移合成 (請重啟)" : u"像素位移合成 (请重启)", text, bytes);
-            if (state == 3) return (int)set_out(li ? u"像素位移合成 (載入失敗)" : u"像素位移合成 (加载失败)", text, bytes);
-            return (int)set_out(u"像素位移合成", text, bytes);
+            return (int)set_out(pixel_title(fs, li), text, bytes);
         }
     }
+    /* The catalog switch is replaced by the WLM toggle after startup. Show the
+     * same name and the Nikon path in both states, including RAW-only mode. */
+    int photo_tools = fx_z63_photo_switch(sl) ||
+        (idx < atomic_load(&fs->menu2.catalog_count) && fs->menu2.boot_bits[idx] == 24u);
+    if (sub == 1u && photo_tools)
+        return (int)set_out(li ? u"擴展畫幅。影像品質選 JPEG 或 RAW+JPEG，在色調模式的 SDR 上按 ▶。"
+                                : u"扩展画幅。图像品质选 JPEG 或 RAW+JPEG，在色调模式的 SDR 上按 ▶。", text, bytes);
     if (sub == 0u) {
         const uint16_t *t = sl->title[li][0] ? sl->title[li] : sl->title[0];
+        if (photo_tools) t = li ? u"相片畫幅與 SDR HEIF" : u"照片画幅与 SDR HEIF";
         uint32_t pos = append_u16(sl->text_buf, 64u, 0u, t);
         if (sl->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
             append_m2_toggle(fs, sl, idx, li, pos);
