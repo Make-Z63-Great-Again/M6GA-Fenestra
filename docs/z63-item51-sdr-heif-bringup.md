@@ -67,16 +67,26 @@ binding leaves the stock page intact. The image and area overrides remain off.
 
 | C2.01 evidence | Paired behavior |
 | --- | --- |
-| Page 45, entry `0x406257E0`, SDR row `0x2E18` at `0x43EAC28C` | Keep the original page callbacks, row ID and HLG row. Resolve the SDR label from the confirmed state. |
+| Page 45, entry `0x406257E0`, SDR row `0x2E18` at `0x43EAC28C` | Keep the original page callbacks, row ID and HLG row. Distinguish a pending choice, a suspended choice and the effective format. |
 | SDR event table `0x43F0B660` | Rebind only `0x2B3` and `0x2CC` to enter the two-choice child. The latter retains predicate `0x403C2D14`. The stock split-action table at `0x43E69C98` also sends this pair to a child and the other pair to history. |
 | SDR `0x2B8` and `0x2DB`, HLG table `0x43F0B880` | Keep the original SDR setter `0x406259E8` and HLG setter `0x406259F8` with their history transitions. Opening the format child writes neither tone nor format. |
-| Child `0x700D`, JPEG `0x7F73`, HEIF `0x7F74` | The stock cursor and mark routines receive the confirmed choice. Back returns to 45. Acceptance checks the actual page, selected row, gate, current lease and revocation counter before queuing an absolute target. A failed condition vetoes navigation. |
+| Child `0x700D`, JPEG `0x7F73`, HEIF `0x7F74` | The stock cursor and mark routines receive the absolute choice from the current menu lease. Back returns to 45. Acceptance checks the actual page, selected row, gate, current lease and revocation counter before queuing an absolute target. A failed condition vetoes navigation. |
 
 An open child cannot reuse its binding after a hide, unload, loss of eligibility
 or gate cycle. A busy JPEG reversal revokes HEIF even when the menu mutex cannot
 be acquired. A successful selection returns to 45. The WLM issues WRITE_TONE
 and REPORT asynchronously. The confirmation applies only to the SDR format.
 HLG files use the original HLG path.
+
+With photo_tools 0.1.4 the child cursor and checkmark follow the selected
+row even on immediate re-entry. The parent shows a pending or paused state
+until a confirmed report authorizes the format. The child never arms a shot.
+Reconfirming the effective or paused HEIF selection leaves the existing report
+and any tracked job intact. JPEG still disarms immediately. C15, C30, C60 and
+C120 can retain an SDR preference without requesting a stock tone change.
+They do not authorize a HEIF conversion. RAW-only and stock HLG still revoke
+the preference. The WLM services overdue polls by deadline so a slow worker
+cannot continuously preempt the menu with switch reads.
 
 **Native UI acceptance remains blocked.** The replay invokes the actual entry,
 condition and action pointers and checks next-page IDs. It supplies page shells,

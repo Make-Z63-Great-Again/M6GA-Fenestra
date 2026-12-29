@@ -344,13 +344,14 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
 /* Some reduced builds link only the text resolver. */
 #pragma weak fx_z63_photo_tools_sdr_shown
 
-/* Keep the requested index for the next click. Render only the confirmed
- * format, even if a busy UPDATE still has the label from before a pause. */
-static const uint16_t *choice_label(const FxZ63Menu2Slot *sl) {
+/* Never imply that a queued or paused preference is ready to encode. */
+static const uint16_t *choice_label(const FxZ63Menu2Slot *sl, uint32_t li) {
     if (!fx_z63_menu2_sdr_choice(sl)) return sl->options[sl->value];
     const int shown = fx_z63_photo_tools_sdr_shown ? fx_z63_photo_tools_sdr_shown() : 0;
     if (shown == 1) return u"HEIF";
-    if (shown == FX_Z63_PT_SDR_PAUSED && sl->options[1][4]) return sl->options[1];
+    if (shown == FX_Z63_PT_SDR_PAUSED)
+        return sl->options[1][4] ? sl->options[1] : (li ? u"HEIF (暫停)" : u"HEIF (暂停)");
+    if (sl->value == 1u) return li ? u"HEIF (套用中)" : u"HEIF (应用中)";
     return sl->options[0];
 }
 
@@ -438,7 +439,7 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                     sl->control == FX_Z63_MENU2_CONTROL_STATUS) &&
                    sl->value < sl->option_count && sl->options[sl->value][0]) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
-            (void)append_u16(sl->text_buf, 64u, pos, choice_label(sl));
+            (void)append_u16(sl->text_buf, 64u, pos, choice_label(sl, li));
         } else if (sl->control == FX_Z63_MENU2_CONTROL_LIST &&
                    sl->list_labels && sl->list_selected < sl->list_total &&
                    sl->list_labels[sl->list_selected][0]) {

@@ -142,7 +142,7 @@ def install(joint):
             callbacks = self.get(self.current + 40, 8)
             assert self.get(callbacks + 16, 8) == 0x403c32c8
             assert self.call(self.get(callbacks, 8), self.current) == 1
-            heif = int(self.label() == 'SDR: HEIF')
+            heif = self.slots()['phototls.sdr'][3]
             assert self.get(self.current + 50, 2) == heif
             assert self.focus == 0x7f73 + heif
             assert self.marks[0x7f73] == 1 - heif and self.marks[0x7f74] == heif
@@ -154,7 +154,11 @@ def install(joint):
             assert self.fire(child, value, ev) == 45
             sl = self.slots()['phototls.sdr']
             assert sl[3] == value and sl[6] == 1 and not self.armval()
-            assert self.text(self.tone()[0][0]) == 'SDR: JPEG'
+            assert self.text(self.tone()[0][0]) == ('SDR: HEIF (应用中)' if value else 'SDR: JPEG')
+            # Reopening before even one worker tick must keep the absolute pick.
+            child = self.open_sdr()
+            assert self.fire(child, value, 0x2ab) == 45
+            assert not self.armval() and self.slots()['phototls.sdr'][6] == 1
             self.current = 0
 
         def click(self, key):
@@ -233,6 +237,9 @@ def check_menu(joint, case):
     assert r.fire(child, 1, 0x2ab) == 45 and not r.slots()['phototls.sdr'][6]
     r.on()
     r.capture(1, 91)
+    arm = r.armval()
+    assert r.fire(r.open_sdr(), 1, 0x2b8) == 45
+    assert arm and r.armval() == arm and not r.slots()['phototls.sdr'][6]
     assert r.fire(r.open_sdr(), 0, 0x2b2) == 45 and r.armval()
     r.choose(0, 0x2db)
     r.capture(0, 92)
