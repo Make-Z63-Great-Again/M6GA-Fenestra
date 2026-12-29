@@ -436,7 +436,7 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
             return 0;
         }
     }
-    int committed = commit_video_grade(g, p, gkey, oid, is_stock);
+    int committed = commit_video_grade(g, p, gkey, oid, is_stock, first);
     if (!committed) {
         m3_unlock();
         return 0;

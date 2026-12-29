@@ -390,6 +390,15 @@ Binding a table does not select a new grade. The module registers its controls
 after the table is accepted. Detaching drops the binding and a new generation
 must bind again.
 
+For registered ProRes choices, the native page validates the stock setter
+and readback, commits the writer grade, then invokes the original confirmation
+and synchronization for a changed file type. The direct file picker uses
+the original single key. The tone picker uses the stock ordered pair. HQ
+can still clear a previously restored non-HQ grade while only part of the
+option group is registered. If stock restoration fails, the fallback file
+and tone pages omit projected controls. Without a registered group the stock
+picker still owns HQ. These ordering checks do not verify live-view output.
+
 Video choices cannot change while a take is being prepared or recorded. A
 rejected native grade confirmation restores the stock file type and tone before
 related events are sent. The N-RAW budget and duration hooks share one choice

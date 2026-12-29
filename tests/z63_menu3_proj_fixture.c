@@ -11,6 +11,12 @@
 #include "src/platform/z63_c201/native_menus/menu3_registry.h"
 #include "src/platform/z63_c201/module_services/ms_addrs.h"
 
+static int video_fault;
+int fx_z63_video_native_faulted(void) { return video_fault; }
+static FxNativePage *fallback_page(void *owner, uint32_t id) {
+    (void)owner;
+    return fx_port_stock_page(2u, id);
+}
 static uint32_t nraw_choice, nraw_busy;
 int fx_z63_video_menu_nraw(uint32_t owner, uint32_t generation, uint32_t pick) {
     assert(owner == 0x5555u && generation == 1u);
@@ -436,6 +442,11 @@ int main(void) {
     uint32_t h_r3d = (uint32_t)rep.value[0];
     sv = (FxZ63Menu3SetValue){.handle = h_r3d, .value = 1};
     assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &sv, sizeof(sv), &rep) == FX_OK);
+    video_fault = 1;
+    assert(!fx_z63_menu_register_page_override(0x116u, fallback_page));
+    assert(fx_z63_project_menu_page(&g_port, 2u, 0x116u) == &g_stock_116);
+    assert(!fx_z63_menu_register_page_override(0x116u, 0));
+    video_fault = 0;
     FxNativePage *p116 = fx_z63_project_menu_page(&g_port, 2u, 0x116u);
     assert(p116 && ((const FxNativeDescriptor *)p116->descriptor)->count == 4u);
     assert(fire_row_sel(p116, 3u) == 1u);

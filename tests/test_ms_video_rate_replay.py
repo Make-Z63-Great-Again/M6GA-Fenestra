@@ -472,6 +472,10 @@ class RateConsumers(RateReplay):
         settings = {file: 3, prores: 2, h265: 0}
         marked, disabled = set(), set()
         reject = []
+        confirmation = []
+        grade_commit = PIE + self.symbols['fx_z63_video_menu_grade'][0]
+        u.hook_add(UC_HOOK_CODE, lambda cpu, *_: confirmation.append(cpu.reg_read(X0 + 2)),
+                   begin=grade_commit, end=grade_commit)
 
         def boundary(cpu, pc, _size, _arg):
             a, b, c = (cpu.reg_read(X0 + i) for i in range(3))
@@ -481,6 +485,8 @@ class RateConsumers(RateReplay):
                 cpu.mem_write(a, bytes(cpu.mem_read(parent, 8)))
             elif pc == 0x403ffcd0:
                 result = settings[a]
+            elif pc == 0x403e6ea8:
+                confirmation.append('sync')
             elif pc == 0x403ffcd4:
                 self.assertEqual(a, file)
                 if reject:
@@ -515,6 +521,7 @@ class RateConsumers(RateReplay):
 
         def pick(page, row, event, dest):
             disabled.clear()
+            confirmation.clear()
             self.call('video_page', page, row, event, dest, parent, count=2500000)
             if page == 0x116:
                 self.assertTrue({9, 10, 11, 12, 15, 16, 17, 18} <= disabled)
@@ -522,6 +529,7 @@ class RateConsumers(RateReplay):
 
         reject.append('file')
         pick(0x116, 11821, 0x2db, 0x713)
+        self.assertEqual(confirmation, [])
         self.tick(0)
         self.assertEqual((self.active_grade, settings[file], reject), (0, 3, []))
         pick(0x116, 11821, 0x2b3, 0x117)
@@ -530,8 +538,19 @@ class RateConsumers(RateReplay):
         self.tick(0)
         self.assertEqual((self.active_grade, settings[file], settings[prores], reject), (0, 3, 2, []))
         pick(0x116, 11822, 0x2b8, 0x713)  # direct OK selects LT, leaves the tone alone
+        self.assertEqual(confirmation, [2, 'sync'])
         self.tick(0)
         self.assertEqual((self.active_grade, settings[file], settings[prores]), (11822, 4, 2))
+        # Matching readback cannot turn a rejected setter into a successful grade change.
+        reject.append('file')
+        pick(0x116, 0x31b9, 0x2db, 0x713)
+        self.assertEqual(confirmation, [])
+        pick(0x116, 0x31b9, 0x2b3, 0x117)
+        reject.append('partial')
+        pick(0x117, 0x30fc, 0x2b8, 0x714)
+        self.assertEqual(confirmation, [])
+        self.tick(0)
+        self.assertEqual((self.active_grade, reject), (11822, []))
         pick(0x116, 0x31b9, 0x2db, 0x713)  # touch HQ
         self.assertIn(11822, marked)
         self.tick(0)

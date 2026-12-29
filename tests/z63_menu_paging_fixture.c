@@ -1852,6 +1852,9 @@ static void test_pixel_reentry(void) {
     assert(!g_fs.projection.dynamic[0]);
 }
 
+/* The paging fixture has no video override. Fault fallback is exercised
+ * separately in the Menu3 projection fixture. */
+int fx_z63_video_native_faulted(void) { return 0; }
 static uint32_t rate_pick, rate_commits, rate_reject;
 int fx_z63_video_menu_rate(uint32_t owner, uint32_t generation, uint32_t item) {
     assert(owner == 7u && generation == 3u && item < 5u);

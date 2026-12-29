@@ -47,6 +47,8 @@ static int native_map_index(uint32_t id) {
 #pragma weak fx_z63_menu3_set_parent_row
 #pragma weak fx_z63_video_native_tone_parent
 extern uint32_t fx_z63_video_native_tone_parent(void);
+#pragma weak fx_z63_video_native_faulted
+extern int fx_z63_video_native_faulted(void);
 #pragma weak fx_z63_menu3_projection_rows
 #pragma weak fx_z63_m3_proj_splice_rows
 #pragma weak fx_z63_m3_proj_link
@@ -506,6 +508,9 @@ FxNativePage *fx_z63_project_menu_page(FxPortState *s, uint32_t group, uint32_t 
     if (!fs || !group || group > 15u || !id || id > 65535u) return 0;
     FxNativePage *ov = group == 2u && id != FX_PORT_SETUP_ID
         ? fx_z63_menu_lookup_page_override(s, group, id) : 0;
+    /* Do not reinsert the failed video controls into the fallback page. */
+    if (group == 2u && (id == Z63_VN_PAGE_FILE || id == Z63_VN_PAGE_TONE) &&
+        fx_z63_video_native_faulted && fx_z63_video_native_faulted()) return ov;
     if ((group == 2u && id == Z63_PNP_PAGE_SDR_ID) || ((group != 2u || id != FX_PORT_SETUP_ID) &&
         !atomic_load_explicit(&fs->gate.master_on, memory_order_acquire))) return ov;
     if (atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) return ov;

@@ -36,6 +36,11 @@ FXI_VN_HIDDEN int fxi_vn_stock_pair(const FxZ63VideoNativeCallbacks *cbs,
            fxi_vn_stock_get(cbs, k1) == v1;
 }
 
+FXI_VN_HIDDEN int fxi_vn_stock_set_file(uint32_t type) {
+    return VN_FN(Z63_VN_STOCK_VIDEO_SET, uint32_t (*)(uint32_t, uint32_t))(
+        Z63_VN_KEY_FILE_TYPE, type) == 1u;
+}
+
 FXI_VN_HIDDEN uint32_t fxi_vn_stock_parent(void) {
     FxNativePage *p = 0;
     VN_FN(Z63_VN_STOCK_PAGE_STACK, void (*)(FxNativePage **, uint32_t))(&p, 1u);
@@ -177,6 +182,7 @@ FXI_VN_HIDDEN int fxi_vn_stock_pair(const FxZ63VideoNativeCallbacks *cbs,
     return (cbs && cbs->set_pair) ? cbs->set_pair(k0, v0, k1, v1) : 0;
 }
 
+FXI_VN_HIDDEN int fxi_vn_stock_set_file(uint32_t type) { (void)type; return 0; }
 FXI_VN_HIDDEN uint32_t fxi_vn_stock_parent(void) { return 0u; }
 FXI_VN_HIDDEN void fxi_vn_stock_row_state(uintptr_t page, uint32_t row, uint32_t disabled) {
     (void)page; (void)row; (void)disabled;

@@ -29,6 +29,7 @@ typedef struct {
 
 /* Firmware call wrappers defined in video_native_pages_build.c. */
 FXI_VN_HIDDEN uint32_t fxi_vn_stock_get(const FxZ63VideoNativeCallbacks *cbs, uint32_t key);
+FXI_VN_HIDDEN int fxi_vn_stock_set_file(uint32_t type);
 FXI_VN_HIDDEN int fxi_vn_stock_pair(const FxZ63VideoNativeCallbacks *cbs,
                                     uint32_t k0, uint32_t v0, uint32_t k1, uint32_t v1);
 FXI_VN_HIDDEN uint32_t fxi_vn_stock_parent(void);
