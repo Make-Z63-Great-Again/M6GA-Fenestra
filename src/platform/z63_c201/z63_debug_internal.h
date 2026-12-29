@@ -77,6 +77,8 @@ void fx_z63_dbg_raw_close_one(FxZ63DebugControlState *d, uint32_t slot);
 void fx_z63_dbg_raw_close_all(FxZ63DebugControlState *d);
 void fx_z63_dbg_release_bulk(FxPortState *s, FxZ63DebugControlState *d);
 int fx_z63_dbg_ensure_bulk(FxPortState *s, FxZ63DebugControlState *d, uint32_t want_chunk);
+uint32_t fx_z63_dbg_screen_idle(void);
+uint32_t fx_z63_dbg_screen_budget(uint32_t bytes);
 void fx_z63_dbg_release_screen(FxZ63DebugControlState *d);
 uint32_t fx_z63_dbg_commit_read(FxPortState *s, FxPtp *ptp, const FxZ63DebugBulkFd *b,
                                 uint8_t *data, uint32_t count, uint32_t total,

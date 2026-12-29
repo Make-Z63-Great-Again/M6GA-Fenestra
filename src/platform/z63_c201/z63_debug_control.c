@@ -328,6 +328,10 @@ void fx_z63_debug_ctrl_on_tick(FxPortState *s, uint64_t session, uint32_t genera
     }
     if (dbg_lock(d)) {
         if (d->pending_caps_id) prepare_screen_bulk(s, d, ptp);
+        /* A client can stop reading or request chunks out of order. Drop
+         * its frozen frame promptly if a take starts between reads. */
+        if (d->screen_pixels && fx_z63_dbg_screen_idle() != FX_Z63_DEBUG_OK)
+            fx_z63_dbg_release_screen(d);
         if (d->bulk_req && fx_z63_dbg_now_ms() - d->bulk_last_active_ms >= DBG_BULK_IDLE_MS)
             fx_z63_dbg_release_bulk(s, d);
         dbg_unlock(d);

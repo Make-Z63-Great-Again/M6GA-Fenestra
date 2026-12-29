@@ -54,6 +54,24 @@ HARNESS = r'''
 #include "z63_debug_control.h"
 #include "module_services/ms_addrs.h"
 
+#include "module_services/recording_state.h"
+#include "module_services/port_abi/port_module_memory.h"
+
+static FxZ63RecordingSnapshot g_take;
+static uint32_t g_pool_total = 6u << 20, g_pool_largest = 4u << 20;
+static uint32_t g_pool_calls, g_change_at, g_after_total, g_after_largest, g_begin_at;
+FxZ63RecordingSnapshot fx_z63_recording_snapshot(void) { return g_take; }
+void module_memory_pool(uint32_t *total, uint32_t *largest) {
+    ++g_pool_calls;
+    int change = g_change_at && g_pool_calls >= g_change_at;
+    *total = change ? g_after_total : g_pool_total;
+    *largest = change ? g_after_largest : g_pool_largest;
+    if (g_pool_calls == g_begin_at) {
+        g_take.session = 7u;
+        g_take.phase = FX_Z63_RECORDING_PREPARE;
+    }
+}
+
 #ifdef __APPLE__
 /* Mach-O needs definitions for these optional ELF weak hooks. This fixture
  * has no verified touch backend, so injection must remain unreachable. */
@@ -721,6 +739,48 @@ int main(void) {
 
     /* Capture requires one stable menu plane. Transfer reads the frozen RAM copy. */
     display_tuple();
+    _Static_assert(sizeof(FxZ63DebugControlState) == 152u, "C2.01 debug control size");
+    {
+#define CAPTURE_GUARD() put_io(token, &cookie, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0, 0, 0, 0, 0, &rep)
+        const uint32_t frame = (uint32_t)(sizeof(g_color) + sizeof(g_alpha));
+        const uint32_t total = PORT_MEMORY_RESERVE, piece = PORT_MEMORY_RESERVE_PIECE;
+        g_take.session = 7u;
+        for (uint32_t phase = FX_Z63_RECORDING_IDLE; phase <= FX_Z63_RECORDING_FINISHING; ++phase) {
+            g_take.phase = phase;
+            assert(CAPTURE_GUARD() == FX_Z63_DEBUG_BUSY);
+            assert(!g_fs.debug->screen_pixels && !g_pool_calls);
+        }
+        g_take = (FxZ63RecordingSnapshot){0};
+        g_pool_total = g_pool_largest = 0u;
+        assert(CAPTURE_GUARD() == FX_Z63_DEBUG_NOT_READY);
+        g_pool_total = total + frame + 31u;
+        g_pool_largest = piece + frame + 32u;
+        assert(CAPTURE_GUARD() == FX_Z63_DEBUG_NO_SPACE);
+        ++g_pool_total; --g_pool_largest;
+        assert(CAPTURE_GUARD() == FX_Z63_DEBUG_NO_SPACE);
+        ++g_pool_largest;
+        /* Reserve is rechecked after allocation and again before publication. */
+        for (uint32_t at = 2u; at <= 3u; ++at) {
+            g_pool_calls = 0u; g_change_at = at;
+            g_after_total = total - 1u; g_after_largest = piece;
+            assert(CAPTURE_GUARD() == FX_Z63_DEBUG_NO_SPACE && !g_fs.debug->screen_pixels);
+            g_pool_calls = 0u;
+            g_after_total = total; g_after_largest = piece - 1u;
+            assert(CAPTURE_GUARD() == FX_Z63_DEBUG_NO_SPACE && !g_fs.debug->screen_pixels);
+            g_pool_calls = 0u; g_change_at = 0u; g_begin_at = at;
+            assert(CAPTURE_GUARD() == FX_Z63_DEBUG_BUSY && !g_fs.debug->screen_pixels);
+            g_begin_at = 0u; g_take = (FxZ63RecordingSnapshot){0};
+        }
+        g_pool_calls = 0u; g_change_at = 2u;
+        g_after_total = total; g_after_largest = piece;
+        assert(CAPTURE_GUARD() == FX_Z63_DEBUG_OK && g_fs.debug->screen_pixels);
+        g_take = (FxZ63RecordingSnapshot){7u, FX_Z63_RECORDING_PREPARE};
+        fx_z63_debug_ctrl_on_tick(&g_port, sess, atomic_load(&g_ptp.generation), 1);
+        assert(!g_fs.debug->screen_pixels);
+        g_take = (FxZ63RecordingSnapshot){0};
+        g_change_at = 0u; g_pool_total = 6u << 20; g_pool_largest = 4u << 20;
+#undef CAPTURE_GUARD
+    }
     g_lcd[0x2640u / 4u] = 3u;
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_NOT_READY);
     g_lcd[0x2640u / 4u] = 1u;
@@ -758,6 +818,30 @@ int main(void) {
            (FX_Z63_DEBUG_SCREENSHOT << 16 | FX_Z63_DEBUG_PROTOCOL_VERSION));
     assert(fx_ptp_get32(ch + 8u) == sizeof(g_color) + sizeof(g_alpha));
     assert(memcmp(ch + 16u, "menu", 4u) == 0);
+    /* A tail read does not close the token. A new job may request that
+     * exact tail again, then return to a previously read head chunk. */
+    for (uint32_t id = 4u; id <= 6u; ++id) {
+        fx_ptp_put32(req2 + 16u, id);
+        fx_ptp_put32(req2 + 28u, fx_ptp_crc(req2, sizeof(req2)));
+        assert(fx_ptp_submit(&g_ptp, req2, sizeof(req2)) == FX_PTP_OK);
+        nxt2 = call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0);
+        memcpy(&pr2, nxt2.data, sizeof(pr2));
+        bf.request_id = pr2.request_id;
+        bf.offset = id == 6u ? 0u : sizeof(g_color) + sizeof(g_alpha) - 4u;
+        br = call_raw(token, &cookie, FX_Z63_DBG_IO_SCREEN_READ_COMMIT, &bf, sizeof(bf));
+        assert(br.value[0] == FX_Z63_DEBUG_OK && br.value[1] == FX_PTP_OK);
+        assert(fx_ptp_fetch(&g_ptp, sess, id, 0u, fetched, sizeof(fetched), &fb) == FX_PTP_OK);
+        assert(fx_ptp_get32(ch) == bf.offset && g_fs.debug->screen_pixels);
+        if (id == 6u) assert(memcmp(ch + 16u, "menu", 4u) == 0);
+        else assert(fx_ptp_get32(ch + 16u) == UINT32_C(0xfefefefe));
+    }
+    g_take = (FxZ63RecordingSnapshot){7u, FX_Z63_RECORDING_ACTIVE};
+    assert(call_raw(token, &cookie, FX_Z63_DBG_IO_SCREEN_READ_COMMIT, &bf, sizeof(bf)).value[0] == FX_Z63_DEBUG_BUSY);
+    assert(!g_fs.debug->screen_pixels);
+    g_take = (FxZ63RecordingSnapshot){0};
+    assert(call_raw(token, &cookie, FX_Z63_DBG_IO_SCREEN_READ_COMMIT, &bf, sizeof(bf)).value[0] == FX_Z63_DEBUG_STALE);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(g_fs.debug->screen_pixels && fx_ptp_get32(rep.data) != frame_id);
 
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_READ, 0, 0, "BIG.BIN", 7u, &rep) == FX_Z63_DEBUG_OK);
     bh = (uint32_t)rep.data[0];

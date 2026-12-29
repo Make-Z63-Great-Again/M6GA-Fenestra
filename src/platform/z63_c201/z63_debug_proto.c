@@ -289,9 +289,13 @@ static uint32_t sys_screen_capture(FxPortState *s, FxZ63DebugControlState *d,
         !before[0] || !(before[5] & FX_Z63_DEBUG_UI_FLAG_MENU_INSTALLED))
         return FX_Z63_DEBUG_NOT_READY;
 
+    uint32_t status = fx_z63_dbg_screen_budget(DBG_SCREEN_BYTES);
+    if (status != FX_Z63_DEBUG_OK) return status;
     uint8_t *pixels = fx_port_allocate(DBG_SCREEN_BYTES);
     if (!pixels) return FX_Z63_DEBUG_NO_SPACE;
-    uint32_t status = fx_z63_dbg_screen_pixels(pixels);
+    status = fx_z63_dbg_screen_budget(0u);
+    if (status == FX_Z63_DEBUG_OK) status = fx_z63_dbg_screen_pixels(pixels);
+    if (status == FX_Z63_DEBUG_OK) status = fx_z63_dbg_screen_budget(0u);
     if (status == FX_Z63_DEBUG_OK &&
         (sys_ui_state(s, d, (uint8_t *)after, sizeof(after), &n) != FX_Z63_DEBUG_OK ||
          memcmp(before, after, sizeof(before)) != 0))
@@ -318,8 +322,13 @@ uint32_t fx_z63_dbg_screen_read(FxPortState *s, FxZ63DebugControlState *d,
     FxPtp *ptp = fx_port_core_ptp(s);
     uint8_t *data = dbg_bulk_data_ptr(d);
     if (!dev_control_allowed(s) || !fx_z63_dbg_io_active(s)) return FX_Z63_DEBUG_DENIED;
-    if (!ptp || !data || !d->screen_pixels || b->handle != d->screen_token)
-        return FX_Z63_DEBUG_STALE;
+    if (!ptp || !data || b->handle != d->screen_token) return FX_Z63_DEBUG_STALE;
+    uint32_t status = fx_z63_dbg_screen_idle();
+    if (status != FX_Z63_DEBUG_OK) {
+        fx_z63_dbg_release_screen(d);
+        return status;
+    }
+    if (!d->screen_pixels) return FX_Z63_DEBUG_STALE;
     if (b->status != FX_Z63_DEBUG_SCREENSHOT || b->flags || b->total_hint ||
         !b->length || b->length > d->negotiated_chunk || b->offset >= DBG_SCREEN_BYTES ||
         b->length > DBG_SCREEN_BYTES - b->offset)

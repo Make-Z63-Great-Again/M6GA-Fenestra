@@ -2,9 +2,36 @@
 #include "z63_debug_internal.h"
 #include "module_services/firmware.h"
 #include "module_services/ms_addrs.h"
+#include "module_services/recording_state.h"
+#include "module_services/port_abi/port_module_memory.h"
+#include "fenestra_weak.h"
+
+FX_WEAK_DECL(FxZ63RecordingSnapshot, fx_z63_recording_snapshot, (void));
+FX_WEAK_DECL(void, module_memory_pool, (uint32_t *, uint32_t *));
 
 #define SCREEN_PIXELS (DBG_SCREEN_WIDTH * DBG_SCREEN_HEIGHT)
 #define SCREEN_EXTENT (DBG_SCREEN_WIDTH | (DBG_SCREEN_HEIGHT << 16u))
+
+uint32_t fx_z63_dbg_screen_idle(void) {
+    if (!FX_WEAK_HOOK_PRESENT(fx_z63_recording_snapshot)) return FX_Z63_DEBUG_NOT_READY;
+    FxZ63RecordingSnapshot take = fx_z63_recording_snapshot();
+    return take.phase == FX_Z63_RECORDING_IDLE && !take.session ? FX_Z63_DEBUG_OK : FX_Z63_DEBUG_BUSY;
+}
+
+/* The general pool is shared with stock recording. Keep the same allocator
+ * overhead and free-space margins as the camera's motion capture service. */
+uint32_t fx_z63_dbg_screen_budget(uint32_t bytes) {
+    uint32_t status = fx_z63_dbg_screen_idle();
+    if (status != FX_Z63_DEBUG_OK) return status;
+    if (!FX_WEAK_HOOK_PRESENT(module_memory_pool)) return FX_Z63_DEBUG_NOT_READY;
+    uint32_t left = 0u, largest = 0u;
+    module_memory_pool(&left, &largest);
+    if (!left || largest > left) return FX_Z63_DEBUG_NOT_READY;
+    uint32_t charge = bytes ? bytes + 32u : 0u;
+    if (left < PORT_MEMORY_RESERVE + charge || largest < PORT_MEMORY_RESERVE_PIECE + charge)
+        return FX_Z63_DEBUG_NO_SPACE;
+    return fx_z63_dbg_screen_idle();
+}
 
 void fx_z63_dbg_release_screen(FxZ63DebugControlState *d) {
     if (d->screen_pixels) {
