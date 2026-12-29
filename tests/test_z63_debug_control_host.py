@@ -44,8 +44,25 @@ HARNESS = r'''
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __APPLE__
+/* Keep the SDK declarations, then let fenestra_memory.h supply the module macros. */
+#undef memset
+#undef memcpy
+#undef memmove
+#endif
+
 #include "z63_debug_control.h"
 #include "module_services/ms_addrs.h"
+
+#ifdef __APPLE__
+/* Mach-O needs definitions for these optional ELF weak hooks. This fixture
+ * has no verified touch backend, so injection must remain unreachable. */
+int fx_z63_ui_tap_preimage_ok(void) { return 0; }
+int fx_z63_ui_tap_inject(uint32_t x, uint32_t y, uint32_t action) {
+    (void)x; (void)y; (void)action;
+    abort();
+}
+#endif
 
 typedef struct {
     char name[128];

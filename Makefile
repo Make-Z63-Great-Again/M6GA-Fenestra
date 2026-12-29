@@ -1,5 +1,5 @@
 PYTHON ?= python3
-PORT_VERSION ?= v0.5.2-beta.12
+PORT_VERSION ?= v0.5.2-beta.13
 TARGET ?= z63-c201
 FIRMWARE ?= $(Z63_STOCK_EG_201)
 BUILD ?= build
