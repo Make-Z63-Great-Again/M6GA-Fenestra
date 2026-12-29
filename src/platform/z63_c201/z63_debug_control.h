@@ -13,10 +13,12 @@ typedef struct FxZ63DebugControlState {
     _Atomic uint64_t owner_token;
     _Atomic uint64_t revoked_session, io_session;
     _Atomic uint32_t orphan_req_id;
+    uint32_t pending_caps_id; /* guarded by the debug lock */
     _Atomic uint64_t orphan_session;
     _Atomic uint32_t orphan_since_ms;
     int32_t raw_fds[FX_Z63_DEBUG_FS_HANDLES];
     uint8_t raw_modes[FX_Z63_DEBUG_FS_HANDLES];
+    uint8_t screen_bulk, mailbox_queued;
     uint32_t preimage_ok;
     uint32_t negotiated_chunk;
     uint32_t bulk_payload_cap;

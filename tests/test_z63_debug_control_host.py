@@ -572,6 +572,64 @@ int main(void) {
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_TAP, 10001u, 500u, 0, 0, 0, &rep) == FX_Z63_DEBUG_ARGUMENT);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_TAP, 500u, 500u, 3u, 0, 0, &rep) == FX_Z63_DEBUG_ARGUMENT);
 
+    /* The 0.3.3 mailbox requests FS_CAPS while its FXP2 job is still queued.
+     * The original Core accepts buffers only after explicit host release. */
+    {
+        const uint64_t live = fx_ptp_get64(hello + 8);
+        const uint32_t gen = atomic_load(&g_ptp.generation);
+        uint8_t packet[FX_PTP_HEADER + FX_Z63_DEBUG_HEADER] = {0};
+        uint8_t ctl[FX_PTP_CONTROL_BYTES];
+        memcpy(packet, "FXP2", 4u);
+        fx_ptp_put32(packet + 4, FX_PTP_VERSION | FX_PTP_Z63_DEBUG << 16);
+        fx_ptp_put64(packet + 8, live);
+        fx_ptp_put32(packet + 20, FX_Z63_DEBUG_HEADER);
+        memcpy(packet + FX_PTP_HEADER, "FDBG", 4u);
+        fx_ptp_put32(packet + FX_PTP_HEADER + 4, FX_Z63_DEBUG_PROTOCOL_VERSION | FX_Z63_DEBUG_FS_CAPS << 16);
+        fx_ptp_put32(packet + FX_PTP_HEADER + 8, 1u);
+        fx_ptp_put32(packet + FX_PTP_HEADER + 12, 32768u);
+        for (uint32_t i = 1u; i <= 8u; ++i) {
+            assert(!g_fs.debug->bulk_req && !g_fs.debug->io_scratch && !g_ptp.ext_payload);
+            fx_ptp_put32(packet + 16, i);
+            fx_ptp_put32(packet + FX_PTP_HEADER + 28, i == 3u);
+            fx_ptp_put32(packet + 28, fx_ptp_crc(packet, sizeof(packet)));
+            assert(fx_ptp_submit(&g_ptp, packet, sizeof(packet)) == FX_PTP_OK);
+            assert(call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0).value[0] == FX_PTP_OK);
+            atomic_store(&g_fs.gate.dev_mode, i != 1u);
+            g_preimage_ok = i != 2u;
+            if (i == 4u) assert(fx_ptp_control(&g_ptp, live, i, FX_PTP_JOB_CANCEL, ctl) == FX_PTP_OK);
+            assert(put_io(token, &cookie, FX_Z63_DBG_IO_PTP_CAPS, 32768u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+            assert(rep.bytes == 16u && fx_ptp_get32(rep.data) == 512u);
+            assert(!fx_ptp_get32(rep.data+4) && !fx_ptp_get32(rep.data+8));
+            assert(!g_fs.debug->bulk_req && !g_fs.debug->io_scratch && !g_ptp.ext_payload);
+            if (i == 4u) continue;
+            fx_z63_debug_ctrl_on_tick(&g_port, live, gen, 1);
+            assert(!g_ptp.ext_payload && g_ptp.job == FX_PTP_QUEUED);
+            assert(fx_ptp_commit_request(&g_ptp, gen, live, i, rep.data, rep.bytes, FX_PTP_OK) == FX_PTP_OK);
+            fx_z63_debug_ctrl_on_tick(&g_port, live, gen, 1);
+            assert(!g_ptp.ext_payload && g_ptp.job == FX_PTP_DONE);
+            if (i == 5u) g_time_ms += 1001u;
+            if (i == 6u) atomic_store(&g_fs.gate.dev_mode, 0u);
+            if (i == 7u) assert(fx_ptp_control(&g_ptp, live, i, FX_PTP_JOB_CANCEL, ctl) == FX_PTP_OK);
+            assert(fx_ptp_control(&g_ptp, live, i, FX_PTP_JOB_RELEASE, ctl) == FX_PTP_OK);
+            fx_z63_debug_ctrl_on_tick(&g_port, live, gen, 1);
+        }
+        assert(g_ptp.ext_payload == 32832u && g_fs.debug->screen_bulk);
+        assert(put_io(token, &cookie, FX_Z63_DBG_IO_PTP_CAPS, 32768u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+        assert(fx_ptp_get32(rep.data) == 32768u && fx_ptp_get32(rep.data+4) == 32832u);
+        assert(fx_ptp_get32(rep.data+8) == FX_Z63_DEBUG_FS_CAPS_FLAG_READ_BULK);
+        FxZ63DebugBulkFd blocked = {0};
+        blocked.session = live;
+        assert(call_raw(token, &cookie, FX_Z63_DBG_IO_BULK_WRITE_FD, &blocked, sizeof(blocked)).value[0] == FX_Z63_DEBUG_DENIED);
+        blocked.length = 513u;
+        assert(call_raw(token, &cookie, FX_Z63_DBG_IO_BULK_READ_FD_COMMIT, &blocked, sizeof(blocked)).value[0] == FX_Z63_DEBUG_DENIED);
+        g_time_ms += 10001u;
+        fx_z63_debug_ctrl_on_tick(&g_port, live, gen, 1);
+        assert(!g_ptp.ext_payload && !g_fs.debug->screen_bulk && !g_fs.debug->io_scratch);
+        fx_ptp_disconnect(&g_ptp);
+        assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK);
+        assert(call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0).value[0] == FX_PTP_EMPTY);
+    }
+
     /* 7. Negotiate 32 KiB bulk buffers while idle, then op-10 async mailbox + zero-copy bulk FD bridge. */
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_PTP_CAPS, 32768u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
 
