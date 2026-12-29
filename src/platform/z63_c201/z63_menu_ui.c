@@ -435,9 +435,7 @@ static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs) {
     uint32_t n = 0u, start = fs->menu2.list_page * Z63_LIST_PAGE_ITEMS;
     /* Quality is a single-choice dialog. OK returns to the video menu like Back. */
     uint64_t next = profile.stay;
-    if (!fs->menu2.list_m3_handle && fs->menu2.list_parent &&
-        fs->menu2.slots[fs->menu2.list_slot_idx].place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265)
-        next = fs->menu2.list_parent;
+    uint16_t cursor = z63_h265_list_entry(&fs->menu2, start, &next);
     if (start > 0u) entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_PREV, Z63_ROW_LIST_PREV, 0u, 0u, (uintptr_t)list_prev_action, Z63_PAGE_LIST};
     for (uint32_t i = start; i < total && i < start + Z63_LIST_PAGE_ITEMS && n < FX_NATIVE_ROWS - 1u; ++i) entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_BASE + i, Z63_ROW_LIST_BASE + i, 0u, 0u, (uintptr_t)list_item_action, next};
     if (start + Z63_LIST_PAGE_ITEMS < total) entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_NEXT, Z63_ROW_LIST_NEXT, 0u, 0u, (uintptr_t)list_next_action, Z63_PAGE_LIST};
@@ -451,6 +449,7 @@ static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs) {
     fill_callbacks(cb);
     uintptr_t surf = fs->list_menu.page.surface, cont = fs->list_menu.page.content; fs->list_menu.page.identity = 0u;
     if (fx_native_menu_build(&fs->list_menu, &profile, Z63_PAGE_LIST, title_id, entries, n, cb) != FX_OK) return 0;
+    if (cursor && cursor < n) fs->list_menu.page.selected = cursor;
     fs->list_menu.page.surface = surf; fs->list_menu.page.content = cont;
     fs->list_built = 1u;
     return bind_child_back(s, &fs->list_menu, fs->menu2.list_origin);

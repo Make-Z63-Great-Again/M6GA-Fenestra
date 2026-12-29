@@ -16,6 +16,18 @@ typedef struct Z63DynamicPage {
 /* The H.265 list uses its first unused option ID for the right-aligned value. */
 #define Z63_H265_VALUE 2u
 
+/* The native builder clears both cursor and first-row offset. Seed the cursor
+ * on entry only. Refreshing the checkmark must leave user navigation alone. */
+static inline uint16_t z63_h265_list_entry(const FxZ63Menu2State *m, uint32_t start, uint64_t *next) {
+    if (m->list_m3_handle || !m->list_parent || m->list_slot_idx >= Z63_MENU2_SLOTS) return 0u;
+    const FxZ63Menu2Slot *sl = &m->slots[m->list_slot_idx];
+    if (sl->place != FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265) return 0u;
+    *next = m->list_parent;
+    uint32_t pick = sl->list_selected;
+    if (pick >= sl->list_total || pick < start || pick - start >= Z63_LIST_PAGE_ITEMS) return 0u;
+    return (uint16_t)(pick - start + (start != 0u)); /* Account for Previous on later pages. */
+}
+
 /* The catalog toggle has no options. Use two of its reserved text IDs. */
 #define Z63_RETOUCH_ID UINT32_C(0x033b0002)
 #define Z63_PIXEL_TITLE 2u

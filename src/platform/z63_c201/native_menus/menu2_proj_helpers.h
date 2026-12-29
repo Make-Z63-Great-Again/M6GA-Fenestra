@@ -1,6 +1,8 @@
 #ifndef FENESTRA_Z63_MENU2_PROJ_HELPERS_H
 #define FENESTRA_Z63_MENU2_PROJ_HELPERS_H
 
+#include "../../../core_port_profiles.h"
+
 /* Private helpers extracted from menu2_projection.c to keep SLOC/CC within
  * R-ARCH-06 ceilings. Zero mutable state (zero .bss). */
 
@@ -48,6 +50,27 @@ static inline void place_video_quality(FxNativeRow *rows, uintptr_t *events, uin
     memmove(events + to + 1u, events + to, (from - to) * sizeof(*events));
     rows[to] = quality;
     events[to] = handler;
+}
+
+/* Native quality badges use the alignment of the N-RAW value child. Source-2
+ * text preparation has just forced its own alignment. Match the adjacent value
+ * without changing its text source or retaining any original GUI pointers. */
+static inline void align_h265_quality(const FxNativeTextProfile *tp, FxNativePage *page,
+                                      void *row, uint32_t value_id) {
+    if (!tp || page->identity != Z63_VN_IDENT_ROOT || !tp->row_lookup || !tp->value_lookup ||
+        !tp->set_alignment || tp->value_bytes < 28u ||
+        !fx_native_ram_contains(row, tp->row_bytes, 8u)) return;
+    void *content = fx_native_page_rows(page);
+    if (!fx_native_ram_contains(content, 0xd8u, 8u)) return;
+    void *anchor = ((void *(*)(uint32_t, void *))tp->row_lookup)(Z63_VN_ROW_NRAW_STOCK, content);
+    if (!fx_native_ram_contains(anchor, tp->row_bytes, 8u) || anchor == row) return;
+    void *(*child)(void *, uint32_t) = (void *(*)(void *, uint32_t))tp->value_lookup;
+    const uint32_t *from = child(anchor, tp->value_child);
+    uint32_t *to = child(row, tp->value_child);
+    if (!fx_native_ram_contains(from, tp->value_bytes, 8u) ||
+        !fx_native_ram_contains(to, tp->value_bytes, 8u) ||
+        to[2] != value_id || to[3] != 2u || from[6] > 3u || to[6] == from[6]) return;
+    ((void (*)(void *, uint32_t))tp->set_alignment)(to, from[6]);
 }
 
 static inline int slot_belongs_to_page(FxZ63FeatureState *fs, int np, const FxZ63Menu2Slot *sl) {

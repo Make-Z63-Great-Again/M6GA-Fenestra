@@ -180,9 +180,10 @@ static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np
             events[i] = projected_events(fs, page->identity, d, link);
         (void)fx_native_row_visibility(hal->ui.visibility, page, row, visible);
         (void)fx_native_row_arrow(hal->ui.visibility, page, row, link != 0u);
-        uint32_t value = is_m2 && (rows[i].word[4] & 1u) ? rows[i].word[0] + Z63_H265_VALUE : 0u;
+        uint32_t value = visible && is_m2 && (rows[i].word[4] & 1u) ? rows[i].word[0] + Z63_H265_VALUE : 0u;
         if (fx_native_text_prepare(hal->ui.text, page, row, rows[i].word[0], value, enabled, 0) != FX_OK) continue;
         void *w = FX_PORT_FN(FX_PORT_GUI_FIND_ROW, void *(*)(uint32_t, void *))(row, fx_native_page_rows(page));
+        if (value) align_h265_quality(hal->ui.text, page, w, value);
         if (w) FX_PORT_FN(FX_PORT_GUI_MARK_DIRTY, void (*)(void *, uint32_t))(w, 1u);
     }
     if (fx_z63_m3_proj_apply_mutex_marks)
