@@ -344,7 +344,8 @@ before any reads. Always release a clip, including after a partial read.
   and after allocating a queue. An unknown budget admits no allocation.
   Keep 65,536 raw slots (1.5 MiB), up to 16,384 history slots (1.5 MiB)
   and up to 8,192 result slots (1.375 MiB). Each queue reserves one slot.
-  If full history cannot fit, try 2,048 slots (192 KiB) and, when available,
+  Prefer compact history plus results over full history alone. On a tight
+  budget try 2,048 history slots (192 KiB) and, when available,
   1,024 results (176 KiB). Full history can also use 1,024 results.
   Missing results leave history v1 available, without counting unobserved
   callbacks as lost results. Missing history leaves the full raw queue.

@@ -81,7 +81,7 @@ uint32_t fxi_gyro_card_write(int32_t fd, const void *d, uint32_t n, uint32_t *do
 uint32_t fxi_gyro_card_close(int32_t fd) { return fx_test_gyro_close(fd); }
 uint32_t fxi_gyro_card_remove(const char *p) { return fx_test_gyro_remove(p); }
 uint32_t fxi_gyro_card_rename(const char *f, const char *t) { return fx_test_gyro_rename(f, t); }
-static void *stock_pool_alloc(uint32_t bytes) { return fx_test_gyro_alloc(bytes); }
+static void *stock_pool_alloc(uint32_t bytes, uint32_t keep) { (void)keep; return fx_test_gyro_alloc(bytes); }
 #endif
 
 static uint32_t read_u32_safe(uint64_t addr)
@@ -414,20 +414,24 @@ void fx_z63_gyro_set_enabled(int on)
          * pool must still be able to provide the R4 stream on its own. */
         FxZ63GyroRing *ring = &fxi_gyro.ring;
         if (!atomic_load_explicit(&ring->items, memory_order_acquire)) {
-            FxZ63GyroSample *items = stock_pool_alloc(FX_Z63_GYRO_RING_CAP * sizeof(*items));
+            FxZ63GyroSample *items = stock_pool_alloc(FX_Z63_GYRO_RING_CAP * sizeof(*items), 0u);
             if (!items) return;
             atomic_store_explicit(&ring->items, items, memory_order_release);
         }
-        if (!ring->motion)
+        int outputs = result_routes_ready();
+        if (!ring->motion) {
+            /* Prefer both compact queues to full history alone. */
+            uint32_t keep = outputs ? GYRO_SMALL_RESULTS * sizeof(*ring->results) + 32u : 0u;
             ring->motion = optional_fifo(GYRO_MOTION_CAP, GYRO_SMALL_MOTION,
-                                         sizeof(*ring->motion), &ring->motion_mask);
+                                         sizeof(*ring->motion), keep, &ring->motion_mask);
+        }
         ring->result_enabled = 0u;
-        if (ring->motion && result_routes_ready()) {
+        if (ring->motion && outputs) {
             if (!ring->results) {
                 uint32_t slots = ring->motion_mask == GYRO_SMALL_MOTION - 1u ?
                                  GYRO_SMALL_RESULTS : GYRO_RESULT_CAP;
                 ring->results = optional_fifo(slots, GYRO_SMALL_RESULTS,
-                                              sizeof(*ring->results), &ring->result_mask);
+                                              sizeof(*ring->results), 0u, &ring->result_mask);
             }
             ring->result_enabled = ring->results != NULL;
         }

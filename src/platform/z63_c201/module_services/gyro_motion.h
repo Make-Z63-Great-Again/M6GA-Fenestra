@@ -123,16 +123,16 @@ static void motion_context(FxZ63GyroMotionWire *row, uint64_t obj, uint32_t mode
  * Only a new, unpublished buffer may be returned to the allocator. */
 extern void *fx_port_allocate(uint32_t bytes);
 extern void fx_port_release(void *memory);
-static void *stock_pool_alloc(uint32_t bytes)
+static void *stock_pool_alloc(uint32_t bytes, uint32_t keep)
 {
     uint32_t left, largest;
     module_memory_pool(&left, &largest);
-    if (left < PORT_MEMORY_RESERVE + bytes + 32u ||
-        largest < PORT_MEMORY_RESERVE_PIECE + bytes + 32u) return NULL;
+    if (left < PORT_MEMORY_RESERVE + bytes + 32u + keep ||
+        largest < PORT_MEMORY_RESERVE_PIECE + bytes + 32u + keep) return NULL;
     void *p = fx_port_allocate(bytes);
     if (!p) return NULL;
     module_memory_pool(&left, &largest);
-    if (left >= PORT_MEMORY_RESERVE && largest >= PORT_MEMORY_RESERVE_PIECE) return p;
+    if (left >= PORT_MEMORY_RESERVE + keep && largest >= PORT_MEMORY_RESERVE_PIECE + keep) return p;
     fx_port_release(p);
     return NULL;
 }
@@ -140,12 +140,13 @@ static void *stock_pool_alloc(uint32_t bytes)
 
 /* One bounded retry on attach only. Buffers and their masks are retained
  * across leases. No allocations or size changes on the capture path. */
-static void *optional_fifo(uint32_t slots, uint32_t small, uint32_t stride, uint32_t *mask)
+static void *optional_fifo(uint32_t slots, uint32_t small, uint32_t stride,
+                           uint32_t keep, uint32_t *mask)
 {
-    void *p = stock_pool_alloc(slots * stride);
+    void *p = stock_pool_alloc(slots * stride, keep);
     if (!p && slots > small) {
         slots = small;
-        p = stock_pool_alloc(slots * stride);
+        p = stock_pool_alloc(slots * stride, 0u);
     }
     *mask = p ? slots - 1u : 0u;
     return p;
