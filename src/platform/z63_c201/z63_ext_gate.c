@@ -6,7 +6,9 @@
 #include "module_services/core/power_status.h"
 #include "module_services/opengate_glue.h"
 #include "module_services/port_abi/port_photo_tools.h"
+#include "module_services/port_abi/port_raw_precapture.h"
 #pragma weak fx_z63_photo_tools_sdr_revoke
+#pragma weak fx_z63_raw_pc_clear
 #pragma weak fx_z63_wake_gate_writer
 #include "../common/port_card_dma.h"
 #include "z63_gate_record.h"
@@ -406,6 +408,8 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
      * sync for static k_catalog entries without disturbing Menu2-only rows. */
     if (on) fs->gate.next_mask |= mask_bit;
     else fs->gate.next_mask &= ~mask_bit;
+    if (id_code == Z63_FEATURE_RAW_PRECAPTURE && !on && fx_z63_raw_pc_clear)
+        (void)fx_z63_raw_pc_clear();
     if (id_code == Z63_FEATURE_PHOTO_TOOLS && !on && fx_z63_photo_tools_sdr_revoke)
         fx_z63_photo_tools_sdr_revoke();
     if (id_code == Z63_FEATURE_NLOG_NR)
@@ -437,6 +441,7 @@ int fx_z63_gate_restore_factory(FxPortState *s) {
     if (fx_z63_menu2_reset_gates(fs) != Z63_GATE_OK) return Z63_GATE_ERR_STATE;
     if (fx_z63_photo_tools_sdr_revoke) fx_z63_photo_tools_sdr_revoke();
     fs->gate.enabled_mask = Z63_GATE_DEFAULT_MASK;
+    if (fx_z63_raw_pc_clear) (void)fx_z63_raw_pc_clear();
     atomic_store(&fs->gate.dev_choice, Z63_DEV_OFF);
     fs->gate.failed_rollback_mask = 0u;
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);

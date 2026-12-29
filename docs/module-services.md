@@ -409,3 +409,27 @@ saves the observed selection when idle and still owns its configuration.
 
 Exercise the checked-in menu, service and replay suites with a release WLM.
 Use a physical camera to verify live view, file contents and playback.
+
+## Z6III C2.01 C120 selection readiness
+
+The optional C120 JPEG standby request uses the existing `z63.raw.precapture` v1
+CONFIGURE layout with a valid JPEG plan and both selection flags clear. The Port
+checks the live settings, routes, HE compression, high-speed mode and recorder
+state. SNAPSHOT returns one in `value[0]` only while standby remains authorized.
+A module receiving an argument rejection from an older Port falls back to
+configuring selected RAW modes only.
+
+While the native picker still selects JPEG, standby leaves plugin updates and
+switching available. An eligible RAW or RAW+JPEG pick can use the confirmed C120
+release on its first frame. Each frame still needs a valid strip, sequence and
+buffer. A new release, a failed check or disabled gate keeps the stock path.
+Turning the feature off clears future authorization. Already marked frames retain
+their original file plan through the last buffer return.
+
+An atomic state word couples the plan to the picker attachment and revocation
+generation. Clearing the plan advances the generation, even when it was already
+empty. Service stop also detaches the picker. A configure or snapshot that races
+such a revocation cannot publish its old state. Admission checks the generation
+again after stock reads. Already marked frames still finish once and release
+their slots. This does not fence the time after the final admission check or
+invalidate a request queued before it entered the service.

@@ -2591,7 +2591,27 @@ static void test_menu_help_binding(void) {
         assert_row_help_state(about, i, Z63_TEXT_ABOUT_ROWS + i * 2u + 1u);
 }
 
+static unsigned raw_clears;
+FxResult fx_z63_raw_pc_clear(void) { ++raw_clears; return FX_OK; }
+
+static void test_raw_switch(void) {
+    setup_common();
+    const uint64_t mask = UINT64_C(1) << Z63_GATE_RAW_PRECAPTURE_INDEX;
+    g_fs.gate.catalog_mask = g_fs.gate.enabled_mask = g_fs.gate.next_mask = mask;
+    g_fs.menu2.catalog_count = 1;
+    g_fs.menu2.boot_bits[0] = Z63_GATE_RAW_PRECAPTURE_INDEX;
+    g_fs.menu2.slots[0].value = 1;
+    raw_clears = 0;
+    assert(fx_z63_toggle_locked(&g_fs, 0) == 1u);
+    assert(!fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_RAW_PRECAPTURE));
+    assert(!g_fs.gate.next_mask && raw_clears == 1 && g_fs.switch_pending == 1);
+    assert(fx_z63_toggle_locked(&g_fs, 0) == 1u);
+    assert(fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_RAW_PRECAPTURE));
+    assert(g_fs.gate.next_mask == mask && raw_clears == 1);
+}
+
 int main(void) {
+    test_raw_switch();
     test_static_switches();
     test_128_rows_with_builtins();
     test_sliders_and_merged_system_menu();

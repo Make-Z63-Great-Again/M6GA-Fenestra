@@ -235,6 +235,7 @@ static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q,
 
 static int pc_admit(uint64_t req, uint64_t ids, uint64_t q, uint32_t *mode)
 {
+    const uint32_t epoch = fxi_pc_epoch();
     const uint32_t planned = fxi_pc_plan_release();
     if (!planned || planned != fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE)) {
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_PLAN_INVALID);
@@ -261,8 +262,21 @@ static int pc_admit(uint64_t req, uint64_t ids, uint64_t q, uint32_t *mode)
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_QUALITY);
         return 0;
     }
+    /* A C120 picker change can follow JPEG standby between two WLM polls. */
+    if (planned == PC_RELEASE_C120 &&
+        (fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_JPEG_TIER) > 2u ||
+         fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_STAR) > 1u)) {
+        fxi_pc_note_admit_why(PC_ADMIT_FAIL_QUALITY);
+        return 0;
+    }
     uint32_t reason = 0u;
     if (pc_frame(req, ids, q, planned, &reason) != 0u) {
+        /* Stop or recorder setup during the stock reads wins before mark. */
+        if ((planned == PC_RELEASE_C120 && fxi_pc_plan_release() != planned) ||
+            epoch != fxi_pc_epoch()) {
+            fxi_pc_note_admit_why(PC_ADMIT_FAIL_PLAN_INVALID);
+            return 0;
+        }
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_NONE);
         return 1;
     }

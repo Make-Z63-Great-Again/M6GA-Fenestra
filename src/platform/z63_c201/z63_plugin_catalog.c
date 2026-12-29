@@ -319,8 +319,11 @@ uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
 #ifdef FX_CARD_PORT_INPUTS
         if (bit == Z63_GATE_NRAW_OPENGATE_INDEX && !fx_z63_opengate_can_toggle()) return 0u;
 #endif
-        if (bit == 1u || bit == 31u) {
-            uint32_t code = bit == 1u ? Z63_FEATURE_CFGMENU : Z63_FEATURE_SAFE_FORMAT;
+        /* A queued RAW stop must not wait behind its own active plan. */
+        if (bit == 1u || bit == 31u || bit == Z63_GATE_RAW_PRECAPTURE_INDEX) {
+            uint32_t code = bit == 1u ? Z63_FEATURE_CFGMENU :
+                            bit == 31u ? Z63_FEATURE_SAFE_FORMAT : Z63_FEATURE_RAW_PRECAPTURE;
+            if (bit == Z63_GATE_RAW_PRECAPTURE_INDEX) fs->gate.restore_mask &= ~(UINT64_C(1) << bit);
             if (fx_z63_gate_set_feature(fx_port_state(), code, (int)next) != Z63_GATE_OK) return 0u;
         } else {
             uint64_t mask = UINT64_C(1) << bit;

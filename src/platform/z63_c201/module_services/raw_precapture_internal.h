@@ -77,6 +77,7 @@ extern uint64_t fx_z63_pc_stock_fill(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
 
 __attribute__((visibility("hidden"))) uint32_t fxi_pc_plan_release(void);
+__attribute__((visibility("hidden"))) uint32_t fxi_pc_epoch(void);
 __attribute__((visibility("hidden"))) FxZ63PcRing *fxi_pc_ring_ptr(void);
 __attribute__((visibility("hidden"))) void fxi_pc_note_strip(uint32_t dims, uint32_t raw48,
                                                              uint64_t pay, int refused);

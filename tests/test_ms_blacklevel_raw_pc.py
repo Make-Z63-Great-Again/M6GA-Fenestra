@@ -36,6 +36,7 @@ HARNESS = r'''
 #include "blacklevel_addrs.h"
 #include "raw_precapture_addrs.h"
 extern uint32_t fx_z63_pc_ui_hsfc(void);
+extern uint32_t fxi_pc_plan_release(void);
 extern uint32_t fx_z63_pc_icon_read(uint32_t key);
 extern uint32_t fx_z63_pc_preview_read(const uint32_t *, uint32_t *, uint32_t);
 #include "port_blacklevel.h"
@@ -106,6 +107,8 @@ uint32_t fx_z63_bl_stock_addable(uint32_t code) { (void)code; return g_bl_addabl
 
 /* --- Host stubs for raw_precapture --- */
 static int g_ready, g_pc_gate;
+static uint32_t g_recording;
+uint32_t fx_z63_recording_phase(void) { return g_recording; }
 int fx_z63_app_ready(void) { return g_ready; }
 int fx_test_video_gate(uint32_t id) { return id == 39u && g_pc_gate; }
 static uint32_t g_pc_hdr = 1u;
@@ -132,7 +135,21 @@ uint32_t fx_z63_pc_stock_hsfc(void) {
     return g_pc_hdr == 1u && !g_pc_raw_lossless && g_pc_release - 3u < 4u;
 }
 
+static unsigned revoke_on_read, revoke_master, rearm_after_revoke;
+static void rearm_c120(void);
 uint32_t fx_z63_pc_stock_setting_get(uint32_t key) {
+    if (revoke_on_read && !--revoke_on_read) {
+        if (revoke_master) {
+            g_master_on = 0;
+            fx_z63_raw_precapture_service.stop();
+            g_master_on = 1;
+        } else {
+            g_pc_gate = 0;
+            assert(fx_z63_raw_pc_clear() == FX_OK);
+            g_pc_gate = 1;
+        }
+        if (rearm_after_revoke) rearm_c120();
+    }
     if (g_pc_reads < 3u) g_pc_keys[g_pc_reads] = key;
     ++g_pc_reads;
     switch (key) {
@@ -484,6 +501,16 @@ static void test_quality_picker(void) {
             int regular = stock && g_pc_comp >= 3;
             assert(fx_z63_pc_ui_hsfc() == (unsigned)(stock && !regular));
             assert(fx_z63_pc_stock_hsfc() == (unsigned)stock);
+            if (regular && g_pc_release == 4u) {
+                g_pc_tier = g_pc_star = 0;
+                g_pc_quality = 3;
+                FxZ63RawPrecapturePlan p = make_plan();
+                p.combo_enabled = p.selected = 0;
+                p.display_quality = 5;
+                q.bytes = sizeof(p);
+                memcpy(q.data, &p, sizeof(p));
+                assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
+            }
             for (g_pc_tier = 0u; g_pc_tier <= 2u; ++g_pc_tier) {
                 g_pc_quality = 0u;
                 assert(fx_z63_pc_icon_read(key) == (regular ? g_pc_tier : 6u));
@@ -702,6 +729,131 @@ static void put32(uint8_t *p, uint32_t n) { memcpy(p, &n, 4u); }
 static void put64(uint8_t *p, uint64_t n) { memcpy(p, &n, 8u); }
 static uint64_t get64(const uint8_t *p) { uint64_t n; memcpy(&n, p, 8u); return n; }
 
+static void test_c120_standby(void) {
+    FxPlatformOwner owner = {.owner = 1u, .generation = 1u};
+    FxServiceReply a = {0};
+    FxServiceRequest q = {0};
+    g_ready = g_pc_gate = 1;
+    g_pc_release = 4; g_pc_comp = 4; g_pc_quality = 3;
+    g_pc_tier = g_pc_star = 0;
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &q, &a) == FX_OK);
+    FxZ63RawPrecapturePlan p = make_plan();
+    q.bytes = sizeof(p);
+    memcpy(q.data, &p, sizeof(p));
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_ARGUMENT);
+    p.combo_enabled = p.selected = 0;
+    p.display_quality = 5;
+    fx_z63_raw_precapture_service.stop();
+    memcpy(q.data, &p, sizeof(p));
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_STATE);
+    q.bytes = 0;
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &q, &a) == FX_OK);
+    q.bytes = sizeof(p);
+    g_pc_release = p.release = 3;
+    memcpy(q.data, &p, sizeof(p));
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_ARGUMENT);
+    g_pc_release = p.release = 4;
+    memcpy(q.data, &p, sizeof(p));
+    g_recording = 2;
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_BUSY);
+    g_recording = 0;
+    g_pc_quality = 1;
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_BUSY);
+    assert(fx_z63_pc_icon_read(FX_Z63_PC_KEY_EFF_QUALITY) == 3);
+    g_pc_quality = 3;
+    g_route_fail_addr = Z63_PC_FILL_SITE; g_route_fail_word = Z63_PC_FILL_STOCK;
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_CAPABILITY);
+    g_route_fail_addr = 0;
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
+    q.bytes = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        g_pc_quality = i == 0 ? 3u : 1u;
+        g_recording = i == 2 ? 1u : 0u;
+        assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_STATUS, &q, &a) == FX_OK);
+        FxZ63RawPrecaptureStatus s;
+        memcpy(&s, a.data, sizeof(s));
+        assert(s.allowed == (i == 1) && s.frame_mode == (i == 1 ? 1u : 3u));
+        assert(fxi_pc_plan_release() == (i == 1 ? 4u : 0u));
+    }
+    g_recording = 0;
+    fx_z63_raw_precapture_service.stop();
+}
+
+static void rearm_c120(void) {
+    FxPlatformOwner owner = {.owner = 1u, .generation = 2u};
+    FxServiceRequest q = {0};
+    FxServiceReply a = {0};
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &q, &a) == FX_OK);
+    FxZ63RawPrecapturePlan p = make_plan();
+    q.bytes = sizeof(p);
+    memcpy(q.data, &p, sizeof(p));
+    assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
+    assert(fxi_pc_plan_release() == 4u);
+}
+
+static void test_revoke_during_read(void) {
+    FxPlatformOwner owner = {.owner = 1u, .generation = 1u};
+    FxServiceReply a = {0};
+    g_ready = g_pc_gate = g_master_on = 1;
+    g_pc_release = 4; g_pc_comp = 4; g_pc_tier = g_pc_star = 0;
+    for (revoke_master = 0; revoke_master <= 1; ++revoke_master) {
+        FxServiceRequest empty = {0};
+        revoke_on_read = 7;
+        assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &empty, &a) == FX_INTERRUPTED);
+        assert(!revoke_on_read && !a.bytes && fx_z63_pc_ui_hsfc() == 1u);
+        for (unsigned quality = 1; quality <= 3; quality += 2) {
+            FxServiceRequest q = {0};
+            g_pc_quality = quality;
+            assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &q, &a) == FX_OK);
+            assert(fx_z63_pc_ui_hsfc() == 0u);
+            FxZ63RawPrecapturePlan p = make_plan();
+            if (quality == 3) {
+                p.combo_enabled = p.selected = 0;
+                p.display_quality = 5;
+            }
+            q.bytes = sizeof(p);
+            memcpy(q.data, &p, sizeof(p));
+            revoke_on_read = 7; /* STAR, final setting read in fill_snapshot */
+            FxResult rc = fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a);
+            g_pc_quality = 1;
+            assert(!revoke_on_read && rc == FX_INTERRUPTED && !fxi_pc_plan_release());
+            assert(fx_z63_pc_ui_hsfc() == revoke_master);
+            fx_z63_raw_precapture_service.stop();
+        }
+        FxServiceRequest q = {0};
+        g_pc_quality = 3;
+        assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &q, &a) == FX_OK);
+        FxZ63RawPrecapturePlan p = make_plan();
+        p.selected = p.combo_enabled = 0; p.display_quality = 5;
+        q.bytes = sizeof(p); memcpy(q.data, &p, sizeof(p));
+        assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
+        g_pc_quality = 1;
+        assert(fxi_pc_plan_release() == 4u);
+        static _Alignas(16) uint8_t strip[0x80], frame[0x800], meta[0x2600], y[0x200], req[0x80];
+        uint64_t slot;
+        setup_frame(strip, frame, meta, req, y, &slot);
+        put32(strip+0x38, 4000u | (2664u << 16));
+        put32(meta+0x26c, 1);
+        put32(meta+0x178, 280); put32(meta+0x17c, 100);
+        const uint32_t before = fx_z63_pc_ring()->admitted;
+        revoke_on_read = 11; /* last release read of standby at end of pc_admit */
+        assert(fx_z63_pc_mark((uintptr_t)req,(uintptr_t)frame+0x14,(uintptr_t)frame+0x38,0,0,0,0,0) == 0x42u);
+        assert(!revoke_on_read && g_pc_mark_seen_mode == 3u && fx_z63_pc_ring()->admitted == before);
+
+        /* Reauthorize the very same release before the interrupted mark resumes. */
+        rearm_c120();
+        rearm_after_revoke = 1;
+        revoke_on_read = 7;
+        assert(fx_z63_pc_mark((uintptr_t)req,(uintptr_t)frame+0x14,(uintptr_t)frame+0x38,0,0,0,0,0) == 0x42u);
+        rearm_after_revoke = 0;
+        assert(!revoke_on_read && g_pc_mark_seen_mode == 3u && fx_z63_pc_ring()->admitted == before);
+        assert(fxi_pc_plan_release() == 4u);
+        assert(fx_z63_pc_mark((uintptr_t)req,(uintptr_t)frame+0x14,(uintptr_t)frame+0x38,0,0,0,0,0) == 0x42u);
+        assert(g_pc_mark_seen_mode == 1u && fx_z63_pc_ring()->admitted == before + 1u);
+        fx_z63_raw_precapture_service.stop();
+    }
+}
+
 static void test_dx_capture(void) {
     FxPlatformOwner owner = {.owner = 1u, .generation = 1u};
     FxServiceReply a = {0};
@@ -756,6 +908,11 @@ static void test_dx_capture(void) {
                 assert(fx_z63_pc_keep(s, f, (uintptr_t)&slot) == 0);
                 assert(slot == s && fx_z63_pc_ring()->used == 1u);
                 put64(frame + 0x6c0, 0);
+                if (r == 4u) {
+                    if (mode) fx_z63_raw_precapture_service.stop();
+                    else assert(fx_z63_raw_pc_clear() == FX_OK);
+                    assert(!fxi_pc_plan_release());
+                }
                 g_pc_gate = 0; g_pc_release = 2;
                 (void)fx_z63_pc_restore((uintptr_t)&slot, f);
                 assert(get64(frame + 0x6c0) == s && !fx_z63_pc_ring()->used);
@@ -770,6 +927,7 @@ static void test_dx_capture(void) {
                 (void)fx_z63_pc_fill(2, f, addr, 0, 0, (uintptr_t)entry, 0, 0);
                 assert(fx_z63_pc_ring()->published == before + 1u);
                 g_pc_gate = 1; g_pc_release = r;
+                if (r == 4u) rearm_c120();
             }
         }
     }
@@ -780,6 +938,8 @@ int main(void) {
     test_blacklevel();
     test_quality_picker();
     test_raw_precapture();
+    test_c120_standby();
+    test_revoke_during_read();
     test_dx_capture();
     printf("PASS blacklevel + raw_precapture\n");
     return 0;

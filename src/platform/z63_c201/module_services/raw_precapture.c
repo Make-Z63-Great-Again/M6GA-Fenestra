@@ -3,13 +3,26 @@
  * All raw firmware addresses reside in raw_precapture_addrs.h (R-ARCH-11). */
 #include "raw_precapture_internal.h"
 #include "video_color_ready.h"
+#include "recording_state.h"
 #include "../z63_ext_abi.h"
 
 /* The dial can outrun CONFIGURE. Only the confirmed HSFC mode (3..6) is armed. */
-static _Atomic uint32_t s_pc_plan_release;
-/* The quality picker must also work when JPEG is selected and there is
- * no RAW plan. A successful plugin snapshot owns it until service detach. */
-static _Atomic uint32_t s_pc_ui_attached;
+enum { PC_C120_STANDBY = 0x100u | PC_RELEASE_C120 };
+/* A single compare/exchange publishes the plan (low word) or attaches the
+ * picker. Revocation advances the generation even if no plan was active. */
+#define PC_UI_ATTACHED (UINT64_C(1) << 32)
+#define PC_GENERATION  (UINT64_C(1) << 33)
+static _Atomic uint64_t s_pc_plan_release;
+
+static uint64_t pc_state(void)
+{
+    return atomic_load_explicit(&s_pc_plan_release, memory_order_acquire);
+}
+
+uint32_t fxi_pc_epoch(void)
+{
+    return (uint32_t)(pc_state() >> 33);
+}
 static FxZ63PcRing s_ring;
 static _Atomic uint32_t s_pc_mark_calls;
 static _Atomic uint32_t s_pc_admit_calls;
@@ -40,10 +53,23 @@ uint32_t fx_z63_raw_pc_routes_check(int32_t *detail)
     return FW_ROUTE_READY;
 }
 
+static uint32_t pc_authorized(void)
+{
+    const uint32_t release = (uint32_t)pc_state();
+    return release && video_feature_on(Z63_FEATURE_RAW_PRECAPTURE) &&
+           fx_z63_recording_phase() == FX_Z63_RECORDING_IDLE ? release : 0u;
+}
+
+/* A prepared JPEG is idle for update and switch requests. The very first
+ * real RAW selection blocks them, even before the next WLM poll. */
 uint32_t fxi_pc_plan_release(void)
 {
-    const uint32_t release = atomic_load_explicit(&s_pc_plan_release, memory_order_acquire);
-    return release && video_feature_on(Z63_FEATURE_RAW_PRECAPTURE) ? release : 0u;
+    const uint32_t epoch = fxi_pc_epoch();
+    uint32_t plan = pc_authorized();
+    if (plan == PC_C120_STANDBY)
+        plan = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY) <= FX_Z63_RAW_PRECAPTURE_FRAME_RAW &&
+               fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE) == PC_RELEASE_C120 ? PC_RELEASE_C120 : 0u;
+    return epoch == fxi_pc_epoch() ? plan : 0u;
 }
 
 FxZ63PcRing *fxi_pc_ring_ptr(void)
@@ -156,18 +182,18 @@ int fx_z63_pc_ring_holds(const FxZ63PcRing *ring, uintptr_t strip)
 /* The two i-menu layouts and the live-view quality widget share this
  * eligibility check. Only the picker dispatchers select a 13-item list.
  * The recorder and the global HSFC predicate always use stock values. */
-static int pc_regular_picker(void)
+static uint32_t pc_picker_release(void)
 {
-    if (!atomic_load_explicit(&s_pc_ui_attached, memory_order_acquire) ||
+    if (!(pc_state() & PC_UI_ATTACHED) ||
         !video_feature_on(Z63_FEATURE_RAW_PRECAPTURE)) return 0;
     const uint32_t release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
-    return fxi_pc_he_release(release, fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION));
+    return fxi_pc_he_release(release, fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION)) ? release : 0u;
 }
 
 uint32_t fx_z63_pc_ui_hsfc(void)
 {
     const uint32_t stock = fx_z63_pc_stock_hsfc();
-    return stock && pc_regular_picker() ? 0u : stock;
+    return stock && pc_picker_release() ? 0u : stock;
 }
 
 /* Stock display codes: RAW + JPEG 0..2, RAW 3, JPEG 5..7. Never
@@ -185,7 +211,7 @@ uint32_t fx_z63_pc_icon_read(uint32_t key)
 {
     const uint32_t stock = fx_z63_pc_stock_setting_get(key);
     if ((key != FX_Z63_PC_KEY_EFF_QUALITY && key != FX_Z63_PC_KEY_EFF_STAR) ||
-        !pc_regular_picker() || !fx_z63_pc_stock_hsfc()) return stock;
+        !pc_picker_release() || !fx_z63_pc_stock_hsfc()) return stock;
     const uint32_t type = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
     const uint32_t tier = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_JPEG_TIER);
     const uint32_t star = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_STAR);
@@ -206,8 +232,17 @@ uint32_t fx_z63_pc_preview_read(const uint32_t *keys, uint32_t *values, uint32_t
         keys[Q] != FX_Z63_PC_KEY_EFF_QUALITY || keys[STAR] != FX_Z63_PC_KEY_EFF_STAR ||
         keys[PICK_STAR] != FX_Z63_PC_KEY_STAR || keys[TYPE] != FX_Z63_PC_KEY_QUALITY ||
         keys[TIER] != FX_Z63_PC_KEY_JPEG_TIER || values[Q] > 7u || values[STAR] > 1u ||
-        values[PICK_STAR] > 1u || !pc_regular_picker() || !fx_z63_pc_stock_hsfc())
+        values[PICK_STAR] > 1u)
         return ok;
+    const uint32_t release = pc_picker_release();
+    if (!release || !fx_z63_pc_stock_hsfc()) return ok;
+    /* The picker reflects the saved choice. Live view must not promise RAW
+     * during a C120 dial change before the matching CONFIGURE succeeds. */
+    if (values[TYPE] <= FX_Z63_RAW_PRECAPTURE_FRAME_RAW &&
+        release == PC_RELEASE_C120) {
+        const uint32_t plan = pc_authorized();
+        if (plan != release && plan != PC_C120_STANDBY) return ok;
+    }
     const uint32_t quality = pc_display_quality(values[TYPE], values[TIER]);
     if (quality != UINT32_MAX) {
         values[Q] = quality;
@@ -228,10 +263,18 @@ static void fill_snapshot(FxZ63RawPrecaptureInputs *inputs)
     inputs->star = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_STAR);
 }
 
+static void pc_revoke(int detach)
+{
+    const uint64_t clear = UINT32_MAX | (detach ? PC_UI_ATTACHED : 0u);
+    uint64_t old = pc_state();
+    while (!atomic_compare_exchange_weak_explicit(&s_pc_plan_release, &old,
+               (old & ~clear) + PC_GENERATION, memory_order_acq_rel, memory_order_acquire)) {}
+    if ((uint32_t)old) fx_z63_pc_note_clear(1u);
+}
+
 FxResult fx_z63_raw_pc_clear(void)
 {
-    if (atomic_exchange_explicit(&s_pc_plan_release, 0u, memory_order_acq_rel))
-        fx_z63_pc_note_clear(1u);
+    pc_revoke(0);
     return FX_OK;
 }
 
@@ -322,28 +365,36 @@ static FxResult pc_op_configure(const FxServiceRequest *q)
          plan.selected_mode != FX_Z63_RAW_PRECAPTURE_FRAME_JPEG))
         return FX_ARGUMENT;
     if (!plan.valid) return fx_z63_raw_pc_clear();
-    if (!plan.control_on || !plan.combo_enabled || !plan.selected ||
-        plan.quality != plan.selected_mode || plan.quality > FX_Z63_RAW_PRECAPTURE_FRAME_RAW ||
+    /* C120 JPEG standby confirms only the release. Neither a RAW selection
+     * nor a file is implied. The same gate, routes and live inputs are mandatory. */
+    const uint32_t selected = plan.quality != FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
+    if (!plan.control_on || plan.combo_enabled != selected || plan.selected != selected ||
+        plan.quality != plan.selected_mode || (!selected && plan.release != PC_RELEASE_C120) ||
         !fxi_pc_he_release(plan.release, plan.compression) || plan.jpeg_tier > 2u || plan.star > 1u ||
         !fxi_pc_stock_hsfc_values(plan.hdr_mode, plan.raw_lossless, plan.release) ||
         plan.hsfc_result != 1u || plan.status_hsfc != 1u ||
         plan.status_frame_mode != plan.quality)
         return FX_ARGUMENT;
+    uint64_t state = pc_state();
     if (!video_feature_on(Z63_FEATURE_RAW_PRECAPTURE)) return FX_INTERRUPTED;
+    if (!selected && !(state & PC_UI_ATTACHED)) return FX_STATE;
     if (fx_z63_raw_pc_routes_check(0) != FW_ROUTE_READY) {
         (void)fx_z63_raw_pc_clear();
         return FX_CAPABILITY;
     }
     FxZ63RawPrecaptureInputs in;
     fill_snapshot(&in);
-    if (!in.control_on || in.release != plan.release || in.quality != plan.quality ||
+    if (fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE ||
+        !in.control_on || in.release != plan.release || in.quality != plan.quality ||
         in.compression != plan.compression || in.hdr_mode != plan.hdr_mode ||
         in.raw_lossless != plan.raw_lossless || in.jpeg_tier != plan.jpeg_tier || in.star != plan.star) {
         (void)fx_z63_raw_pc_clear();
         return FX_BUSY;
     }
-    atomic_store_explicit(&s_pc_plan_release, plan.release, memory_order_release);
-    return FX_OK;
+    const uint64_t next = (state & ~UINT64_C(0xffffffff)) |
+                          (selected ? plan.release : PC_C120_STANDBY);
+    return atomic_compare_exchange_strong_explicit(&s_pc_plan_release, &state, next,
+               memory_order_acq_rel, memory_order_acquire) ? FX_OK : FX_INTERRUPTED;
 }
 
 static FxResult raw_pc_call(FxPlatformOwner *owner, uint32_t op,
@@ -358,9 +409,14 @@ static FxResult raw_pc_call(FxPlatformOwner *owner, uint32_t op,
         return pc_op_status(q, a);
     if (op == FX_Z63_RAW_PRECAPTURE_SNAPSHOT) {
         if (q->bytes) return FX_ARGUMENT;
+        uint64_t state = pc_state();
         FxZ63RawPrecaptureInputs in;
         fill_snapshot(&in);
-        atomic_store_explicit(&s_pc_ui_attached, in.control_on, memory_order_release);
+        if (!in.control_on || !atomic_compare_exchange_strong_explicit(&s_pc_plan_release,
+                &state, state | PC_UI_ATTACHED, memory_order_acq_rel, memory_order_acquire))
+            return FX_INTERRUPTED;
+        /* Let the WLM refresh standby after an OFF/ON between two polls. */
+        a->value[0] = pc_authorized() == PC_C120_STANDBY;
         memcpy(a->data, &in, sizeof(in));
         a->bytes = (uint32_t)sizeof(in);
         return FX_OK;
@@ -372,8 +428,7 @@ static FxResult raw_pc_call(FxPlatformOwner *owner, uint32_t op,
 
 static void raw_pc_stop(void)
 {
-    atomic_store_explicit(&s_pc_ui_attached, 0u, memory_order_release);
-    (void)fx_z63_raw_pc_clear();
+    pc_revoke(1);
 }
 
 const FxZ63ModuleService fx_z63_raw_precapture_service = {
