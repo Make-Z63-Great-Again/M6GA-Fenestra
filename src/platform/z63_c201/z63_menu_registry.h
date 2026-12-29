@@ -130,6 +130,68 @@ static inline void menu2_unlock(FxZ63Menu2State *m) {
     atomic_store_explicit(&m->lock, 0u, memory_order_release);
 }
 
+/* The menu and gate bindings use different tokens. A recycled gate code alone
+ * cannot identify the plugin acknowledging a switch. */
+static inline int menu2_writeback_locked(FxZ63FeatureState *fs, uint32_t code, uint32_t on,
+                                         const FxPlatformOwner *owner) {
+    FxZ63Menu2State *m = &fs->menu2;
+    for (uint32_t i = m->catalog_count; i < Z63_MENU2_SLOTS; ++i) {
+        FxZ63Menu2Slot *sl = &m->slots[i];
+        if (!sl->in_use || sl->gate_code != code) continue;
+        if (owner && (sl->owner != owner->owner || sl->generation != owner->generation))
+            return Z63_GATE_ERR_GATED;
+        uint32_t index = fx_z63_switch_index(m, i);
+        if (index == UINT32_MAX && !sl->preference_bit) return Z63_GATE_OK;
+        if (sl->event_count && sl->value != on) return Z63_GATE_ERR_GATED;
+        uint32_t bit = index != UINT32_MAX ? m->boot_bits[index] : sl->preference_bit;
+        if (bit >= 64u) return Z63_GATE_ERR_INVALID;
+        uint64_t mask = UINT64_C(1) << bit;
+        fs->gate.restore_mask &= ~mask;
+        sl->value = on;
+        if (index != UINT32_MAX) m->slots[index].value = on;
+        if (on) fs->gate.next_mask |= mask;
+        else fs->gate.next_mask &= ~mask;
+        if (sl->preference_bit) {
+            if (on) fs->gate.enabled_mask |= mask;
+            else fs->gate.enabled_mask &= ~mask;
+        }
+        fs->gate.dirty = m->dirty = 1u;
+        return Z63_GATE_OK;
+    }
+    return Z63_GATE_ERR_NOT_FOUND;
+}
+
+static inline int menu2_gate_for_owner(FxZ63FeatureState *fs, uint32_t code, const int *set,
+                                       const FxPlatformOwner *owner) {
+    uint32_t i = code - Z63_MENU2_GATE_BASE;
+    if (i >= Z63_MENU2_SLOTS || i == Z63_GATE_NRAW_OPENGATE_INDEX) return Z63_GATE_ERR_NOT_FOUND;
+    FxZ63Menu2State *m = &fs->menu2;
+    if (!menu2_lock(m, 200u)) return Z63_GATE_ERR_STATE;
+    uint64_t bit = UINT64_C(1) << (i & 63u);
+    int result = Z63_GATE_ERR_NOT_FOUND;
+    if (m->gate_used[i >> 6] & bit) {
+        uint64_t *word = &m->gate_live[i >> 6];
+        result = set ? menu2_writeback_locked(fs, code, *set != 0, owner) : Z63_GATE_OK;
+        if (result == Z63_GATE_OK) {
+            if (set) *word = *set ? (*word | bit) : (*word & ~bit);
+            result = (*word & bit) != 0u;
+        }
+    }
+    menu2_unlock(m);
+    return result;
+}
+
+/* A fixed feature code may differ from the live row code (e.g. compose.gate). */
+static inline int menu2_conflicting_click_locked(const FxZ63Menu2State *m, uint32_t bit, uint32_t on) {
+    for (uint32_t i = m->catalog_count; i < Z63_MENU2_SLOTS; ++i) {
+        const FxZ63Menu2Slot *sl = &m->slots[i];
+        if (!sl->in_use || !sl->event_count || sl->value == on) continue;
+        uint32_t index = fx_z63_switch_index(m, i);
+        if (index != UINT32_MAX && m->boot_bits[index] == bit) return 1;
+    }
+    return 0;
+}
+
 /* free_slot clears pages before a different registration can reuse this text ID.
  * Reserve one bit above the native pages. A slot belongs to just one category. */
 _Static_assert(Z63_NATIVE_PAGE_COUNT + Z63_DYNAMIC_PAGE_MAX < 32u, "category binding mask");

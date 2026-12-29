@@ -761,6 +761,59 @@ static void test_menu2_gate_set_persistence(void) {
     assert(!g_fs.gate.dirty && g_fs.gate.next_mask == next);
 }
 
+static FxResult write_switch(FxPlatformOwner *owner, uint32_t code, uint32_t on) {
+    FxZ63GateRequest req = {code, on};
+    FxServiceRequest q = {.bytes = sizeof(req)};
+    FxServiceReply a = {0};
+    uint64_t cookie = 1;
+    q.arg[2] = FX_Z63_GATE_SET;
+    memcpy(q.data, &req, sizeof(req));
+    return fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, owner, 77, &cookie, &q, &a);
+}
+
+static void test_switch_writeback(int dynamic) {
+    uint8_t rows[2][384];
+    uint64_t launch, cookie = 1;
+    make_switch(rows[0], "desq", "desqueeze");
+    const char *id = dynamic ? "fn3" : "compose";
+    make_switch(rows[1], id, id);
+    rows[0][80] = FX_Z63_MENU_PLACE_CAT_VIDEO;
+    rows[1][80] = FX_Z63_MENU_PLACE_CAT_ASSIST;
+    assert(!fx_z63_gate_record_encode(1, Z63_GATE_DEFAULT_MASK, g_mock_file));
+    g_mock_file_len = Z63_GATE_RECORD_BYTES;
+    cold_gate();
+    assert(!fx_z63_install_switches(&g_port, *rows, 2, &launch) && !launch);
+    FxPlatformOwner old = {.owner = 1, .generation = 2}, live = {.owner = 2, .generation = 2};
+    uint32_t previous = register_switch(&old, "desq.gate", rows[0][80]);
+    uint32_t recycled = fx_z63_gate_lookup_code(&g_fs, "desq.gate");
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &old, 99, &cookie, 0, 0) == FX_OK);
+    uint32_t h = register_switch(&live, dynamic ? "fn3.gate" : "compose.gate", rows[1][80]);
+    uint32_t code = fx_z63_gate_lookup_code(&g_fs, dynamic ? "fn3.gate" : "compose");
+    assert(h == previous && g_fs.menu2.slots[h - 1].gate_code == recycled);
+    assert(fx_z63_toggle_locked(&g_fs, h - 1) && poll_switch(&live, h) == 1);
+    assert(write_switch(&live, code, 1) == FX_OK);
+    assert(!fx_z63_gate_save_to_card(&g_port));
+
+    /* A menu binding can close before its owner's gate binding. */
+    FxResult stale = write_switch(&old, recycled, 0);
+    assert(g_fs.menu2.slots[h - 1].value && g_fs.menu2.slots[1].value);
+    assert(stale == FX_INTERRUPTED && !g_fs.gate.dirty && fx_z63_gate_get_feature(&g_fs, code));
+    old.owner = live.owner;
+    old.generation = 1;
+    assert(write_switch(&old, recycled, 0) == FX_INTERRUPTED && !g_fs.gate.dirty);
+
+    /* OFF is in flight when the user chooses ON again. */
+    assert(fx_z63_toggle_locked(&g_fs, h - 1) && poll_switch(&live, h) == 0);
+    assert(fx_z63_toggle_locked(&g_fs, h - 1));
+    assert(write_switch(&live, code, 0) == FX_INTERRUPTED);
+    assert(fx_z63_gate_get_feature(&g_fs, code));
+    assert(g_fs.menu2.slots[h - 1].value && g_fs.menu2.slots[1].value);
+    assert(!fx_z63_gate_save_to_card(&g_port));
+    assert(poll_switch(&live, h) == 1 && poll_switch(&live, h) == -1);
+    cold_gate();
+    assert(!fx_z63_install_switches(&g_port, *rows, 2, &launch) && launch == 2);
+}
+
 static void test_menu2(void) {
     fx_z63_menu_svc_init(&g_fs);
     uint64_t cookie = 0u;
@@ -1064,6 +1117,8 @@ int main(void) {
     test_switch_restart();
     test_switch_override();
     test_menu2_gate_set_persistence();
+    test_switch_writeback(0);
+    test_switch_writeback(1);
     test_menu2();
     test_power();
     test_file_and_callbacks();

@@ -201,19 +201,7 @@ uint32_t fx_z63_menu2_gate_code(FxZ63FeatureState *fs, const char *id) {
 
 /* Registration order is transient. A row must never alias a persisted switch. */
 int fx_z63_menu2_gate(FxZ63FeatureState *fs, uint32_t code, const int *set) {
-    uint32_t i = code - Z63_MENU2_GATE_BASE;
-    if (i >= Z63_MENU2_SLOTS || i == Z63_GATE_NRAW_OPENGATE_INDEX) return Z63_GATE_ERR_NOT_FOUND;
-    FxZ63Menu2State *m = &fs->menu2;
-    if (!menu2_lock(m, 200u)) return Z63_GATE_ERR_STATE;
-    uint64_t bit = UINT64_C(1) << (i & 63u);
-    int result = Z63_GATE_ERR_NOT_FOUND;
-    if (m->gate_used[i >> 6] & bit) {
-        uint64_t *word = &m->gate_live[i >> 6];
-        if (set) *word = *set ? (*word | bit) : (*word & ~bit);
-        result = (*word & bit) != 0u;
-    }
-    menu2_unlock(m);
-    return result;
+    return menu2_gate_for_owner(fs, code, set, 0);
 }
 
 int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs) {

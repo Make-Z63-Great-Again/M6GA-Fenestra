@@ -48,6 +48,7 @@ static void ascii_to_u16(uint16_t dst[WAVS_NAME_MAX], const char src[WAVS_NAME_M
 
 #include "port_hal.h"
 #include "fenestra_native_menu.h"
+#include "../native_menus/native_page_override.h"
 
 extern void *fx_port_allocate(uint32_t bytes);
 
@@ -83,7 +84,8 @@ static uint32_t stock_property(uint32_t id) {
 }
 
 static uint8_t *stock_menu(uint32_t id) {
-    return (uint8_t *)((void *(*)(uint32_t, uint32_t))(uintptr_t)Z63_GRID_STOCK_MENU)(2u, id);
+    /* The routed lookup can return the Sound panel clone with a wrapped refresh callback. */
+    return (uint8_t *)fx_z63_page_original(2u, id);
 }
 
 static int enum_activation(uint64_t ev) {

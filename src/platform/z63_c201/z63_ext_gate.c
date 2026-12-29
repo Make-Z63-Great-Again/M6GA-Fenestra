@@ -400,26 +400,24 @@ int fx_z63_gate_toggle_safe_format(FxPortState *s) {
 }
 #endif
 
-/* GATE_SET on a persisted Menu2 switch must also update next_mask and dirty;
- * leave plain Menu2 rows unpersisted and push no TOGGLE back to the caller. */
-static void note_menu2_gate_set(FxZ63FeatureState *fs, uint32_t code, int value) {
-    FxZ63Menu2State *m = &fs->menu2; uint64_t mask_bit = 0u;
-    if (!menu2_lock(m, 200u)) return;
-    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
-        FxZ63Menu2Slot *sl = &m->slots[i]; uint32_t index, bit;
-        if (!sl->in_use || sl->gate_code != code) continue; index = fx_z63_switch_index(m, i);
-        if (index == UINT32_MAX && !sl->preference_bit) break; bit = index != UINT32_MAX ? m->boot_bits[index] : sl->preference_bit;
-        mask_bit = bit < 64u ? UINT64_C(1) << bit : 0u;
-        fs->gate.restore_mask &= ~mask_bit; sl->value = m->slots[index == UINT32_MAX ? i : index].value = (uint32_t)(value != 0);
-        if (value) { atomic_fetch_or(&fs->gate.next_mask, mask_bit); if (sl->preference_bit) atomic_fetch_or(&fs->gate.enabled_mask, mask_bit); }
-        else { atomic_fetch_and(&fs->gate.next_mask, ~mask_bit); if (sl->preference_bit) atomic_fetch_and(&fs->gate.enabled_mask, ~mask_bit); }
-        atomic_store(&fs->gate.dirty, 1u); atomic_store(&m->dirty, 1u);
-        break;
+static int set_catalog_bit(FxZ63FeatureState *fs, uint32_t bit, int on, const FxPlatformOwner *owner) {
+    uint64_t mask = UINT64_C(1) << bit;
+    FxZ63Menu2State *m = &fs->menu2;
+    int check = owner && (fs->gate.catalog_mask & mask);
+    if (check) {
+        if (!menu2_lock(m, 200u)) return Z63_GATE_ERR_STATE;
+        if (menu2_conflicting_click_locked(m, bit, on != 0)) {
+            menu2_unlock(m);
+            return Z63_GATE_ERR_GATED;
+        }
     }
-    menu2_unlock(m);
+    if (on) { fs->gate.enabled_mask |= mask; fs->gate.next_mask |= mask; }
+    else { fs->gate.enabled_mask &= ~mask; fs->gate.next_mask &= ~mask; }
+    if (check) menu2_unlock(m);
+    return Z63_GATE_OK;
 }
 
-int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
+static int set_feature(FxPortState *s, uint32_t id_code, int on, const FxPlatformOwner *owner) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || !id_code) return Z63_GATE_ERR_INVALID;
     if (id_code == Z63_FEATURE_SAFE_FORMAT &&
@@ -435,21 +433,15 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
 #endif
     uint32_t bit = 0u;
     if (!fx_z63_gate_code_bit(id_code, &bit)) {
-        int value = fx_z63_menu2_gate(fs, id_code, &on);
+        int value = menu2_gate_for_owner(fs, id_code, &on, owner);
         if (value < 0) return value;
-        note_menu2_gate_set(fs, id_code, value);
         if (atomic_load(&fs->gate.dirty) && fx_z63_wake_gate_writer)
             fx_z63_wake_gate_writer(s);
         fx_z63_gate_publish_setting(fs, id_code, (uint32_t)value);
         return Z63_GATE_OK;
     }
-    uint64_t mask_bit = UINT64_C(1) << bit;
-    if (on) fs->gate.enabled_mask |= mask_bit;
-    else fs->gate.enabled_mask &= ~mask_bit;
-    /* Persisted slots and next-boot catalog loading read next_mask; keep it in
-     * sync for static k_catalog entries without disturbing Menu2-only rows. */
-    if (on) fs->gate.next_mask |= mask_bit;
-    else fs->gate.next_mask &= ~mask_bit;
+    int rc = set_catalog_bit(fs, bit, on, owner);
+    if (rc != Z63_GATE_OK) return rc;
     if (id_code == Z63_FEATURE_PHOTO_TOOLS && !on && fx_z63_photo_tools_sdr_revoke)
         fx_z63_photo_tools_sdr_revoke();
     if (id_code == Z63_FEATURE_NLOG_NR)
@@ -465,6 +457,10 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
     atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);
     fx_z63_gate_publish_setting(fs, id_code, on ? 1u : 0u);
     return Z63_GATE_OK;
+}
+
+int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
+    return set_feature(s, id_code, on, 0);
 }
 
 int fx_z63_gate_safe_format(FxPortState *s, int toggle) {
@@ -516,7 +512,7 @@ FxResult fx_z63_gate_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
     if (cmd == FX_Z63_GATE_SET && q->bytes == sizeof(FxZ63GateRequest)) {
         FxZ63GateRequest req; memcpy(&req, q->data, sizeof(req));
         if (req.value > 1u) return FX_ARGUMENT;
-        int rc = fx_z63_gate_set_feature(s, req.id_code, req.value != 0u);
+        int rc = set_feature(s, req.id_code, req.value != 0u, owner);
         return rc == Z63_GATE_OK ? FX_OK : (rc == Z63_GATE_ERR_GATED ? FX_INTERRUPTED : FX_ARGUMENT);
     }
     if (cmd == FX_Z63_GATE_PERSIST && q->bytes == 0u) {
