@@ -1,5 +1,6 @@
 /* camera.display.scene v1 on Z6III C2.01; core logic in core/display_scene.c. */
 #include "display_scene.h"
+#include "live_view.h"
 #include "firmware.h"
 #include "ms_addrs.h"
 #include "core/display_scene.h"
@@ -44,13 +45,6 @@ static int layer_of(uint64_t u, DsLayer *l)
 static int shooting_screen(void)
 {
     return FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN) == 1u && FW_AT(uint32_t, Z63_DS_PIPE_STATE) == 2u;
-}
-static int grid_visible(void)
-{
-    const volatile uint8_t *evf = fw_view(Z63_DS_EVF_SELECTED, 1u);
-    if (!evf) return 0;
-    const volatile uint8_t *grid = fw_view(*evf ? Z63_DS_EVF_GRID : Z63_DS_LCD_GRID, 1u);
-    return grid && *grid;
 }
 int ds_cam_layer(uint64_t unit, DsLayer *l)
 {
@@ -128,7 +122,7 @@ FxResult fx_z63_display_scene_resource(uint32_t op, FxPlatformOwner *owner, uint
     if (r == FX_OK && op == FX_RESOURCE_CALL && q->arg[2] == FX_SCENE_VIEW) {
         FxSceneView view;
         memcpy(&view, a->data, sizeof view);
-        a->value[0] = (view.flags & FX_SCENE_VIEW_LIVE) && grid_visible();
+        a->value[0] = (view.flags & FX_SCENE_VIEW_LIVE) && fx_z63_grid_visible();
     }
     if (r == FX_OK && cookie) {
         if (op == FX_RESOURCE_ATTACH) {
