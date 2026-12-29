@@ -226,6 +226,7 @@ void fxi_gyro_clip_clear(uint32_t id)
 {
     GyroClipSlot *slot = &fxi_gyro_clips[id % GYRO_CLIPS];
     slot->open_ticks = slot->stop_ticks = UINT64_MAX;
+    atomic_store_explicit(&slot->session, 0u, memory_order_relaxed);
     slot->motion_stamp = slot->motion_serial = 0;
     slot->result_rows = slot->result_read = slot->result_lost = 0;
     slot->motion_rows = slot->motion_read = slot->motion_lost = 0;
@@ -243,10 +244,14 @@ void fxi_gyro_clip_clear(uint32_t id)
     memset(slot->path, 0, sizeof(slot->path));
 }
 
-uint32_t fxi_gyro_clip_observe(uint32_t state)
+uint32_t fxi_gyro_clip_observe(FxZ63RecordingSnapshot take)
 {
-    fxi_gyro_pending_open();
-    return fxi_gyro_clip_transition(state, UINT64_MAX);
+    fxi_gyro_pending_open(take);
+    /* Two recordings can pass between callbacks. A pathless sample still
+     * belongs to its own take, even when no idle tick separated them. */
+    uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
+    if (fxi_gyro_other_session(word, take.session)) return fxi_gyro_clip_transition(0u, UINT64_MAX);
+    return take.phase == 2u ? word : fxi_gyro_clip_transition(take.phase, UINT64_MAX);
 }
 
 /* Stream lock held. A deferred create retains the original boundary tick. */
@@ -292,7 +297,7 @@ int fxi_gyro_clip_flag(uint32_t word, uint32_t flag)
 
 int fxi_gyro_clip_finished(uint32_t *id)
 {
-    uint32_t word = fxi_gyro_clip_observe(fxi_gyro_movie_state());
+    uint32_t word = fxi_gyro_clip_observe(fxi_gyro_movie_snapshot());
     *id = atomic_load_explicit(&fxi_gyro_clip_oldest, memory_order_acquire);
     uint32_t behind = clip_distance(fxi_gyro_clip_id(word), *id);
     return behind ? behind < GYRO_CLIPS : (word & GYRO_CLIP_SKIP) != 0u;

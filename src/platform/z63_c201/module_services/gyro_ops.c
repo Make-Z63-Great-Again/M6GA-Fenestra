@@ -229,7 +229,7 @@ static FxResult op_clip_samples_or_release(uint32_t command, const FxServiceRequ
         uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
         atomic_store_explicit(&fxi_gyro_clip_oldest, (id + 1u) & GYRO_CLIP_MASK,
                               memory_order_release);
-        if (id == fxi_gyro_clip_id(word)) (void)fxi_gyro_clip_observe(fxi_gyro_movie_state());
+        if (id == fxi_gyro_clip_id(word)) (void)fxi_gyro_clip_observe(fxi_gyro_movie_snapshot());
         return FX_OK;
     }
     if (command == FX_Z63_GYRO_CLIP_RESULTS || command == FX_Z63_GYRO_CLIP_MOTION) {

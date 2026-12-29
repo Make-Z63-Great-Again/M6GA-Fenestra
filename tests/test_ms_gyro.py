@@ -33,6 +33,7 @@ HARNESS = r'''
 #include "services.h"
 #include "gyro_addrs.h"
 #include "port_gyro.h"
+#include "recording_state.h"
 #include "core/power_status.h"
 static int low;
 int power_status_refuses(uint32_t kind) { assert(kind == POWER_WRITE_FILE); return low; }
@@ -46,6 +47,15 @@ extern void fx_z63_gyro_tick(void);
 extern uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj);
 extern void fx_z63_gyro_note_video_open(const char *path, int created);
 extern void fx_z63_gyro_debug_snapshot(uint32_t out[16]);
+extern void fx_z63_movie_created(const char *, uint32_t, uint64_t, uint32_t);
+extern uint32_t fxi_gyro_movie_state(void);
+extern _Atomic uint32_t recorder_word __asm__("fx_z63_recording_word");
+static char g_descriptor[32];
+static unsigned g_events;
+void fx_z63_events_publish(uint32_t kind, uint32_t session, uint32_t key, uint32_t value) {
+    (void)kind; (void)session; (void)key; (void)value;
+    ++g_events;
+}
 
 /* Host test mocks */
 static uint32_t g_movie_state = 0u;
@@ -85,7 +95,7 @@ static char g_last_path[128], g_last_from[128], g_last_to[128];
 static uint8_t g_last_written[760];
 static uint32_t g_last_written_len = 0u;
 static int g_master_on = 1, g_ready, g_gate, g_alloc_ok;
-static uint32_t g_create_word = 0x14000010u;
+static uint32_t g_create_word = 0x14000010u, g_movie_open_word = 0x94000010u;
 static int g_alloc_calls, g_short_write, g_stop_during_write;
 static uint32_t g_result_word;
 extern _Atomic uint32_t fxi_gyro_clip;
@@ -116,6 +126,10 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     }
     if (at == Z63_GYRO_SNAPSHOT_ADDR && bytes == 144u && have_history)
         return (const volatile uint8_t *)snapshot;
+    if (at == (uintptr_t)g_descriptor && bytes == sizeof(g_descriptor))
+        return (const volatile uint8_t *)g_descriptor;
+    if (at == Z63_GYRO_MOVIE_OPEN_SITE && bytes == 4u)
+        return (const volatile uint8_t *)&g_movie_open_word;
     if (at == Z63_GYRO_CREATE_SITE && bytes == 4u)
         return (const volatile uint8_t *)&g_create_word;
     if (at == Z63_GYRO_ROUTE_SITE && bytes == 4u)
@@ -192,6 +206,13 @@ static FxResult call_gyro(FxPlatformOwner *owner, uint64_t token, uint32_t cmd,
     return fx_z63_gyro_service.shared(FX_RESOURCE_CALL, owner, token, &q, a);
 }
 
+static void start_recorder(void) {
+    uint32_t id = fx_z63_recording_begin();
+    fx_z63_recording_opened(id, 1u);
+    fx_z63_recording_resolve(id, 1u, 1u, 1u);
+    assert(fx_z63_recording_phase() == FX_Z63_RECORDING_ACTIVE);
+}
+
 int main(void) {
     FxServiceReply a;
     FxPlatformOwner no_cap = {.owner = 1u, .generation = 1u, .capabilities = 0u};
@@ -231,14 +252,17 @@ int main(void) {
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_CAPABILITY);
     assert(!g_alloc_calls && !g_open_calls);
     g_create_word = g_route_word;
+    g_movie_open_word = Z63_GYRO_MOVIE_OPEN_STOCK;
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_CAPABILITY);
+    g_movie_open_word = 0x94000010u;
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_BUDGET);
     fx_z63_gyro_debug_snapshot(snap);
     assert(!snap[0] && !snap[1] && !snap[2] && !snap[3]);
     g_alloc_ok = 1; /* the raw queue fits but the history queue does not */
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 10u, 0, 0) == FX_OK);
-    g_movie_state = 2u;
+    start_recorder();
     put_sample(2, 3, 4);
-    g_movie_state = 0u;
+    fx_z63_recording_stopped();
     assert(call_gyro(&own, 10u, FX_Z63_GYRO_CLIP_TIMING, 0, 0u, &a) == FX_OK);
     assert(a.value[0] && !a.value[1] && !a.value[2] && !a.value[3]);
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_DETACH, &own, 10u, 0, 0) == FX_OK);
@@ -253,6 +277,35 @@ int main(void) {
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_DETACH, &own, 11u, 0, 0) == FX_OK);
     --own.generation;
 
+    /* The normal movie descriptor open must belong to the current recorder
+     * session and lease even if its publication was deferred by an EVR read. */
+    g_movie_state = 0u; /* The request word may stay idle for a camera button take. */
+    strcpy(g_descriptor, "A:/DCIM/153_JXCZ/DSC_0001.~OV");
+    fx_z63_recording_begin();
+    uint32_t old_ticket = recorder_word;
+    assert(fxi_gyro_stream_try());
+    fx_z63_movie_created(g_descriptor, old_ticket, 11u, 1);
+    fxi_gyro_stream_give();
+    uint32_t current_take = fx_z63_recording_begin();
+    uint32_t ticket = recorder_word;
+    fx_z63_gyro_tick(); /* delayed notification from the superseded take */
+    fx_z63_movie_created(g_descriptor, 0, 11u, 1);
+    fx_z63_movie_created(g_descriptor, 0, 11u, 0); /* special create started before this take */
+    fx_z63_movie_created(g_descriptor, old_ticket, 11u, 1);
+    fx_z63_movie_created(g_descriptor, ticket, 10u, 1);
+    fx_z63_movie_created((const char *)1, ticket, 11u, 1);
+    memset(g_descriptor, 'X', sizeof(g_descriptor));
+    memcpy(g_descriptor, "A:/DCIM/", 8u); /* valid prefix, no terminator */
+    fx_z63_movie_created(g_descriptor, ticket, 11u, 1);
+    strcpy(g_descriptor, "A:/FENESTRA/DSC_0001.MOV");
+    fx_z63_movie_created(g_descriptor, ticket, 11u, 1);
+    strcpy(g_descriptor, "A:/DCIM/../DSC_0001.MOV");
+    fx_z63_movie_created(g_descriptor, ticket, 11u, 1);
+    strcpy(g_descriptor, "A:/DCIM/153_JXCZ/DSC_0001.JPG");
+    fx_z63_movie_created(g_descriptor, ticket, 11u, 1);
+    fx_z63_gyro_debug_snapshot(snap);
+    assert(!snap[8] && !g_open_calls);
+
     /* 4. Frame-rate config validation & uncalibrated baseline check */
     FxZ63GyroRateConfig bad_cfg = {24000u, 0u, 0u, 0u, 0u, 0u};
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_RATE_CONFIG, &bad_cfg, sizeof(bad_cfg), &a) == FX_ARGUMENT);
@@ -262,14 +315,22 @@ int main(void) {
     memcpy(&cfg_q, a.data, sizeof(cfg_q));
     assert(cfg_q.base_gscale_ppb == 1000000u && cfg_q.fps_num == 0u && cfg_q.calibrated == 0u);
 
-    /* 5. Record clip 1 with unknown fps -> base gscale kept honestly */
-    g_movie_state = 1u;
+    /* 5. Camera button take, unknown fps, no PTP state changes. */
+    assert(g_movie_state == 0u && fxi_gyro_movie_state() == 1u);
     g_ticks = 0u; /* valid zero-valued file-create anchor */
     fx_z63_gyro_tick();
     assert(fxi_gyro_stream_try()); /* create during an active EVR read */
-    fx_z63_gyro_note_video_open("A:\\DCIM\\100NV\\DSC_0001.MOV", 1);
+    strcpy(g_descriptor, "A:\\DCIM\\100NV\\DSC_0001.MOV");
+    fx_z63_recording_opened(current_take, 1u);
+    fx_z63_recording_resolve(current_take, 1u, 1u, 1u);
+    assert(fx_z63_recording_phase() == FX_Z63_RECORDING_ACTIVE);
+    unsigned events = g_events;
+    fx_z63_movie_created(g_descriptor, ticket, 11u, 1); /* PREPARE -> ACTIVE */
     fxi_gyro_stream_give();
-    g_movie_state = 2u;
+    strcpy(g_descriptor, "A:\\DCIM\\100NV\\SECOND.MOV");
+    fx_z63_movie_created(g_descriptor, recorder_word, 11u, 1); /* dual writer */
+    assert(g_events == events); /* no duplicate create event */
+    assert(g_movie_state == 0u && fxi_gyro_movie_state() == 2u);
     fx_z63_gyro_tick();
     g_ticks = 24000000ULL;
     assert(fxi_gyro_stream_try());
@@ -288,8 +349,20 @@ int main(void) {
     g_ticks = 24048000ULL;
     put_sample(12, -22, 32);
     g_ticks = 24072000ULL;
-    g_movie_state = 0u;
+    assert(fx_z63_recording_stopping() == current_take);
+    assert(g_movie_state == 0u && fxi_gyro_movie_state() == 0u);
     fx_z63_gyro_tick();
+
+    g_movie_state = 2u; /* A stale request word cannot revive a draining take. */
+    assert(fxi_gyro_movie_state() == 0u);
+    fx_z63_movie_created(g_descriptor, ticket, 11u, 1);
+    fx_z63_movie_created(g_descriptor, recorder_word, 11u, 1);
+    fx_z63_gyro_debug_snapshot(snap);
+    assert(snap[8] == 1u);
+    fx_z63_recording_finish(current_take);
+    assert(fxi_gyro_movie_state() == 0u); /* IDLE cannot revive the stale 2 */
+    put_sample(55, 55, 55);
+    g_movie_state = 0u;
 
     /* Record clip 2 with 24000/1001 fps and 60000/1001 reference */
     FxZ63GyroRateConfig rate24 = {24000u, 1001u, 1000000u, 60000u, 1001u, 1u};
@@ -407,12 +480,12 @@ int main(void) {
     /* 8. Scale check: 120/1 vs 60/1 -> 2000000 ppb */
     FxZ63GyroRateConfig rate120 = {120u, 1u, 1000000u, 60u, 1u, 1u};
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_RATE_CONFIG, &rate120, sizeof(rate120), &a) == FX_OK);
-    g_movie_state = 2u;
+    start_recorder();
     g_ticks = 60000000ULL;
     put_sample(1, 2, 3);
     g_ticks = 60024000ULL;
     put_sample(4, 5, 6);
-    g_movie_state = 0u;
+    fx_z63_recording_stopped();
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_GET, 0, 0u, &a) == FX_OK);
     assert(a.value[0] == 1u && a.value[2] == 2000000u);
     FxZ63GyroClip c3;
@@ -426,9 +499,9 @@ int main(void) {
     /* No frame rate for this clip: report the base, never a reference calibration. */
     FxZ63GyroRateConfig no_rate = {0u, 0u, 1000000u, 60u, 1u, 1u};
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_RATE_CONFIG, &no_rate, sizeof(no_rate), &a) == FX_OK);
-    g_movie_state = 2u;
+    start_recorder();
     put_sample(1, 2, 3);
-    g_movie_state = 0u;
+    fx_z63_recording_stopped();
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_META, 0, 0u, &a) == FX_OK);
     memcpy(&m2, a.data, sizeof(m2));
     assert(a.bytes == sizeof(m2) && m2.gscale_ppb == 1000000u);
@@ -441,9 +514,11 @@ int main(void) {
     for (unsigned named = 0; named < 2; ++named) {
         g_movie_state = 1u;
         if (named) fx_z63_gyro_note_video_open("A:/DCIM/FIRST.MOV", 1);
+        else start_recorder();
         g_movie_state = 2u;
         ++g_ticks;
         put_sample(3, 4, 5);
+        if (!named) fx_z63_recording_stopped();
         g_movie_state = 1u;
         ++g_ticks;
         uint64_t switch_ticks = g_ticks;
@@ -468,17 +543,102 @@ int main(void) {
         }
     }
 
+    /* A rejected take can own a name before its first sample. A new take
+     * may begin without an intervening tick, even while EVR owns the lock. */
+    for (unsigned named = 0; named < 2; ++named) {
+        uint32_t canceled = fx_z63_recording_begin();
+        strcpy(g_descriptor, "A:/DCIM/153_JXCZ/OLD_0001.~OV");
+        fx_z63_movie_created(g_descriptor, recorder_word, 11u, 1);
+        assert(fx_z63_recording_aborting() == canceled);
+        fx_z63_recording_finish(canceled);
+        uint32_t next = fx_z63_recording_begin();
+        if (named) {
+            strcpy(g_descriptor, "A:/DCIM/153_JXCZ/DSC_3830.~OV");
+            assert(fxi_gyro_stream_try());
+            fx_z63_movie_created(g_descriptor, recorder_word, 11u, 1);
+            fxi_gyro_stream_give();
+        }
+        fx_z63_recording_opened(next, 1u);
+        fx_z63_recording_resolve(next, 1u, 1u, 1u);
+        ++g_ticks;
+        put_sample(6, 7, 8);
+        fx_z63_recording_stopped();
+        for (unsigned second = 0; second < 2; ++second) {
+            assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_GET, 0, 0u, &a) == FX_OK);
+            memcpy(&c3, a.data, sizeof(c3));
+            assert(a.value[0] && c3.samples == second);
+            assert(!strcmp(c3.path, second ? (named ? g_descriptor : "") : "A:/DCIM/153_JXCZ/OLD_0001.~OV"));
+            mr4.id = c3.id;
+            assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RELEASE, &mr4, sizeof(mr4), &a) == FX_OK);
+        }
+    }
+
+    /* No tick between two active takes. Check a missing first path, a
+     * missing second path, and a sample arriving before the second path. */
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        start_recorder();
+        strcpy(g_descriptor, "A:/DCIM/153_JXCZ/DSC_3829.MOV");
+        if (mode != 0u) fx_z63_movie_created(g_descriptor, recorder_word, 11u, 1);
+        uint64_t first = ++g_ticks;
+        put_sample(1, 2, 3);
+        fx_z63_recording_stopped();
+        start_recorder();
+        uint64_t second = ++g_ticks;
+        if (mode == 2u) put_sample(4, 5, 6);
+        strcpy(g_descriptor, "A:/DCIM/153_JXCZ/DSC_3830.MOV");
+        if (mode != 1u) fx_z63_movie_created(g_descriptor, recorder_word, 11u, 1);
+        if (mode == 2u) ++g_ticks;
+        put_sample(7, 8, 9);
+        fx_z63_recording_stopped();
+        g_movie_state = 2u;
+        ++g_ticks;
+        put_sample(10, 11, 12); /* stale PTP state after a stop without a tick */
+        assert(fxi_gyro_movie_state() == 0u);
+        g_movie_state = 0u;
+        for (unsigned i = 0; i < 2; ++i) {
+            assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_GET, 0, 0u, &a) == FX_OK);
+            memcpy(&c3, a.data, sizeof(c3));
+            assert(a.value[0] && c3.samples == 1u + (i && mode == 2u));
+            assert(c3.start_ticks == (i ? second : first));
+            const char *name = i ? g_descriptor : "A:/DCIM/153_JXCZ/DSC_3829.MOV";
+            assert(!strcmp(c3.path, mode == i ? "" : name));
+            mr4.id = c3.id;
+            assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RELEASE, &mr4, sizeof(mr4), &a) == FX_OK);
+        }
+    }
+
+    /* A verified name queued under EVR contention can still be consumed
+     * before closing the same slot during drain or immediately after IDLE. */
+    for (unsigned idle = 0; idle < 2; ++idle) {
+        start_recorder();
+        ++g_ticks;
+        put_sample(4, 5, 6);
+        ++g_ticks;
+        assert(fxi_gyro_stream_try());
+        fx_z63_movie_created(g_descriptor, recorder_word, 11u, 1);
+        fxi_gyro_stream_give();
+        uint32_t draining = fx_z63_recording_stopping();
+        if (idle) fx_z63_recording_finish(draining);
+        fx_z63_gyro_tick();
+        if (!idle) fx_z63_recording_finish(draining);
+        assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_GET, 0, 0u, &a) == FX_OK);
+        memcpy(&c3, a.data, sizeof(c3));
+        assert(a.value[0] && c3.samples == 1u && !strcmp(c3.path, g_descriptor));
+        mr4.id = c3.id;
+        assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RELEASE, &mr4, sizeof(mr4), &a) == FX_OK);
+    }
+
     /* Saturate the motion cursor first, with two packets per EVR sample.
      * Exercise wrap, multi-packet overflow, legacy reads and release without drain. */
     have_history = 1;
-    g_movie_state = 2u;
+    start_recorder();
     for (unsigned i = 0; i < 2050; ++i) {
         if (i) next_packet(i * 2u - 1u);
         next_packet(i * 2u);
         g_ticks += 384000;
         put_sample(0, 0, 0);
     }
-    g_movie_state = 0u;
+    fx_z63_recording_stopped();
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_TIMING, 0, 0u, &a) == FX_OK);
     assert(a.value[2] == 4095u && a.value[3] == 4u);
     memcpy(&timing, a.data, sizeof(timing));
@@ -495,7 +655,7 @@ int main(void) {
     assert(a.value[0] == 8u && a.bytes == 192u);
     req5.max_samples = 0;
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_RELEASE, &req5, sizeof(req5), &a) == FX_OK);
-    g_movie_state = 2u;
+    start_recorder();
     ++g_ticks;
     history.next = 8; /* invalid publication index: retain only the matching unclocked snapshot */
     put_sample(0, 0, 0);
@@ -517,7 +677,7 @@ int main(void) {
     change_snapshot = 1;
     put_sample(0, 0, 0);
     change_snapshot = 0;
-    g_movie_state = 0u;
+    fx_z63_recording_stopped();
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_TIMING, 0, 0u, &a) == FX_OK);
     assert(a.value[2] == 5u && !a.value[3]);
     memcpy(&timing, a.data, sizeof(timing));
@@ -540,7 +700,7 @@ int main(void) {
     have_history = 0;
 
     /* 9. Ring saturation & drop counter (host cap = 4096, usable = 4095) */
-    g_movie_state = 2u;
+    start_recorder();
     for (uint32_t i = 0u; i < 4100u; ++i) {
         g_ticks = 70000000ULL + i * 24000ULL;
         put_sample((int16_t)i, 0, 0);
@@ -554,7 +714,7 @@ int main(void) {
     FxZ63GyroReadRequest rr = {48u, 0u};
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_SAMPLE_READ, &rr, sizeof(rr), &a) == FX_OK);
     assert(a.value[0] == 48u && a.bytes == 48u * sizeof(FxZ63GyroSampleWire));
-    g_movie_state = 0u;
+    fx_z63_recording_stopped();
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_DONE, 0, 0u, &a) == FX_OK);
 
     /* Each format uses its own setting pair. No injected fps or scale. */
@@ -570,11 +730,11 @@ int main(void) {
         g_rec_file_type = i % 6u + 1u;
         g_rate_key = rate_keys[i % 6u]; g_size_key = size_keys[i % 6u];
         g_rate = i;
-        g_movie_state = 2u;
+        start_recorder();
         put_sample(1, 2, 3);
         if (i == 0u) fxi_gyro_missed_sample((c1.id << 3) | 3u); /* stale producer */
         g_rate = 99u;
-        g_movie_state = 0u;
+        fx_z63_recording_stopped();
         assert(call_gyro(&own, 11u, FX_Z63_GYRO_CLIP_META, 0, 0u, &a) == FX_OK);
         memcpy(&m2, a.data, sizeof(m2));
         assert(!m2.dropped && m2.rec_file_type == g_rec_file_type && m2.rec_size == g_rec_size);
@@ -705,7 +865,7 @@ int main(void) {
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 14u, 0, 0) == FX_OK);
     assert(g_alloc_calls == 5);
     for (unsigned pass = 0; pass < 2; ++pass) {
-        g_movie_state = 2;
+        start_recorder();
         ++g_ticks;
         put_sample(2, 3, 4);
         uint32_t word = fxi_gyro_clip;
@@ -719,7 +879,7 @@ int main(void) {
             output[0] = (uint8_t)(pass * 100u + i);
             fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word, 14u);
         }
-        g_movie_state = 0;
+        fx_z63_recording_stopped();
         ++g_ticks;
         assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_TIMING, 0, 0u, &a) == FX_OK);
         assert(a.value[1] == 2u && (a.value[2] >> 32) == (pass ? 2u : 1023u));
@@ -807,7 +967,7 @@ class GyroModuleServiceTests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("FENESTRA_Z63_ORIGINAL"), "requires local C2.01 image")
     def test_c201_result_calls_and_eis_conditions(self) -> None:
-        """Verify the three call sites, BL destinations and unsigned EIS field loads."""
+        """Verify ordinary open, the result BLs and unsigned EIS field loads."""
         data = Path(os.environ["FENESTRA_Z63_ORIGINAL"]).read_bytes()
         routes = json.loads((ROOT / "targets/z63-c201-module-services.json").read_text())["routes"]
         header = GYRO_ADDRS_H.read_text(encoding="utf-8")
@@ -815,7 +975,8 @@ class GyroModuleServiceTests(unittest.TestCase):
         def word(address):
             return struct.unpack_from("<I", data, address - 0x40160000)[0]
 
-        for name, target in (("mix", 0x41053B88), ("eis0", 0x41143B8C), ("eis1", 0x41143B8C)):
+        for name, target in (("movie_open", 0x402E3674), ("mix", 0x41053B88),
+                             ("eis0", 0x41143B8C), ("eis1", 0x41143B8C)):
             route, = [r for r in routes if r.get("symbol") == f"fx_z63_gyro_{name}_gate"]
             self.assertIs(route["link"], True)
             site = int(route["site"], 0)
@@ -894,7 +1055,7 @@ class GyroModuleServiceTests(unittest.TestCase):
                 self.assertNotIn('__udivti3', syms_c.stdout)
                 syms_s = subprocess.run([str(nm), str(obj_s)], capture_output=True, text=True)
                 self.assertEqual(syms_s.returncode, 0)
-                for name in ('evr', 'create', 'mix', 'eis0', 'eis1'):
+                for name in ('evr', 'create', 'movie_open', 'mix', 'eis0', 'eis1'):
                     self.assertIn(f'fx_z63_gyro_{name}_gate', syms_s.stdout)
 
     def test_host_behavior_ring_clips_scale_fps(self) -> None:
@@ -907,6 +1068,7 @@ class GyroModuleServiceTests(unittest.TestCase):
             exe = Path(tmp) / ('harness.exe' if os.name == 'nt' else 'harness')
             cmd = [
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
+                '-DFX_Z63_SERVICE_COUNT=1', str(MS / 'recording_state.c'),
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 f'-I{ROOT / "include"}', f'-I{MS}', f'-I{MS / "port_abi"}',
                 str(src), str(GYRO_C), str(GYRO_HOOKS_C), str(GYRO_OPS_C), str(ROOT / 'src/memory.c'),

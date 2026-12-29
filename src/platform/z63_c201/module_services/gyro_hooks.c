@@ -1,6 +1,5 @@
 /* camera.motion.gyro v1 firmware wrappers, EVR/video hooks, init and tick. */
 #include "gyro_internal.h"
-#include "recording_state.h"
 #include "gyro_ratio.h"
 #include "gyro_motion.h"
 #include "../../common/port_media.h"
@@ -52,11 +51,6 @@ uint32_t fxi_gyro_card_rename(const char *from, const char *to)
 extern void *fx_port_allocate(uint32_t bytes);
 static void *stock_pool_alloc(uint32_t bytes) { return fx_port_allocate(bytes); }
 #else
-static uint32_t host_movie_state_fallback(void)
-{
-    const volatile uint8_t *p = fw_view(Z63_GYRO_MOVIE_STATE_ADDR, 4u);
-    return p ? *(const volatile uint32_t *)(const volatile void *)p : 0u;
-}
 __attribute__((weak)) void *fx_test_gyro_alloc(uint32_t bytes)
 {
     static FxZ63GyroSample raw[FX_Z63_GYRO_RING_CAP];
@@ -105,19 +99,40 @@ static uint32_t read_u32_safe(uint64_t addr)
 #endif
 }
 
-uint32_t fxi_gyro_movie_state(void)
+/* Only a successful, untracked movie create may enable the legacy request
+ * word. A stale PTP value cannot revive a completed recorder session. */
+static _Atomic uint64_t legacy_lease;
+
+static FxZ63RecordingSnapshot movie_snapshot(uint64_t untracked_open)
 {
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
-    return FW_AT(uint32_t, Z63_GYRO_MOVIE_STATE_ADDR);
+#if FX_Z63_SERVICE_COUNT
+    FxZ63RecordingSnapshot take = fx_z63_recording_snapshot();
+    uint64_t legacy = atomic_load_explicit(&legacy_lease, memory_order_acquire);
+    if (take.session) {
+        if (legacy) atomic_store_explicit(&legacy_lease, 0u, memory_order_release);
+        if (take.phase == FX_Z63_RECORDING_FINISHING) take.phase = 0u;
+        return take;
+    }
+    if (!untracked_open && (!legacy || legacy != atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire)))
+        return take;
 #else
-    return host_movie_state_fallback();
+    (void)untracked_open;
 #endif
+    uint32_t state = read_u32_safe(Z63_GYRO_MOVIE_STATE_ADDR);
+    if (state != 1u && state != 2u) state = 0u;
+    if (!state || untracked_open)
+        atomic_store_explicit(&legacy_lease, state ? untracked_open : 0u, memory_order_release);
+    return (FxZ63RecordingSnapshot){0u, state};
 }
+
+FxZ63RecordingSnapshot fxi_gyro_movie_snapshot(void) { return movie_snapshot(0u); }
+uint32_t fxi_gyro_movie_state(void) { return fxi_gyro_movie_snapshot().phase; }
 
 int fxi_gyro_routes_ready(void)
 {
     return fw_route(Z63_GYRO_ROUTE_SITE, Z63_GYRO_ROUTE_STOCK) == FW_ROUTE_READY &&
-           fw_route(Z63_GYRO_CREATE_SITE, Z63_GYRO_CREATE_STOCK) == FW_ROUTE_READY;
+           fw_route(Z63_GYRO_CREATE_SITE, Z63_GYRO_CREATE_STOCK) == FW_ROUTE_READY &&
+           fw_route(Z63_GYRO_MOVIE_OPEN_SITE, Z63_GYRO_MOVIE_OPEN_STOCK) == FW_ROUTE_READY;
 }
 
 /* --- Public Port hooks called by gyro_gates.S and services.c --- */
@@ -157,9 +172,9 @@ static void capture_format(GyroClipSlot *slot)
 
 static void capture_sample(uint64_t evr_obj, uint32_t mode)
 {
-    uint32_t state = fxi_gyro_movie_state();
-    uint32_t clip = fxi_gyro_clip_observe(state);
-    if (state != 2u) return;
+    const FxZ63RecordingSnapshot take = fxi_gyro_movie_snapshot();
+    uint32_t clip = fxi_gyro_clip_observe(take);
+    if (take.phase != 2u) return;
     if (clip & GYRO_CLIP_SKIP) {
         atomic_fetch_add_explicit(&fxi_gyro.ring.dropped, 1u, memory_order_relaxed);
         return;
@@ -192,6 +207,7 @@ static void capture_sample(uint64_t evr_obj, uint32_t mode)
     if (fxi_gyro.ring.motion) capture_motion(slot, &sample, evr_obj, mode);
     atomic_store_explicit(&slot->last_ticks, sample.ticks, memory_order_release);
     if (!(clip & GYRO_CLIP_HAS_SAMPLES)) {
+        atomic_store_explicit(&slot->session, take.session, memory_order_relaxed);
         slot->base_ppb = atomic_load_explicit(&fxi_gyro_base_gscale_ppb, memory_order_relaxed);
         slot->ref_num = atomic_load_explicit(&fxi_gyro_ref_fps_num, memory_order_relaxed);
         slot->ref_den = atomic_load_explicit(&fxi_gyro_ref_fps_den, memory_order_relaxed);
@@ -227,7 +243,9 @@ uint64_t fx_z63_gyro_evr_mode_hook(uint64_t evr_obj, uint32_t mode)
         fxi_gyro_stream_give();
     } else {
         uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
-        if (stream_active() && fxi_gyro_movie_state() == 2u) fxi_gyro_missed_sample(word);
+        const FxZ63RecordingSnapshot take = fxi_gyro_movie_snapshot();
+        if (stream_active() && take.phase == 2u && !fxi_gyro_other_session(word, take.session))
+            fxi_gyro_missed_sample(word);
     }
     return Z63_GYRO_ROUTE_RESUME;
 }
@@ -237,15 +255,16 @@ uint64_t fx_z63_gyro_evr_mode_hook(uint64_t evr_obj, uint32_t mode)
  * state transition. A delayed callback cannot be applied to another clip. */
 static struct {
     _Atomic uint32_t state; /* 0 empty, 1 exclusively owned, 2 ready */
-    uint32_t clip, advance;
+    uint32_t clip, advance, session;
     uint64_t ticks, lease;
     char path[FX_Z63_GYRO_VIDEO_PATH_BYTES];
 } pending;
 
-static void remember_open(uint32_t clip, const char *path, uint64_t ticks)
+static void remember_open(uint32_t clip, const char *path, uint64_t ticks, uint32_t session)
 {
     if (clip & (GYRO_CLIP_SKIP | GYRO_CLIP_HAS_PATH)) return;
     GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(clip) % GYRO_CLIPS];
+    atomic_store_explicit(&slot->session, session, memory_order_relaxed);
     slot->open_ticks = ticks;
     atomic_fetch_add_explicit(&fxi_gyro_video_path_seq, 1u, memory_order_acq_rel);
     uint32_t i;
@@ -257,38 +276,50 @@ static void remember_open(uint32_t clip, const char *path, uint64_t ticks)
     atomic_fetch_add_explicit(&fxi_gyro.path_captured, 1u, memory_order_relaxed);
 }
 
-static void apply_open(uint32_t target, uint32_t advance, const char *path, uint64_t ticks)
+static void apply_open(uint32_t target, uint32_t advance, const char *path, uint64_t ticks, uint32_t session)
 {
     uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
     if (advance && ((fxi_gyro_clip_id(word) + 1u) & GYRO_CLIP_MASK) == target)
-        word = fxi_gyro_clip_transition(1u, ticks);
-    if (fxi_gyro_clip_id(word) == target) remember_open(word, path, ticks);
+        word = fxi_gyro_clip_transition(0u, ticks);
+    if (fxi_gyro_clip_id(word) == target && !fxi_gyro_other_session(word, session))
+        remember_open(word, path, ticks, session);
 }
 
-void fxi_gyro_pending_open(void)
+static int current_lease(uint64_t lease)
+{
+    return lease && lease == atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire);
+}
+
+void fxi_gyro_pending_open(FxZ63RecordingSnapshot take)
 {
     if (atomic_load_explicit(&pending.state, memory_order_acquire) != 2u) return;
-    if (pending.lease == atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire))
-        apply_open(pending.clip, pending.advance, pending.path, pending.ticks);
+    uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
+    /* A name validated during recording can arrive at drain. It may only
+     * complete the same, still-open sample slot, never advance or reopen it. */
+    int live = take.phase && take.session == pending.session;
+    int tail = !take.phase && (!take.session || take.session == pending.session) &&
+        !pending.advance && pending.clip == fxi_gyro_clip_id(word) && (word & GYRO_CLIP_HAS_SAMPLES) &&
+        !fxi_gyro_other_session(word, pending.session);
+    if ((live || tail) && current_lease(pending.lease))
+        apply_open(pending.clip, pending.advance, pending.path, pending.ticks, pending.session);
     atomic_store_explicit(&pending.state, 0u, memory_order_release);
 }
 
-void fx_z63_gyro_note_video_open(const char *path, int created)
+static void note_open(const char *path, uint64_t lease, uint32_t session)
 {
-    if (!created || !path || !stream_active() || !fxi_gyro_movie_name(path)) return;
-    uint64_t lease = atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire);
-    uint32_t state = fxi_gyro_movie_state();
-    if (state != 1u && state != 2u) return;
+    if (!path || !stream_active() || !current_lease(lease) || !fxi_gyro_movie_name(path)) return;
+    FxZ63RecordingSnapshot take = movie_snapshot(session ? 0u : lease);
+    if (!take.phase || take.session != session) return;
     uint64_t ticks = fw_ticks();
     uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
-    /* In the preparing state this event can be the only visible boundary.
-     * Preserve it even if the *previous* clip already has a filename. */
-    uint32_t advance = state == 1u && (word & (GYRO_CLIP_HAS_SAMPLES | GYRO_CLIP_SKIP));
+    uint32_t advance = fxi_gyro_other_session(word, session) ||
+        (take.phase == 1u && (word & (GYRO_CLIP_HAS_SAMPLES | GYRO_CLIP_SKIP)));
     uint32_t target = (fxi_gyro_clip_id(word) + advance) & GYRO_CLIP_MASK;
     if (fxi_gyro_stream_try()) {
-        if (stream_active() && lease == atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire)) {
-            fxi_gyro_pending_open();
-            apply_open(target, advance, path, ticks);
+        take = fxi_gyro_movie_snapshot();
+        if (stream_active() && current_lease(lease) && take.phase && take.session == session) {
+            fxi_gyro_pending_open(take);
+            apply_open(target, advance, path, ticks, session);
         }
         fxi_gyro_stream_give();
         return;
@@ -298,6 +329,7 @@ void fx_z63_gyro_note_video_open(const char *path, int created)
         !atomic_compare_exchange_strong_explicit(&pending.state, &empty, 1u,
             memory_order_acquire, memory_order_relaxed)) return;
     pending.lease = lease;
+    pending.session = session;
     pending.clip = target;
     pending.advance = advance;
     pending.ticks = ticks;
@@ -307,11 +339,38 @@ void fx_z63_gyro_note_video_open(const char *path, int created)
     atomic_store_explicit(&pending.state, 2u, memory_order_release);
 }
 
-#if FX_Z63_SERVICE_COUNT
-void fx_z63_movie_created(const char *path, uint32_t ticket)
+void fx_z63_gyro_note_video_open(const char *path, int created)
 {
-    if (ticket && path && fxi_gyro_movie_name(path)) fx_z63_recording_created(ticket);
-    fx_z63_gyro_note_video_open(path, 1);
+    if (created) note_open(path, atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire), 0u);
+}
+
+#if FX_Z63_SERVICE_COUNT
+/* The ordinary descriptor stores up to 32 bytes. Never let a missing
+ * terminator or a non-movie open turn into a sidecar path. */
+static int movie_descriptor(const char *path)
+{
+    if (!fw_view((uintptr_t)path, 32u)) return 0;
+    if ((path[0] != 'A' && path[0] != 'B') || path[1] != ':' ||
+        (path[2] != '\\' && path[2] != '/') || memcmp(path + 3, "DCIM", 4u) || path[7] != path[2])
+        return 0;
+    for (uint32_t i = 8u; i < 32u; ++i) {
+        if (!path[i]) return i >= 12u;
+        if (path[i] == ':' || (path[i] == '.' && path[i - 1u] == '.')) return 0;
+    }
+    return 0;
+}
+
+void fx_z63_movie_created(const char *path, uint32_t ticket, uint64_t lease, uint32_t ordinary)
+{
+    uint32_t session = fx_z63_recording_open_session(ticket);
+    if (ordinary) {
+        if (!session || !current_lease(lease) || !path || !movie_descriptor(path)) return;
+    } else if (ticket && path && fxi_gyro_movie_name(path)) {
+        /* The original create event still belongs to the special thunk.
+         * The additional gyro observer must not publish it a second time. */
+        fx_z63_recording_created(ticket);
+    }
+    if (!ticket || session) note_open(path, lease, session);
 }
 #endif
 
@@ -353,6 +412,7 @@ void fx_z63_gyro_mark_app_ready(void)
 void fx_z63_gyro_set_enabled(int on)
 {
     if (on) {
+        atomic_store_explicit(&legacy_lease, 0u, memory_order_release);
         if (!atomic_load_explicit(&fxi_gyro.app_ready, memory_order_acquire)) return;
         /* Retain successful allocations for the life of the Port. A small
          * pool must still be able to provide the R4 stream on its own. */
@@ -465,8 +525,9 @@ void fx_z63_gyro_tick(void)
         fxi_gyro_give();
         return;
     }
-    uint32_t state = fxi_gyro_movie_state();
-    (void)fxi_gyro_clip_observe(state);
+    const FxZ63RecordingSnapshot take = fxi_gyro_movie_snapshot();
+    uint32_t state = take.phase;
+    (void)fxi_gyro_clip_observe(take);
     uint32_t live = (state == 1u || state == 2u) ? 1u : 0u;
     atomic_store_explicit(&fxi_gyro.recording, live, memory_order_release);
     uint32_t prev_live = atomic_exchange_explicit(&fxi_gyro.last_live, live, memory_order_acq_rel);

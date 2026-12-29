@@ -30,6 +30,8 @@ static inline uint32_t fx_z63_recording_preset_session(void)
 uint32_t fx_z63_recording_begin(void);
 void fx_z63_recording_opened(uint32_t session, uint32_t writer);
 void fx_z63_recording_created(uint32_t ticket);
+/* Only PREPARE and ACTIVE tickets can supply an open to their own take. */
+uint32_t fx_z63_recording_open_session(uint32_t ticket);
 void fx_z63_recording_resolve(uint32_t session, uint32_t normal, uint32_t dispatched, uint32_t writers);
 void fx_z63_recording_task_reply(uint32_t normal, uint32_t dispatched, uint32_t writers);
 /* Carry the returned ticket across the stock call, even when it is zero. */

@@ -36,6 +36,13 @@
 #define Z63_GYRO_EIS1_STOCK        GYRO_U32(0x97ffb758)
 #define Z63_GYRO_EIS_FN            GYRO_U64(0x41143b8c)
 
+/* Ordinary movie descriptor open: BL to the existing stock card open.
+ * Both H.26x and ProRes/RAW reach this call with create flags and archive mode. */
+#define Z63_GYRO_MOVIE_OPEN_SITE    GYRO_U64(0x408b1e30)
+#define Z63_GYRO_MOVIE_OPEN_STOCK   GYRO_U32(0x97e8c611)
+#define Z63_GYRO_MOVIE_FLAGS        GYRO_U32(0x101)
+#define Z63_GYRO_MOVIE_ATTR         GYRO_U32(0x20)
+
 /* --- exFAT create thunk for movie path capture (mov w3, #1) --- */
 #define Z63_GYRO_CREATE_SITE        GYRO_U64(0x40905de0)
 #define Z63_GYRO_CREATE_STOCK       GYRO_U32(0x52800023)

@@ -56,10 +56,69 @@ fx_z63_gyro_evr_gate:
 1:  PIE_JUMP Z63_GYRO_ROUTE_RESUME
 .size fx_z63_gyro_evr_gate, .-fx_z63_gyro_evr_gate
 
-/* Route gate for stock Z63_GYRO_CREATE_SITE (0x40905de0: mov w3, #1).
- * Calls the stock exFAT open core with w3=1; when armed and the call succeeds
- * (non-negative packed handle), forwards the created path to
- * fx_z63_gyro_note_video_open(path, 1) without altering the return value. */
+/* Keep the path, return address, lease and recorder ticket across the stock
+ * wait. The stock opener has one integer return and may overwrite all scratch
+ * registers. Only a non-negative packed handle authorizes an observation. */
+.macro GYRO_FILE_OPEN target, ordinary
+    stp x0, x30, [sp, #-32]!
+#if FX_Z63_SERVICE_COUNT
+    adrp x16, fxi_gyro_lease
+    add x16, x16, :lo12:fxi_gyro_lease
+    ldar x17, [x16]
+    str x17, [sp, #16]
+    adrp x16, fx_z63_recording_word
+    add x16, x16, :lo12:fx_z63_recording_word
+    ldar w17, [x16]
+    str w17, [sp, #24]
+#endif
+    ldr x16, 8f
+    blr x16
+    tbnz w0, #31, 7f
+    ldr x16, [sp]
+    str x0, [sp]
+    mov x0, x16
+#if FX_Z63_SERVICE_COUNT
+    ldr w1, [sp, #24]
+    ldr x2, [sp, #16]
+    mov w3, #\ordinary
+    bl fx_z63_movie_created
+#else
+    mov w1, #1
+    bl fx_z63_gyro_note_video_open
+#endif
+    ldr x0, [sp]
+7:  ldr x30, [sp, #8]
+    add sp, sp, #32
+    ret
+    .balign 8
+8:  .quad \target
+.endm
+
+/* The descriptor path goes through normal open, not the special create
+ * thunk. Unrelated opens and the disabled case tail-call stock directly. */
+.p2align 2
+.global fx_z63_gyro_movie_open_gate
+.type fx_z63_gyro_movie_open_gate,%function
+fx_z63_gyro_movie_open_gate:
+    cmp w1, #Z63_GYRO_MOVIE_FLAGS
+    b.ne 1f
+    cmp w2, #Z63_GYRO_MOVIE_ATTR
+    b.ne 1f
+    adrp x16, fx_z63_gyro_hook_armed
+    add x16, x16, :lo12:fx_z63_gyro_hook_armed
+    ldar w17, [x16]
+    cbz w17, 1f
+#if FX_Z63_SERVICE_COUNT
+    adrp x16, fx_z63_recording_word
+    add x16, x16, :lo12:fx_z63_recording_word
+    ldar w17, [x16]
+    cbz w17, 1f
+#endif
+    GYRO_FILE_OPEN Z63_GYRO_CARD_OPEN_FN, 1
+1:  PIE_JUMP Z63_GYRO_CARD_OPEN_FN
+.size fx_z63_gyro_movie_open_gate, .-fx_z63_gyro_movie_open_gate
+
+/* Special exFAT create thunk: preserve the displaced mov w3, #1. */
 .p2align 2
 .global fx_z63_gyro_create_gate
 .type fx_z63_gyro_create_gate,%function
@@ -82,35 +141,7 @@ fx_z63_gyro_create_gate:
 3:
 #endif
     PIE_JUMP Z63_GYRO_OPEN_CORE_RESUME
-1:  sub sp, sp, #32
-    stp x0, x19, [sp, #0]
-    str x30, [sp, #16]
-#if FX_Z63_SERVICE_COUNT
-    adrp x16, fx_z63_recording_word
-    add x16, x16, :lo12:fx_z63_recording_word
-    ldar w17, [x16]
-    str w17, [sp, #24]
-#endif
-    ldr x16, .Lopen_core
-    blr x16
-    mov x19, x0
-    tbnz w0, #31, 2f
-    ldr x0, [sp, #0]
-#if FX_Z63_SERVICE_COUNT
-    ldr w1, [sp, #24]
-    bl fx_z63_movie_created
-#else
-    mov w1, #1
-    bl fx_z63_gyro_note_video_open
-#endif
-2:  mov x0, x19
-    ldr x19, [sp, #8]
-    ldr x30, [sp, #16]
-    add sp, sp, #32
-    ret
-    .balign 8
-.Lopen_core:
-    .quad Z63_GYRO_OPEN_CORE_RESUME
+1:  GYRO_FILE_OPEN Z63_GYRO_OPEN_CORE_RESUME, 0
 .size fx_z63_gyro_create_gate, .-fx_z63_gyro_create_gate
 
 /* Each entry replaces a stock BL. When disabled, tail-call its exact target.

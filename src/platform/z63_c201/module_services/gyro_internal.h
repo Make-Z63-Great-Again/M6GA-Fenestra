@@ -3,6 +3,7 @@
 #define FX_Z63_GYRO_INTERNAL_H
 
 #include "services.h"
+#include "recording_state.h"
 #include "firmware.h"
 #include "video_color_ready.h"
 #include "gyro_addrs.h"
@@ -51,7 +52,7 @@ typedef struct {
     uint64_t motion_stamp;
     uint32_t motion_rows, motion_read, motion_lost, motion_serial;
     uint32_t result_rows, result_read, result_lost;
-    _Atomic uint32_t tick_hz, samples, dropped;
+    _Atomic uint32_t tick_hz, samples, dropped, session;
     _Atomic uint32_t fps_num, fps_den, fps_source;
     _Atomic uint32_t rec_size, rec_file_type;
     uint32_t base_ppb, ref_num, ref_den, calibrated;
@@ -132,7 +133,13 @@ __attribute__((visibility("hidden"))) int fxi_gyro_take(void);
 __attribute__((visibility("hidden"))) void fxi_gyro_give(void);
 __attribute__((visibility("hidden"))) uint32_t fxi_gyro_clip_id(uint32_t word);
 __attribute__((visibility("hidden"))) void fxi_gyro_clip_clear(uint32_t id);
-__attribute__((visibility("hidden"))) uint32_t fxi_gyro_clip_observe(uint32_t state);
+__attribute__((visibility("hidden"))) uint32_t fxi_gyro_clip_observe(FxZ63RecordingSnapshot take);
+static inline int fxi_gyro_other_session(uint32_t word, uint32_t session)
+{
+    if (!(word & (GYRO_CLIP_HAS_PATH | GYRO_CLIP_HAS_SAMPLES))) return 0;
+    const GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(word) % GYRO_CLIPS];
+    return atomic_load_explicit(&slot->session, memory_order_relaxed) != session;
+}
 __attribute__((visibility("hidden"))) int fxi_gyro_clip_flag(uint32_t word, uint32_t flag);
 __attribute__((visibility("hidden"))) int fxi_gyro_clip_finished(uint32_t *id);
 __attribute__((visibility("hidden"))) void fxi_gyro_clips_reset(void);
@@ -145,9 +152,10 @@ __attribute__((visibility("hidden"))) void fxi_gyro_clear_video_path(void);
 __attribute__((visibility("hidden"))) void fxi_gyro_copy_video_path(char out[FX_Z63_GYRO_VIDEO_PATH_BYTES], uint32_t *seq_out);
 
 __attribute__((visibility("hidden"))) uint32_t fxi_gyro_clip_transition(uint32_t state, uint64_t ticks);
-__attribute__((visibility("hidden"))) void fxi_gyro_pending_open(void);
+__attribute__((visibility("hidden"))) void fxi_gyro_pending_open(FxZ63RecordingSnapshot take);
 
 /* Platform wrappers in gyro_hooks.c used by gyro_ops.c. */
+__attribute__((visibility("hidden"))) FxZ63RecordingSnapshot fxi_gyro_movie_snapshot(void);
 __attribute__((visibility("hidden"))) uint32_t fxi_gyro_movie_state(void);
 __attribute__((visibility("hidden"))) void fxi_gyro_missed_sample(uint32_t word);
 __attribute__((visibility("hidden"))) void fxi_gyro_missed_result(uint32_t word);

@@ -1846,6 +1846,12 @@
       "before": "0x97ffb758",
       "link": true,
       "symbol": "fx_z63_gyro_eis1_gate"
+    },
+    {
+      "site": "0x408b1e30",
+      "before": "0x97e8c611",
+      "link": true,
+      "symbol": "fx_z63_gyro_movie_open_gate"
     }
   ]
 }

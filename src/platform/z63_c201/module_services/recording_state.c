@@ -26,6 +26,13 @@ uint32_t fx_z63_recording_session(void)
     return fx_z63_recording_snapshot().session;
 }
 
+uint32_t fx_z63_recording_open_session(uint32_t ticket)
+{
+    const uint32_t session = ticket >> ID_SHIFT;
+    const uint32_t phase = ticket & PHASE_MASK;
+    return phase == FX_Z63_RECORDING_PREPARE || phase == FX_Z63_RECORDING_ACTIVE ? session : 0u;
+}
+
 void fx_z63_recording_created(uint32_t ticket)
 {
     const uint32_t session = ticket >> ID_SHIFT;

@@ -70,16 +70,19 @@ void fx_z63_gyro_result_hook(uint32_t kind, uint64_t source, const uint8_t *outp
                              uint64_t alternate, uint32_t entry_clip, uint64_t entry_lease)
 {
     if (!stream_active() || !entry_lease || kind < 1u || kind > 3u ||
-        entry_lease != atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire) ||
-        fxi_gyro_movie_state() != 2u) return;
+        entry_lease != atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire)) return;
+    FxZ63RecordingSnapshot take = fxi_gyro_movie_snapshot();
+    if (take.phase != 2u) return;
     if (!fxi_gyro_stream_try()) {
-        fxi_gyro_missed_result(entry_clip);
+        if (!fxi_gyro_other_session(entry_clip, take.session)) fxi_gyro_missed_result(entry_clip);
         return;
     }
     FxZ63GyroRing *ring = &fxi_gyro.ring;
     if (!ring->result_enabled || !stream_active() ||
         entry_lease != atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire)) goto done;
-    uint32_t word = fxi_gyro_clip_observe(fxi_gyro_movie_state());
+    const FxZ63RecordingSnapshot now = fxi_gyro_movie_snapshot();
+    if (now.phase != 2u || now.session != take.session) goto done;
+    uint32_t word = fxi_gyro_clip_observe(now);
     if (fxi_gyro_clip_id(word) != fxi_gyro_clip_id(entry_clip) ||
         (word & GYRO_CLIP_SKIP) || !(word & (GYRO_CLIP_HAS_PATH | GYRO_CLIP_HAS_SAMPLES))) goto done;
     GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(word) % GYRO_CLIPS];
