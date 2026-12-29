@@ -1,6 +1,7 @@
 /* Query & runtime dispatch helpers for z63.menu v3 native page renderers.
  * PIE-safe, zero heap allocation, zero raw firmware addresses, lock-protected. */
 #include "menu3_internal.h"
+#include "nraw_menu_commit.h"
 
 static void fill_render_row(const M3Slot *s, FxZ63Menu3RenderRow *out) {
     memset(out, 0, sizeof(*out));
@@ -248,11 +249,15 @@ int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
         if (!s->in_use || s->handle != handle) continue;
         if (!fxi_m3_eval_conds_locked(s->cond) || !s->enabled || !s->visible) break;
         if (s->kind == FX_Z63_MENU3_MUTEX_OPTION) {
+            int committed = nraw_confirm_option(s);
+            if (!committed) break;
             for (uint32_t j = 0u; j < M3_MAX_BINDINGS; ++j) {
                 M3Slot *sib = &fxi_m3_tab.slots[j];
                 if (sib->in_use && sib->kind == FX_Z63_MENU3_MUTEX_OPTION &&
-                    sib->group == s->group && sib->page_id == s->page_id && sib->key0 == s->key0)
+                    sib->group == s->group && sib->page_id == s->page_id && sib->key0 == s->key0) {
                     sib->active = 0u;
+                    if (committed == FX_VIDEO_MENU_COMMITTED) sib->native_confirmed = 1u;
+                }
             }
             s->active = 1u;
             fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_MUTEX_SELECT,
@@ -400,11 +405,15 @@ int fx_z63_menu3_has_mutex_on_page(uint32_t g, uint32_t p) {
 
 int fx_z63_menu3_notify_stock_pick(uint32_t g, uint32_t p, uint32_t stock_row_id) {
     if (!fxi_m3_lock()) return 0;
+    int committed = nraw_confirm_stock(g, p, stock_row_id);
+    if (!committed) { fxi_m3_unlock(); return -1; }
     int sent = 0;
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         M3Slot *s = &fxi_m3_tab.slots[i];
         if (!s->in_use || s->kind != FX_Z63_MENU3_MUTEX_OPTION || s->group != g || s->page_id != p)
             continue;
+        if (committed == FX_VIDEO_MENU_COMMITTED && s->key0 == Z63_NRAW_MENU_KEY)
+            s->native_confirmed = 1u;
         if (s->active) {
             s->active = 0u;
             fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_STOCK_SELECT, g, p, stock_row_id,

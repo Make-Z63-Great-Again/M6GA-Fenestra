@@ -251,7 +251,11 @@ static void vn_file_pick(FxNativePage **nav) {
     int rate = fxi_vn_rate_id(id);
     if (rate && !vn_rate_labels(*nav)) return;
     uint32_t type = grade >= 0 ? 4u : fxi_vn_stock_file_type(fxi_vn_rate_parent(id));
-    if (!type || (grade > 0 && !vn_grades_avail(owner))) return;
+    int grades = grade >= 0 && vn_grades_avail(owner);
+    if (!type || (grade > 0 && !grades)) return;
+    uint32_t prior_type = grades ? vn_file_type(owner) : 0u;
+    uint32_t prior_tone = grades ? fxi_vn_stock_get(&s_vn_cbs, Z63_VN_KEY_TONE_PRORES) : 0u;
+    if (grades && (!prior_type || prior_type > 6u || prior_tone > 2u)) return;
     int grade_changed = 0;
     if (grade >= 0) {
         uint32_t prior = s_vn_cbs.grades_current ? s_vn_cbs.grades_current(owner) : 0u;
@@ -268,7 +272,11 @@ static void vn_file_pick(FxNativePage **nav) {
         if (grade_changed && s_vn_cbs.grades_revert) s_vn_cbs.grades_revert(owner);
         return;
     }
-    if (grade >= 0) vn_grade_selected((uint32_t)grade);
+    if (!vn_grade_selected(grade, grades)) {
+        if (!fxi_vn_stock_pair(&s_vn_cbs, Z63_VN_KEY_FILE_TYPE, prior_type, Z63_VN_KEY_TONE_PRORES, prior_tone))
+            atomic_store_explicit(&s_vn_fault, 1u, memory_order_release);
+        return;
+    }
     vn_rate_selected(id);
     vn_single_stock(id);
 }
@@ -389,6 +397,9 @@ static void vn_tone_pick(FxNativePage **nav) {
             applied = fxi_vn_stock_pair(&s_vn_cbs, Z63_VN_KEY_FILE_TYPE, type, key, tone);
         }
     }
+    /* Both commits precede confirmation effects. On a service refusal undo
+     * the stock pair before any dependent menu or Log event can escape. */
+    if (applied) applied = vn_grade_selected(grade, grades);
     if (!applied) {
         if (graded && s_vn_cbs.grades_revert)
             s_vn_cbs.grades_revert(owner);
@@ -397,7 +408,6 @@ static void vn_tone_pick(FxNativePage **nav) {
         return;
     }
     if ((grade > 0 || rate) && prior != type) fxi_vn_stock_commit_fx();
-    if (grade >= 0) vn_grade_selected((uint32_t)grade);
     vn_rate_selected(raw_parent);
     vn_single_stock(parent);
     int notified = fx_z63_menu3_dispatch_mutex_pick &&

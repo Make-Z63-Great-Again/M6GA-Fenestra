@@ -195,7 +195,7 @@ static uint32_t list_item_action(void *p) {
     if (atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) return 0u;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[fs->menu2.list_slot_idx];
     int active = fs->menu2.list_parent && atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) &&
-                 sl->in_use && sl->visible && sl->enabled && item < sl->list_total;
+                 z63_list_commit(sl, item);
     if (active) {
         sl->list_selected = item;
         sl->value = item;

@@ -55,11 +55,13 @@ static int vn_valid_tone_parent(uint32_t id, FxNativePage *files) {
     return fxi_vn_rate_parent(id) == Z63_VN_STOCK_HV10 && vn_rate_labels(files);
 }
 
-static void vn_grade_selected(uint32_t grade) {
-    if (fx_z63_menu3_dispatch_mutex_pick)
-        (void)fx_z63_menu3_dispatch_mutex_pick(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
-            Z63_VN_M3_GROUP_GRADES, grade ? Z63_VN_FILE_EXTRA_BASE + grade - 1u : Z63_VN_STOCK_PR_HQ,
-            grade == 0u);
+static int vn_grade_selected(int grade, int registered) {
+    if (grade < 0 || !fx_z63_menu3_dispatch_mutex_pick) return 1;
+    int sent = fx_z63_menu3_dispatch_mutex_pick(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
+        Z63_VN_M3_GROUP_GRADES, grade ? Z63_VN_FILE_EXTRA_BASE + (uint32_t)grade - 1u : Z63_VN_STOCK_PR_HQ,
+        grade == 0);
+    /* Stock HQ is also available without a grade module. */
+    return sent || !registered || s_vn_cbs.grades_apply;
 }
 
 static int vn_log_registered(uint32_t id) {

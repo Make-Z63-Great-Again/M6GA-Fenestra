@@ -369,3 +369,34 @@ QEMU exercises the C2.01 field reader, history writer, mixing and electronic
 VR functions with generated input and a simulated card. These observations
 do not establish sensor orientation, calibrated units, exposure timing,
 physical body or lens actuator motion, or the final crop trajectory.
+
+## Z6III C2.01 video selection and recording start
+
+On a supporting Port the native confirmation publishes the codec choice before
+the next recorder request. Configuration I/O stays on the module task. Polling
+events alone cannot establish which choice a recording consumed.
+
+| Binding | STATUS value[3] | Optional operation 16 payload | STATUS value[2] after a manual confirmation |
+| --- | --- | --- | --- |
+| camera.video.quality v2 | VIDEO_MENU_SYNC_V1 | Descending 32-bit percentages, stock first | List index plus one |
+| camera.video.prores v1 | VIDEO_MENU_SYNC_V1 | Validated four-grade RwprPolicyRecord | Grade plus one, HQ first |
+| camera.video.codec_nraw v2 | FX_Z63_NRAW_MENU_V1 | One FxZ63NrawPolicySet with current revision, Fine tag and all four mappings | High 1, Fine 2, Normal 3, Basic 4 |
+
+The new fields are only defined for successful STATUS replies on the owning
+binding. Zero in value[2] means that no manual choice has been confirmed.
+Older modules keep their event-driven operation. New modules on older Ports
+must also use that path when value[3] does not advertise the extension.
+Binding a table does not select a new grade. The module registers its controls
+after the table is accepted. Detaching drops the binding and a new generation
+must bind again.
+
+Video choices cannot change while a take is being prepared or recorded. A
+rejected native grade confirmation restores the stock file type and tone before
+related events are sent. The N-RAW budget and duration hooks share one choice
+and take identifier, so the first encoder request can invalidate an overlapping
+idle update. High and Normal use the camera's stock budget. A late initial
+LIST_SET or SET_VALUE cannot move a confirmed native checkmark. The module
+saves the observed selection when idle and still owns its configuration.
+
+Exercise the checked-in menu, service and replay suites with a release WLM.
+Use a physical camera to verify live view, file contents and playback.

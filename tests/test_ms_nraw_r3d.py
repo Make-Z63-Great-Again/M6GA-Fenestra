@@ -37,6 +37,7 @@ HARNESS = r'''
 #include "services.h"
 #include "firmware.h"
 #include "recording_state.h"
+#include "rewrite_port.h"
 #include "fenestra_services.h"
 #include "nraw_tier_addrs.h"
 #include "port_nraw_tier.h"
@@ -58,8 +59,21 @@ static int g_ready, g_selector_writes;
 int fx_z63_app_ready(void) { return g_ready; }
 
 int fx_z63_port_master_on(void) { return g_master_on; }
-uint32_t fx_z63_recording_phase(void) { return g_rec_phase; }
-uint32_t fx_z63_recording_session(void) { return 0u; }
+static void (*g_start_after_phase)(void);
+uint32_t fx_z63_recording_phase(void) {
+    uint32_t phase = g_rec_phase;
+    if (g_start_after_phase) {
+        void (*run)(void) = g_start_after_phase;
+        g_start_after_phase = 0;
+        run();
+    }
+    return phase;
+}
+static uint32_t g_rec_session = 1u;
+uint32_t fx_z63_recording_session(void) { return g_rec_phase ? g_rec_session : 0u; }
+FxZ63RecordingSnapshot fx_z63_recording_snapshot(void) {
+    return (FxZ63RecordingSnapshot){fx_z63_recording_session(), g_rec_phase};
+}
 uint64_t fx_test_ticks(void) { return 24000000u; }
 
 /* --- nraw_tier mocks --- */
@@ -426,6 +440,90 @@ static void test_nraw_tier(void)
     printf("PASS nraw_tier\n");
 }
 
+static FxZ63NrawStatus nraw_read_menu(FxPlatformOwner *owner, uint32_t picked)
+{
+    FxServiceRequest q = {0};
+    FxServiceReply a = {0};
+    FxZ63NrawStatus status;
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, owner, 301u, &q, &a) == FX_OK);
+    assert(a.bytes == sizeof status && a.value[3] == FX_Z63_NRAW_MENU_V1 && a.value[2] == picked);
+    memcpy(&status, a.data, sizeof status);
+    return status;
+}
+
+static void start_mid_pick(void)
+{
+    ++g_rec_session;
+    g_rec_phase = FX_Z63_RECORDING_PREPARE;
+    assert(fx_z63_r3d_nraw_row_bps(0u, 4000u) == 2000u);
+}
+
+static void test_nraw_native_menu(void)
+{
+    FxPlatformOwner owner = {.owner = 7u, .generation = 8u, .capabilities = FX_SDK_BINDING};
+    FxServiceRequest q = {0};
+    FxServiceReply a = {0};
+    FxZ63NrawPolicySet p;
+    g_plan_kind = 0u;
+    g_file_type = 6u;
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_ATTACH, &owner, 301u, 0, 0) == FX_OK);
+    uint32_t revision = nraw_read_menu(&owner, 0u).revision;
+    fill_nraw_policy(&p, FX_Z63_NRAW_TIER_FINE, revision);
+    q.arg[2] = FX_Z63_NRAW_MENU_BIND;
+    q.bytes = sizeof p - 1u;
+    memcpy(q.data, &p, sizeof p);
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner, 301u, &q, &a) == FX_ARGUMENT);
+    q.bytes++;
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner, 302u, &q, &a) == FX_STALE);
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner, 301u, &q, &a) == FX_OK);
+    assert(!a.bytes && !nraw_read_menu(&owner, 0u).active);
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner, 301u, &q, &a) == FX_STATE);
+    q.arg[2] = FX_Z63_NRAW_SET;
+    p.lease_map[0][2] = 1u;
+    memcpy(q.data, &p, sizeof p);
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner, 301u, &q, &a) == FX_ARGUMENT);
+    p.lease_map[0][2] = 2u;
+    memcpy(q.data, &p, sizeof p);
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner, 301u, &q, &a) == FX_OK);
+    ++revision;
+    assert(nraw_read_menu(&owner, 0u).tier == FX_Z63_NRAW_TIER_FINE);
+    assert(!fx_z63_video_menu_nraw(7u, 9u, 1u) && !fx_z63_video_menu_nraw(7u, 8u, 5u));
+    g_master_on = 0;
+    assert(!fx_z63_video_menu_nraw(7u, 8u, 4u));
+    g_master_on = 1;
+    assert(fx_z63_video_menu_nraw(7u, 8u, 2u));
+    ++revision;
+    /* A delayed click has already observed idle when the first row starts. */
+    for (unsigned i = 0u; i < 3u; ++i) {
+        g_start_after_phase = start_mid_pick;
+        assert(!fx_z63_video_menu_nraw(7u, 8u, 4u));
+        assert(g_rec_phase == FX_Z63_RECORDING_PREPARE && !g_start_after_phase);
+        assert(nraw_read_menu(&owner, 2u).revision == revision);
+        g_rec_phase = FX_Z63_RECORDING_ACTIVE;
+        assert(!fx_z63_video_menu_nraw(7u, 8u, 3u));
+        assert(fx_z63_r3d_nraw_row_bps(0u, 4000u) == 2000u);
+        g_rec_phase = FX_Z63_RECORDING_IDLE;
+    }
+    for (uint32_t pick = 1u; pick <= 4u; ++pick) {
+        assert(fx_z63_video_menu_nraw(7u, 8u, pick));
+        FxZ63NrawStatus status = nraw_read_menu(&owner, pick);
+        assert(status.revision == ++revision);
+        assert(status.tier == (pick == 2u ? FX_Z63_NRAW_TIER_FINE :
+                               pick == 4u ? FX_Z63_NRAW_TIER_BASIC : FX_Z63_NRAW_NONE));
+    }
+    p.expected_revision = revision;
+    memcpy(q.data, &p, sizeof p);
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner, 301u, &q, &a) == FX_STALE);
+    q.bytes = 0u;
+    q.arg[2] = FX_Z63_NRAW_CLEAR;
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner, 301u, &q, &a) == FX_OK);
+    assert(!nraw_read_menu(&owner, 0u).active);
+    assert(fx_z63_video_menu_nraw(7u, 8u, 4u));
+    assert(nraw_read_menu(&owner, 4u).tier == FX_Z63_NRAW_TIER_BASIC);
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_DETACH, &owner, 301u, 0, 0) == FX_OK);
+    puts("PASS nraw native menu and prepare interleavings");
+}
+
 static FxResult enable_r3d(FxPlatformOwner *owner)
 {
     FxServiceRequest q = {0};
@@ -597,6 +695,7 @@ static void test_r3d_ne(void)
 int main(void)
 {
     test_nraw_tier();
+    test_nraw_native_menu();
     test_r3d_ne();
     return 0;
 }

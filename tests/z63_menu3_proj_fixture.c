@@ -11,6 +11,18 @@
 #include "src/platform/z63_c201/native_menus/menu3_registry.h"
 #include "src/platform/z63_c201/module_services/ms_addrs.h"
 
+static uint32_t nraw_choice, nraw_busy;
+int fx_z63_video_menu_nraw(uint32_t owner, uint32_t generation, uint32_t pick) {
+    assert(owner == 0x5555u && generation == 1u);
+    if (nraw_busy) return 0;
+    nraw_choice = pick;
+    return 2;
+}
+int fx_z63_video_menu_rate(uint32_t owner, uint32_t generation, uint32_t item) {
+    (void)owner; (void)generation; (void)item;
+    assert(0 && "Unrelated list reached H.265");
+    return 0;
+}
 static FxPortState g_port;
 static FxZ63FeatureState g_fs;
 static FxNativeMenu g_core;
@@ -373,7 +385,9 @@ int main(void) {
     assert(fx_z63_menu3_lookup_badge(2u, 0x10au, 0x31b5u, bbuf) == 1);
     assert(bbuf[0] == 'B' && bbuf[4] == 'c' && bbuf[5] == 0u);
     atomic_store(&g_fs.menu2.dirty, 0u);
-    assert(fire_row_sel(p119, 1u) == 1u);
+    assert(fire_row_sel(p119, 1u) == 1u && nraw_choice == 2u);
+    /* Late startup restore must not put the Basic mark back. */
+    assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &sv, sizeof sv, &rep) == FX_OK);
     assert(atomic_load(&g_fs.menu2.dirty) == 0u);
     assert(fx_z63_menu3_active_mutex(2u, 0x119u, 1u) == 0x31e2u);
     assert(fx_z63_menu3_lookup_badge(2u, 0x10au, 0x31b5u, bbuf) == 1);
@@ -404,7 +418,11 @@ int main(void) {
 
     /* Clicking stock High (0x31b6) fires EV_STOCK_SELECT (KEEP_GATE=1), clears badge to "" */
     g_stock_cb_calls = 0u;
-    assert(fire_row_sel(p119, 0u) == 1u && g_stock_cb_calls == 1u);
+    nraw_busy = 1u;
+    assert(!fire_row_sel(p119, 0u) && !g_stock_cb_calls && nraw_choice == 2u);
+    assert(fx_z63_menu3_active_mutex(2u, 0x119u, 1u) == 0x31e2u);
+    nraw_busy = 0u;
+    assert(fire_row_sel(p119, 0u) == 1u && g_stock_cb_calls == 1u && nraw_choice == 1u);
     assert(fx_z63_menu3_active_mutex(2u, 0x119u, 1u) == 0u);
     assert(fx_z63_menu3_lookup_badge(2u, 0x10au, 0x31b5u, bbuf) == 1 && bbuf[0] == 0u);
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);

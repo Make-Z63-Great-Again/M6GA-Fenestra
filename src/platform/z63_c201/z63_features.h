@@ -111,7 +111,7 @@ typedef struct {
     uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
     uint16_t text_buf[64];
     struct { uint32_t event, value; } events[Z63_MENU2_EVENTS];
-    uint32_t list_total, list_selected;
+    uint32_t list_total, list_selected, list_confirmed;
     uint32_t preference_bit; /* Zero for rows without a restorable Menu2 toggle. */
     uint16_t (*list_labels)[FX_Z63_MENU2_LIST_LABEL_UTF16];
 } FxZ63Menu2Slot;

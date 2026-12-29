@@ -110,6 +110,7 @@ void fx_z63_menu3_set_parent_row(uint32_t row_id);
 uint32_t fx_z63_menu3_get_parent_row(void);
 uint32_t fx_z63_menu3_take_dirty(void);
 int fx_z63_menu3_has_mutex_on_page(uint32_t group, uint32_t page_id);
+/* Negative means the codec rejected this transaction. Zero means no event. */
 int fx_z63_menu3_notify_stock_pick(uint32_t group, uint32_t page_id, uint32_t stock_row_id);
 int fx_z63_menu3_has_parent_cond(uint32_t group, uint32_t page_id);
 int fx_z63_menu3_row_targets_own_page(uint32_t handle, const uint32_t *page_row_ids, uint32_t count);

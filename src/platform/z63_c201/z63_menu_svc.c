@@ -28,7 +28,7 @@ static void clear_list(FxZ63FeatureState *fs, FxZ63Menu2Slot *sl) {
     }
     if (sl->list_labels) fx_port_release(sl->list_labels);
     sl->list_labels = 0;
-    sl->list_total = 0u;
+    sl->list_total = sl->list_confirmed = 0u;
     sl->list_selected = FX_Z63_MENU2_LIST_NO_SELECTION;
 }
 
@@ -410,6 +410,8 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token, const FxSe
         }
         memset(sl->list_labels, 0, bytes);
     }
+    /* A confirmed click wins over an older startup LIST_SET. */
+    if (sl->list_confirmed && sl->list_selected < chunk.total) chunk.selected = sl->list_selected;
     int changed = z63_m2_set_list_chunk(sl, &chunk);
     if (changed || pixel) atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     menu2_unlock(&fs->menu2);

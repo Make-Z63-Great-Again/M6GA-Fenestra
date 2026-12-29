@@ -142,8 +142,8 @@ static uint32_t m3_stock_cond_sel(void *p) {
         fx_z63_menu3_lookup_row_state(g, pid, rid, &vis, &en) && (!vis || !en))
         return 0u;
     if (fx_z63_menu3_has_mutex_on_page && fx_z63_menu3_has_mutex_on_page(g, pid) &&
-        fx_z63_menu3_notify_stock_pick)
-        (void)fx_z63_menu3_notify_stock_pick(g, pid, rid);
+        fx_z63_menu3_notify_stock_pick && fx_z63_menu3_notify_stock_pick(g, pid, rid) < 0)
+        return 0u;
     return 1u;
 }
 

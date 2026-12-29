@@ -3,7 +3,8 @@
  * v0.4.0 FxZ63ModuleService architecture. The WLM owns every tier/mapping/
  * formula parameter; this service validates/publishes it via seqlock and
  * applies it without ever mutating a caller's shared request buffer. */
-#include "nraw_tier_internal.h"
+#include "nraw_tier_menu.h"
+#include "rewrite_port.h"
 #include "opengate_glue.h"
 
 typedef struct {
@@ -11,9 +12,7 @@ typedef struct {
     _Atomic uint32_t words[NRAW_POLICY_WORDS];
 } NrawHook;
 
-static NrawState s_nraw = {
-    .tier = FX_Z63_NRAW_NONE,
-};
+static NrawState s_nraw;
 static NrawHook s_hook;
 
 NrawState *fxi_nraw_state(void)
@@ -106,7 +105,7 @@ int fxi_nraw_open_ready(void)
     uint32_t seq = atomic_load_explicit(&s_hook.sequence, memory_order_acquire);
     return !(seq & 1u) && atomic_load(&s_hook.valid) && atomic_load(&s_hook.open_ready) &&
            atomic_load(&s_nraw.bound) && atomic_load(&s_nraw.lease) &&
-           atomic_load(&s_nraw.tier) < FX_Z63_NRAW_TIER_COUNT &&
+           nraw_tier_of(atomic_load(&s_nraw.choice)) < FX_Z63_NRAW_TIER_COUNT &&
            atomic_load_explicit(&s_hook.sequence, memory_order_acquire) == seq;
 }
 
@@ -205,7 +204,7 @@ static FxResult nraw_attach_locked(const FxPlatformOwner *owner, uint64_t token)
     atomic_store_explicit(&s_nraw.generation, owner->generation, memory_order_release);
     atomic_store_explicit(&s_nraw.lease, token, memory_order_release);
     atomic_store_explicit(&s_nraw.token, (uint32_t)token, memory_order_release);
-    atomic_store_explicit(&s_nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
+    atomic_store_explicit(&s_nraw.choice, 0u, memory_order_release);
     atomic_store_explicit(&s_nraw.bound, 1u, memory_order_release);
     atomic_store_explicit(&s_nraw.phase, FX_Z63_NRAW_ACTIVE, memory_order_release);
     return FX_OK;
@@ -217,9 +216,28 @@ static int nraw_writable(const FxPlatformOwner *owner, uint64_t token)
         !nraw_record_busy();
 }
 
-static FxResult nraw_set_locked(const FxPlatformOwner *owner, uint64_t token,
-                                const FxZ63NrawPolicySet *set)
+int fx_z63_video_menu_nraw(uint32_t owner, uint32_t generation, uint32_t pick)
 {
+    if (!nraw_take()) return 0;
+    const uint64_t before = atomic_load_explicit(&s_nraw.choice, memory_order_acquire);
+    int ok = !(before & NRAW_MENU_BOUND); /* v2 modules still consume their own events. */
+    if (!ok && pick >= 1u && pick <= 4u && atomic_load(&s_nraw.bound) &&
+        atomic_load(&s_nraw.lease) && owner == atomic_load(&s_nraw.owner) &&
+        generation == atomic_load(&s_nraw.generation) && atomic_load(&s_hook.valid) &&
+        fx_z63_service_master_allowed() && !nraw_record_busy() && nraw_service_revision() != UINT32_MAX) {
+        uint32_t tier = pick == 2u ? FX_Z63_NRAW_TIER_FINE :
+                        pick == 4u ? FX_Z63_NRAW_TIER_BASIC : FX_Z63_NRAW_NONE;
+        ok = nraw_select(&s_nraw, before, tier, pick);
+        if (ok) { nraw_revision_bump(); ok = FX_VIDEO_MENU_COMMITTED; }
+    }
+    nraw_give();
+    return ok;
+}
+
+static FxResult nraw_set_locked(const FxPlatformOwner *owner, uint64_t token,
+                                const FxZ63NrawPolicySet *set, int bind)
+{
+    const uint64_t before = atomic_load_explicit(&s_nraw.choice, memory_order_acquire);
     if (!nraw_owner_ok(owner, token))
         return FX_STALE;
     if (!nraw_writable(owner, token))
@@ -230,9 +248,24 @@ static FxResult nraw_set_locked(const FxPlatformOwner *owner, uint64_t token,
         return FX_STALE;
     if (fx_z63_nraw_routes_check(0) != FW_ROUTE_READY)
         return FX_INTEGRITY;
-    nraw_hook_publish(set);
+    if (bind) {
+        if (set->tier != FX_Z63_NRAW_TIER_FINE || !owner->owner) return FX_ARGUMENT;
+        if (before) return FX_STATE;
+        nraw_hook_publish(set);
+        atomic_store_explicit(&s_nraw.choice, NRAW_MENU_BOUND, memory_order_release);
+        return FX_OK;
+    }
+    if (before & NRAW_MENU_BOUND) {
+        FxZ63NrawPolicySet table;
+        if (NRAW_MENU_PICK(before) || !fxi_nraw_hook_load(&table)) return FX_STALE;
+        table.tier = set->tier;
+        table.expected_revision = set->expected_revision;
+        if (memcmp(&table, set, sizeof table)) return FX_ARGUMENT;
+    } else {
+        nraw_hook_publish(set);
+    }
+    if (!nraw_select(&s_nraw, before, set->tier, 0u)) return FX_BUSY;
     nraw_revision_bump();
-    atomic_store_explicit(&s_nraw.tier, set->tier, memory_order_release);
     atomic_store_explicit(&s_nraw.last_type, 0u, memory_order_release);
     atomic_store_explicit(&s_nraw.last_dims, 0u, memory_order_release);
     atomic_store_explicit(&s_nraw.last_index, 0u, memory_order_release);
@@ -249,7 +282,8 @@ static FxResult nraw_clear_locked(const FxPlatformOwner *owner, uint64_t token)
         return FX_STALE;
     if (!nraw_writable(owner, token))
         return FX_BUSY;
-    atomic_store_explicit(&s_nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
+    const uint64_t before = atomic_load_explicit(&s_nraw.choice, memory_order_acquire);
+    if (nraw_record_busy() || !nraw_select(&s_nraw, before, FX_Z63_NRAW_NONE, 0u)) return FX_BUSY;
     nraw_revision_bump();
     return FX_OK;
 }
@@ -259,7 +293,13 @@ static void nraw_status(const FxPlatformOwner *owner, uint64_t token,
 {
     FxZ63NrawPolicySet policy;
     const int loaded = fxi_nraw_hook_load(&policy);
-    const uint32_t tier = atomic_load_explicit(&s_nraw.tier, memory_order_acquire);
+    const uint64_t word = atomic_load_explicit(&s_nraw.choice, memory_order_acquire);
+    const uint32_t tier = nraw_tier_of(word);
+    reply->value[2] = reply->value[3] = 0u;
+    if (nraw_owner_ok(owner, token) && owner->owner) {
+        reply->value[3] = FX_Z63_NRAW_MENU_V1;
+        reply->value[2] = NRAW_MENU_PICK(word);
+    }
     const int active = loaded && nraw_owner_ok(owner, token) &&
         fx_z63_service_master_allowed() && tier < FX_Z63_NRAW_TIER_COUNT;
     const FxZ63NrawStatus status = {
@@ -288,7 +328,7 @@ static void nraw_status(const FxPlatformOwner *owner, uint64_t token,
 
 static void nraw_unbind_locked(void)
 {
-    atomic_store_explicit(&s_nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
+    atomic_store_explicit(&s_nraw.choice, 0u, memory_order_release);
     atomic_store_explicit(&s_nraw.bound, 0u, memory_order_release);
     atomic_store_explicit(&s_nraw.owner, 0u, memory_order_release);
     atomic_store_explicit(&s_nraw.generation, 0u, memory_order_release);
@@ -337,19 +377,22 @@ static FxResult nraw_shared(uint32_t resource_op, FxPlatformOwner *owner,
     if (op == FX_Z63_NRAW_STATUS) {
         if (q->bytes)
             return FX_ARGUMENT;
+        if (!nraw_take()) return FX_BUSY;
         nraw_status(owner, token, a);
+        nraw_give();
         return FX_OK;
     }
     if (!nraw_take())
         return FX_BUSY;
     FxResult result;
-    if (op == FX_Z63_NRAW_SET) {
+    if (op == FX_Z63_NRAW_SET || op == FX_Z63_NRAW_MENU_BIND) {
         FxZ63NrawPolicySet set;
         if (q->bytes != (uint32_t)sizeof(set)) {
             result = FX_ARGUMENT;
         } else {
             memcpy(&set, q->data, sizeof(set));
-            result = nraw_set_locked(owner, token, &set);
+            result = nraw_set_locked(owner, token, &set, op == FX_Z63_NRAW_MENU_BIND);
+            a->bytes = 0u;
         }
     } else if (op == FX_Z63_NRAW_CLEAR) {
         result = q->bytes ? FX_ARGUMENT : nraw_clear_locked(owner, token);
@@ -366,7 +409,7 @@ static void nraw_stop(void)
         nraw_unbind_locked();
         nraw_give();
     } else {
-        atomic_store_explicit(&s_nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
+        atomic_store_explicit(&s_nraw.choice, 0u, memory_order_release);
         fx_z63_nraw_reset();
     }
 }

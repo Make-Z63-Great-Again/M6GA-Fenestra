@@ -1852,28 +1852,38 @@ static void test_pixel_reentry(void) {
     assert(!g_fs.projection.dynamic[0]);
 }
 
+static uint32_t rate_pick, rate_commits, rate_reject;
+int fx_z63_video_menu_rate(uint32_t owner, uint32_t generation, uint32_t item) {
+    assert(owner == 7u && generation == 3u && item < 5u);
+    rate_pick = item;
+    ++rate_commits;
+    return rate_reject ? 0 : 2;
+}
+
 /* The video quality choice belongs next to N-RAW even with other video extensions.
  * A selection must keep its own event table when it moves inside the stock rows. */
 static void test_h265_quality(void) {
     setup_common();
+    FxPlatformOwner owner = {.owner = 7u, .generation = 3u};
+    rate_pick = rate_commits = rate_reject = 0u;
     init_mock_native_page(0x10au, 45u);
     int ix = find_mock_native(0x10au), h = 0;
     FxNativeRow *stock = g_stock_native_rows[ix];
     uintptr_t *events = g_stock_native_events[ix];
     stock[9].word[6] = 0x31b5u;
     FxServiceReply reply = {0};
-    assert(menu_call(FX_Z63_MENU2_PLACE_INFO, 0, 0u, &reply) == FX_OK);
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_PLACE_INFO, 0, 0u, &reply) == FX_OK);
     assert(FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265 == 21u && (reply.value[0] & (1u << 21)));
     FxZ63Menu2Row row = {.size = sizeof(row), .version = FX_Z63_MENU2_VERSION, .id = "vidrate.h265",
         .place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265, .control = FX_Z63_MENU2_CONTROL_CHOICE,
         .visible = 1u, .enabled = 1u, .title_zh = u"视频品质（H265）", .help_zh = u"H.265"};
-    assert(menu_call(FX_Z63_MENU2_REGISTER, &row, sizeof(row), &reply) == FX_ARGUMENT);
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_REGISTER, &row, sizeof(row), &reply) == FX_ARGUMENT);
     row.control = FX_Z63_MENU2_CONTROL_LIST;
-    assert(menu_call(FX_Z63_MENU2_REGISTER, &row, sizeof(row), &reply) == FX_OK);
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_REGISTER, &row, sizeof(row), &reply) == FX_OK);
     uint32_t slot = (uint32_t)reply.value[0] - 1u;
     FxZ63Menu2ListChunk chunk = {.handle = slot + 1u, .total = 5u, .count = 5u, .selected = 0u,
         .labels = {u"100%", u"60%", u"45%", u"30%", u"20%"}};
-    assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
     reg_mock_slot(95u, FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA, -5, FX_Z63_MENU2_CONTROL_TOGGLE, "video.extra");
     FxNativePage *root = fx_z63_lookup_page(&g_port, 2u, 0x10au, &h);
     assert(h && root && root != &g_stock_native[ix]);
@@ -1953,29 +1963,42 @@ static void test_h265_quality(void) {
         uint32_t pick = (n + 1u) % 5u;
         assert(((const FxNativeEvent *)((const uintptr_t *)ld->events)[pick])[0].next == 0x10au);
         uint32_t redraws = g_refreshed;
+        rate_reject = 1u;
+        (void)invoke_select(list, pick);
+        assert(rate_commits == n * 2u + 1u && rate_pick == pick);
+        assert(g_fs.menu2.slots[slot].list_selected == n && !g_fs.menu2.slots[slot].event_count);
+        rate_reject = 0u;
         assert(invoke_select(list, pick));
+        assert(rate_commits == n * 2u + 2u && rate_pick == pick);
         assert(g_refreshed == redraws); /* Native navigation returns to the parent. */
-        assert(menu_call(FX_Z63_MENU2_EVENT, &req, sizeof(req), &reply) == FX_OK);
+        assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_EVENT, &req, sizeof(req), &reply) == FX_OK);
         FxZ63Menu2Event event;
         memcpy(&event, reply.data, sizeof(event));
         assert(event.handle == chunk.handle && event.value == pick && event.event == 1u);
         assert(g_fs.menu2.slots[slot].list_selected == pick);
+        chunk.selected = n; /* late restore in a worker that started before the click */
+        assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+        assert(g_fs.menu2.slots[slot].list_selected == pick && !g_fs.menu2.dirty);
         chunk.selected = pick;
-        assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+        assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
         assert(!g_fs.menu2.dirty); /* Identical plugin acknowledgement. */
         chunk.labels[0][FX_Z63_MENU2_LIST_LABEL_UTF16 - 2u] ^= 1u;
-        assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+        assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
         assert(!g_fs.menu2.dirty); /* Padding after the terminator cannot change a label. */
         chunk.labels[0][FX_Z63_MENU2_LIST_LABEL_UTF16 - 2u] ^= 1u;
         chunk.labels[0][0] ^= 1u;
-        assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+        assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
         assert(atomic_exchange(&g_fs.menu2.dirty, 0u)); /* A real change still redraws. */
         chunk.labels[0][0] ^= 1u;
-        assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+        assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
         assert(atomic_exchange(&g_fs.menu2.dirty, 0u));
     }
+    /* A fresh list (e.g. a restarted module) can restore preferences. */
+    FxZ63Menu2ListChunk reset = {.handle = chunk.handle};
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_LIST_SET, &reset, sizeof reset, &reply) == FX_OK);
+    assert(!g_fs.menu2.slots[slot].list_confirmed);
     chunk.selected = 2u; /* A 45% preference arriving from the WLM, without a click. */
-    assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
     for (unsigned pass = 0; pass != 2; ++pass) {
         assert(invoke_select(root, (uint32_t)find_text_row(root, slot_text(slot))));
         FxNativePage *list = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &h);
@@ -1985,7 +2008,7 @@ static void test_h265_quality(void) {
         assert(!g_fs.menu2.slots[slot].event_count);
     }
     chunk.selected = FX_Z63_MENU2_LIST_NO_SELECTION;
-    assert(menu_call(FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_LIST_SET, &chunk, sizeof(chunk), &reply) == FX_OK);
     assert(invoke_select(root, (uint32_t)find_text_row(root, slot_text(slot))));
     FxNativePage *unselected = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &h);
     assert(h && unselected && !fx_native_page_row_index(unselected));
@@ -2007,7 +2030,7 @@ static void test_h265_quality(void) {
     stock[9].word[6] = 0x31b5u;
     root = fx_z63_lookup_page(&g_port, 2u, 0x10au, &h);
     assert(root && find_text_row(root, slot_text(slot)) == 10);
-    assert(menu_call(FX_Z63_MENU2_UNREGISTER, &req, sizeof(req), &reply) == FX_OK);
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_UNREGISTER, &req, sizeof(req), &reply) == FX_OK);
     assert(!invoke_select(root, 10u));
     g_current = 0;
     root = fx_z63_lookup_page(&g_port, 2u, 0x10au, &h);

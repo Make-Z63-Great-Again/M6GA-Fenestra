@@ -3,6 +3,8 @@
 
 #include "../z63_features.h"
 #include "fenestra_memory.h"
+#include "../module_services/rewrite_port.h"
+#pragma weak fx_z63_video_menu_rate
 
 #define Z63_DYNAMIC_ROW_CAP 64u
 typedef struct Z63DynamicPage {
@@ -19,6 +21,15 @@ static inline uint32_t z63_m2_slot_index(uint32_t text) {
 
 /* The H.265 list uses its first unused option ID for the right-aligned value. */
 #define Z63_H265_VALUE 2u
+
+/* Publish the selected rate before the GUI can report a successful pick. */
+static inline int z63_list_commit(FxZ63Menu2Slot *sl, uint32_t item) {
+    if (!sl->in_use || !sl->visible || !sl->enabled || item >= sl->list_total) return 0;
+    if (sl->place != FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265 || !fx_z63_video_menu_rate) return 1;
+    int rc = fx_z63_video_menu_rate(sl->owner, sl->generation, item);
+    if (rc == FX_VIDEO_MENU_COMMITTED) sl->list_confirmed = 1u;
+    return rc;
+}
 
 /* The native builder clears both cursor and first-row offset. Seed the cursor
  * on entry only. Refreshing the checkmark must leave user navigation alone. */

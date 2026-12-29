@@ -8,6 +8,9 @@
 
 #define FX_Z63_NRAW_BINDING "camera.video.codec_nraw"
 #define FX_Z63_NRAW_VERSION 2u
+/* Optional STATUS.value[3]. value[2] is 0 until a native confirmation,
+ * then 1=High, 2=Fine, 3=Normal or 4=Basic. BIND carries one full table. */
+#define FX_Z63_NRAW_MENU_V1 UINT32_C(0x4e520101)
 #define FX_Z63_NRAW_MAP_INDICES 9u
 #define FX_Z63_NRAW_TIER_COUNT 4u
 
@@ -15,6 +18,7 @@ enum {
     FX_Z63_NRAW_STATUS = 0u,
     FX_Z63_NRAW_SET = 1u,
     FX_Z63_NRAW_CLEAR = 2u,
+    FX_Z63_NRAW_MENU_BIND = 16u,
 };
 
 enum {

@@ -3,6 +3,19 @@
 #include <string.h>
 #include "menu3_registry.h"
 
+static int grade_result = 1;
+static uint32_t last_grade;
+int fx_z63_video_menu_grade(uint32_t owner, uint32_t generation, uint32_t grade) {
+    assert(owner == 0x202u && generation == 1u);
+    last_grade = grade;
+    return grade_result;
+}
+int fx_z63_video_menu_nraw(uint32_t owner, uint32_t generation, uint32_t pick) {
+    (void)owner; (void)generation; (void)pick;
+    assert(0 && "Unrelated mutex reached the N-RAW callback");
+    return 0;
+}
+
 static FxZ63Menu3Facts g_facts;
 static uint32_t g_gate_mask;
 
@@ -249,6 +262,23 @@ int main(void) {
             memcpy(&ev, rep.data, sizeof ev);
             assert(ev.kind == FX_Z63_M3_EV_STOCK_SELECT && ev.handle == handles[i] && ev.row_or_option == stock);
             assert(call_m3(B, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+        }
+        if (!k) {
+            grade_result = 0;
+            assert(!fx_z63_menu3_dispatch_mutex_pick(2u, 0x116u, group, first, 0));
+            assert(last_grade == 1u && !fx_z63_menu3_active_mutex(2u, 0x116u, group));
+            assert(call_m3(B, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+            grade_result = 2;
+            assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x116u, group, first + 1u, 0));
+            assert(last_grade == 2u && fx_z63_menu3_active_mutex(2u, 0x116u, group) == first + 1u);
+            FxZ63Menu3SetValue late = {handles[0], 1};
+            assert(call_m3(B, FX_Z63_MENU3_SET_VALUE, &late, sizeof late, &rep) == FX_OK);
+            assert(fx_z63_menu3_active_mutex(2u, 0x116u, group) == first + 1u);
+            assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x116u, group, stock, 1));
+            assert(last_grade == 0u && !fx_z63_menu3_active_mutex(2u, 0x116u, group));
+            for (unsigned n = 0; n < 2u; ++n)
+                assert(call_m3(B, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+            grade_result = 1;
         }
         for (unsigned i = 0; i < 2u; ++i)
             assert(call_m3(B, FX_Z63_MENU3_UNREGISTER, &handles[i], sizeof handles[i], &rep) == FX_OK);

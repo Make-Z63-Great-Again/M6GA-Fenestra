@@ -3,6 +3,7 @@
  * All bindings belong to (owner, generation, token) and auto-revert on detach. */
 #include "menu3_internal.h"
 #include "video_native_pages_addrs.h"
+#include "video_menu_commit.h"
 #include <stdatomic.h>
 
 #define M3_SPINS 200000u
@@ -230,6 +231,9 @@ static FxResult op_set_val(uint64_t token, const FxServiceRequest *q) {
             /* SET_VALUE reflects the confirmed choice, including CFG restore.
              * sl->value is the right-arrow target, not the selected state. */
             if ((uint32_t)sv.value > 1u) return FX_ARGUMENT;
+            /* An older WLM restore cannot overwrite a confirmed native
+             * selection, including the stock row which clears all siblings. */
+            if (sl->native_confirmed) return FX_OK;
             int changed = (sl->active != (uint32_t)sv.value);
             if (sv.value) {
                 if (!eval_conds_locked(sl->cond)) return FX_STATE;
@@ -424,15 +428,7 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
     if (!m3_lock()) return 0;
     /* The video format pick supersedes a saved preference before it is restored. */
     M3Slot *fallback = 0;
-    const int file_page = g == Z63_VN_MENU_GROUP && p == Z63_VN_PAGE_FILE;
-    uint32_t first = 0u;
-    if (is_stock && file_page) {
-        if (gkey == Z63_VN_M3_GROUP_SINGLE) first = Z63_VN_FILE_SINGLE_ID;
-        if (gkey == Z63_VN_M3_GROUP_GRADES && oid == Z63_VN_STOCK_PR_HQ) first = Z63_VN_FILE_EXTRA_BASE;
-        if (gkey == Z63_VN_M3_GROUP_RATES &&
-            (oid == Z63_VN_STOCK_HV10 || oid == Z63_VN_STOCK_HV8 || oid == 0x30f8u || oid == 0x30f9u))
-            first = Z63_VN_RATE_BASE;
-    }
+    uint32_t first = is_stock ? video_first_option(g, p, gkey, oid) : 0u;
     if (!is_stock) {
         M3Slot *pick = fxi_m3_find_excl(FX_Z63_MENU3_MUTEX_OPTION, g, p, gkey, oid);
         if (!pick || !pick->visible || !pick->enabled || !eval_conds_locked(pick->cond)) {
@@ -440,10 +436,16 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
             return 0;
         }
     }
+    int committed = commit_video_grade(g, p, gkey, oid, is_stock);
+    if (!committed) {
+        m3_unlock();
+        return 0;
+    }
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         M3Slot *s = &fxi_m3_tab.slots[i];
         if (!s->in_use || s->kind != FX_Z63_MENU3_MUTEX_OPTION ||
             s->group != g || s->page_id != p || s->key0 != gkey) continue;
+        if (committed == FX_VIDEO_MENU_COMMITTED) s->native_confirmed = 1u;
         if (is_stock) {
             if (first && s->key1 == first && s->visible && s->enabled && eval_conds_locked(s->cond))
                 fallback = s;
