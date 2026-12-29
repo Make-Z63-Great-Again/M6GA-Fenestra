@@ -173,10 +173,11 @@ __attribute__((visibility("hidden"))) void fxi_gyro_pending_open(FxZ63RecordingS
 __attribute__((visibility("hidden"))) FxZ63RecordingSnapshot fxi_gyro_movie_snapshot(void);
 __attribute__((visibility("hidden"))) uint32_t fxi_gyro_movie_state(void);
 __attribute__((visibility("hidden"))) void fxi_gyro_missed_sample(uint32_t word);
-__attribute__((visibility("hidden"))) void fxi_gyro_missed_result(uint32_t word);
+__attribute__((visibility("hidden"))) void fxi_gyro_missed_result(uint32_t word, uint32_t session);
+__attribute__((visibility("hidden"))) void fxi_gyro_sync_unbound(uint32_t word, uint32_t session);
 __attribute__((visibility("hidden"))) void fx_z63_gyro_result_hook(
     uint32_t kind, uint64_t source, const uint8_t *output, uint64_t alternate,
-    uint32_t entry_clip, uint64_t entry_lease);
+    uint32_t entry_clip, uint64_t entry_lease, uint32_t entry_ticket);
 __attribute__((visibility("hidden"))) void fxi_gyro_clip_timing(uint32_t id, FxZ63GyroClipTiming *out);
 __attribute__((visibility("hidden"))) int32_t fxi_gyro_card_open(const char *path, uint32_t flags, uint32_t attr);
 __attribute__((visibility("hidden"))) uint32_t fxi_gyro_card_write(int32_t fd, const void *buf, uint32_t bytes, uint32_t *done);

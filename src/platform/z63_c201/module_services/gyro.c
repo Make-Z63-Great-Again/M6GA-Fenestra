@@ -184,6 +184,9 @@ static uint32_t clip_distance(uint32_t newer, uint32_t older)
 /* A delayed hook must never charge a miss to a new recording or a reused slot.
  * The upper word names the active clip; the lower word counts lock misses. */
 static _Atomic uint64_t stream_misses, result_misses;
+/* An empty take can reuse a clip number. Tag its losses with the recorder
+ * session until the path or EVR stream identifies this slot. */
+static _Atomic uint64_t early_result_misses[GYRO_CLIPS];
 
 static void note_miss(_Atomic uint64_t *counter, uint32_t word)
 {
@@ -200,7 +203,41 @@ void fxi_gyro_missed_sample(uint32_t word)
     note_miss(&stream_misses, word);
 }
 
-void fxi_gyro_missed_result(uint32_t word) { note_miss(&result_misses, word); }
+void fxi_gyro_missed_result(uint32_t entry, uint32_t session)
+{
+    uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
+    if (fxi_gyro_clip_id(word) != fxi_gyro_clip_id(entry) || (word & GYRO_CLIP_SKIP)) return;
+    uint32_t advance = fxi_gyro_other_session(word, session) ? 1u : 0u;
+    if (!advance && (word & (GYRO_CLIP_HAS_PATH | GYRO_CLIP_HAS_SAMPLES))) {
+        note_miss(&result_misses, word);
+        return;
+    }
+    if (!session) return;
+    uint32_t index = (fxi_gyro_clip_id(word) + advance) % GYRO_CLIPS;
+    _Atomic uint64_t *counter = &early_result_misses[index];
+    uint64_t tag = atomic_load_explicit(counter, memory_order_relaxed);
+    while (atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire) == word &&
+           fxi_gyro_movie_snapshot().session == session) {
+        uint32_t count = (tag >> 32) == session ? (uint32_t)tag : 0u;
+        if (count == UINT32_MAX || atomic_compare_exchange_weak_explicit(counter, &tag,
+                ((uint64_t)session << 32) | (count + 1u), memory_order_relaxed, memory_order_relaxed)) return;
+    }
+}
+
+/* Results preceding both the first sample and the path are a private suffix
+ * of the FIFO. An abandoned take must not publish a clip, consume capacity
+ * or contaminate the next take. The stream lock also protects the consumer. */
+void fxi_gyro_sync_unbound(uint32_t word, uint32_t session)
+{
+    if (word & (GYRO_CLIP_HAS_PATH | GYRO_CLIP_HAS_SAMPLES | GYRO_CLIP_SKIP)) return;
+    GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(word) % GYRO_CLIPS];
+    uint32_t prior = atomic_load_explicit(&slot->session, memory_order_relaxed);
+    if (!prior || prior == session) return;
+    FxZ63GyroRing *ring = &fxi_gyro.ring;
+    ring->result_head = (ring->result_head - slot->result_rows) & ring->result_mask;
+    slot->result_rows = slot->result_lost = 0u;
+    atomic_store_explicit(&slot->session, 0u, memory_order_relaxed);
+}
 
 void fxi_gyro_clip_timing(uint32_t id, FxZ63GyroClipTiming *out)
 {
@@ -250,6 +287,7 @@ uint32_t fxi_gyro_clip_observe(FxZ63RecordingSnapshot take)
     /* Two recordings can pass between callbacks. A pathless sample still
      * belongs to its own take, even when no idle tick separated them. */
     uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
+    fxi_gyro_sync_unbound(word, take.phase == 2u ? take.session : 0u);
     if (fxi_gyro_other_session(word, take.session)) return fxi_gyro_clip_transition(0u, UINT64_MAX);
     return take.phase == 2u ? word : fxi_gyro_clip_transition(take.phase, UINT64_MAX);
 }
@@ -275,10 +313,14 @@ uint32_t fxi_gyro_clip_transition(uint32_t state, uint64_t ticks)
                 uint64_t prev = atomic_exchange_explicit(&stream_misses,
                     (uint64_t)next << 32, memory_order_relaxed);
                 atomic_fetch_add_explicit(&slot->dropped, (uint32_t)prev, memory_order_relaxed);
-                uint32_t lost = (uint32_t)atomic_exchange_explicit(&result_misses,
+                uint64_t lost = (uint32_t)atomic_exchange_explicit(&result_misses,
                     (uint64_t)next << 32, memory_order_relaxed);
+                uint64_t early = atomic_exchange_explicit(
+                    &early_result_misses[fxi_gyro_clip_id(word) % GYRO_CLIPS], 0u, memory_order_relaxed);
+                if ((early >> 32) == atomic_load_explicit(&slot->session, memory_order_relaxed))
+                    lost += (uint32_t)early;
                 slot->result_lost += lost > UINT32_MAX - slot->result_lost ?
-                    UINT32_MAX - slot->result_lost : lost;
+                    UINT32_MAX - slot->result_lost : (uint32_t)lost;
             }
             return wanted;
         }
@@ -307,7 +349,10 @@ void fxi_gyro_clips_reset(void)
 {
     uint32_t next = (fxi_gyro_clip_id(atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire)) + 1u) &
         GYRO_CLIP_MASK;
-    for (uint32_t i = 0u; i < GYRO_CLIPS; ++i) fxi_gyro_clip_clear(i);
+    for (uint32_t i = 0u; i < GYRO_CLIPS; ++i) {
+        fxi_gyro_clip_clear(i);
+        atomic_store_explicit(&early_result_misses[i], 0u, memory_order_relaxed);
+    }
     atomic_store_explicit(&stream_misses, (uint64_t)next << 32, memory_order_relaxed);
     atomic_store_explicit(&result_misses, (uint64_t)next << 32, memory_order_relaxed);
     atomic_store_explicit(&fxi_gyro_clip_oldest, next, memory_order_release);

@@ -100,7 +100,7 @@ static int g_alloc_calls, g_short_write, g_stop_during_write;
 static int compact_motion, compact_results;
 static uint32_t g_result_word;
 extern _Atomic uint32_t fxi_gyro_clip;
-extern void fx_z63_gyro_result_hook(uint32_t, uint64_t, const uint8_t *, uint64_t, uint32_t, uint64_t);
+extern void fx_z63_gyro_result_hook(uint32_t, uint64_t, const uint8_t *, uint64_t, uint32_t, uint64_t, uint32_t);
 int fx_z63_app_ready(void) { return g_ready; }
 int fx_test_video_gate(uint32_t id) { assert(id == 5u); return g_gate; }
 void *fx_test_gyro_alloc(uint32_t bytes) {
@@ -346,7 +346,7 @@ int main(int argc, char **argv) {
     put_sample(0, 0, 0); /* lock collision before the first valid sample */
     /* With history alone a contended result callback must not advertise
      * a lost result on v1. The portable writer rejects that combination. */
-    fx_z63_gyro_result_hook(1, g_evr_base, NULL, 0, fxi_gyro_clip, 11u);
+    fx_z63_gyro_result_hook(1, g_evr_base, NULL, 0, fxi_gyro_clip, 11u, recorder_word);
     fxi_gyro_stream_give();
     put_sample(10, -20, 30);
     put_sample(90, 90, 90); /* duplicate timestamp */
@@ -883,14 +883,14 @@ int main(int argc, char **argv) {
         put_sample(2, 3, 4);
         uint32_t word = fxi_gyro_clip;
         uint8_t output[132] = {0};
-        fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word, 13u); /* expired lease */
-        fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word - 8u, 14u); /* expired clip */
+        fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word, 13u, recorder_word); /* expired lease */
+        fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word - 8u, 14u, recorder_word); /* expired clip */
         assert(fxi_gyro_stream_try());
-        fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word, 14u);
+        fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word, 14u, recorder_word);
         fxi_gyro_stream_give();
         for (unsigned i = 0; i < (pass ? 2u : 1025u); ++i) {
             output[0] = (uint8_t)(pass * 100u + i);
-            fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word, 14u);
+            fx_z63_gyro_result_hook(1, g_evr_base, output, 0, word, 14u, recorder_word);
         }
         fx_z63_recording_stopped();
         ++g_ticks;
@@ -913,6 +913,68 @@ int main(int argc, char **argv) {
         }
         events.max_samples = 0;
         assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_RELEASE, &events, sizeof(events), &a) == FX_OK);
+    }
+    /* Results can precede both the first EVR sample and the movie path.
+     * Canceled and superseded recordings must not lend their rows to the next one. */
+    for (unsigned step = 0; step < 4; ++step) {
+        uint8_t out[132] = {0x7f};
+        start_recorder();
+        uint32_t entry = fxi_gyro_clip;
+        uint32_t obsolete = recorder_word;
+        fx_z63_gyro_result_hook(1, g_evr_base, out, 0, entry, 14u, recorder_word);
+        assert(fxi_gyro_stream_try());
+        fx_z63_gyro_result_hook(2, 0, out, 0, entry, 14u, recorder_word);
+        fxi_gyro_stream_give();
+        if (step & 1u) {
+            fx_z63_recording_stopped();
+            fx_z63_gyro_tick();
+            assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_GET, 0, 0, &a) == FX_OK);
+            assert(!a.value[0]);
+        }
+        start_recorder(); /* No idle observation on even steps. */
+        assert(recorder_word != obsolete);
+        assert(fxi_gyro_clip == entry);
+        fx_z63_gyro_result_hook(2, 0, out, 0, entry, 14u, obsolete);
+        fx_z63_gyro_result_hook(2, 0, out, 0, entry, 14u, 0);
+        if (step == 2u) fx_z63_movie_created(g_descriptor, recorder_word, 14u, 1u);
+        uint64_t begin = ++g_ticks;
+        for (unsigned kind = 1u; kind <= 3u; ++kind) {
+            out[0] = (uint8_t)(step * 10u + kind);
+            fx_z63_gyro_result_hook(kind, 0, out, 0, fxi_gyro_clip, 14u, recorder_word);
+            ++g_ticks;
+        }
+        /* Count invalid output and a lock collision. Ignore stale owners. */
+        fx_z63_gyro_result_hook(2, 0, NULL, 0, fxi_gyro_clip, 14u, recorder_word);
+        assert(fxi_gyro_stream_try());
+        fx_z63_gyro_result_hook(2, 0, out, 0, fxi_gyro_clip, 13u, recorder_word);
+        fx_z63_gyro_result_hook(2, 0, out, 0, fxi_gyro_clip, 14u, recorder_word);
+        if (step == 3u) fx_z63_movie_created(g_descriptor, recorder_word, 14u, 1u);
+        fxi_gyro_stream_give();
+        if (!step) fx_z63_movie_created(g_descriptor, recorder_word, 14u, 1u);
+        put_sample(4, 1, 3);
+        if (step == 1u) fx_z63_movie_created(g_descriptor, recorder_word, 14u, 1u);
+        ++g_ticks;
+        out[0] = 90u;
+        fx_z63_gyro_result_hook(1, 0, out, 0, fxi_gyro_clip, 14u, recorder_word);
+        fx_z63_recording_stopped();
+        ++g_ticks;
+        assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_TIMING, 0, 0, &a) == FX_OK);
+        assert(a.value[1] == 2u && (a.value[2] >> 32) == 4u);
+        assert((a.value[3] >> 32) == 2u);
+        memcpy(&timing, a.data, sizeof(timing));
+        assert(timing.flags == 7u && timing.first_ticks == begin + 3u);
+        FxZ63GyroClipRequest read = {timing.id, 4u};
+        assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_RESULTS, &read, sizeof(read), &a) == FX_OK);
+        assert(a.value[0] == 4u && a.bytes == 4u * sizeof(FxZ63GyroResultWire));
+        for (unsigned i = 0; i < 4; ++i) {
+            FxZ63GyroResultWire event;
+            memcpy(&event, a.data + i * sizeof(event), sizeof(event));
+            assert(event.kind == (i == 3 ? 1u : i + 1u));
+            assert(event.observed == (i == 3) && event.ticks == begin + i + (i == 3));
+            assert(event.data[0] == (i == 3 ? 90u : 10u * step + i + 1u));
+        }
+        read.max_samples = 0;
+        assert(call_gyro(&own, 14u, FX_Z63_GYRO_CLIP_RELEASE, &read, sizeof(read), &a) == FX_OK);
     }
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 13u, 0, 0) == FX_OK);
     assert(call_gyro(&own, 14u, FX_Z63_GYRO_STATUS, 0, 0u, &a) == FX_OK);

@@ -174,6 +174,13 @@ fx_z63_gyro_create_gate:
     add x16, x16, :lo12:fxi_gyro_clip
     ldar w17, [x16]
     str w17, [sp, #40]
+#if FX_Z63_SERVICE_COUNT
+    /* The clip number alone does not change on an abandoned empty take. */
+    adrp x16, fx_z63_recording_word
+    add x16, x16, :lo12:fx_z63_recording_word
+    ldar w17, [x16]
+    str w17, [sp, #44]
+#endif
     ldr x16, 2f
     blr x16
     stp x0, x1, [sp, #48]
@@ -182,6 +189,11 @@ fx_z63_gyro_create_gate:
     ldr x3, [sp, #8]
     ldr w4, [sp, #40]
     ldr x5, [sp, #32]
+#if FX_Z63_SERVICE_COUNT
+    ldr w6, [sp, #44]
+#else
+    mov w6, wzr
+#endif
     bl fx_z63_gyro_result_hook
     ldp x0, x1, [sp, #48]
     ldr x30, [sp]

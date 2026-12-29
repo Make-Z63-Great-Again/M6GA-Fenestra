@@ -329,6 +329,13 @@ before any reads. Always release a clip, including after a partial read.
 - Operation 19 reads up to four 176-byte FxZ63GyroResultWire rows in v2.
   The counter is sampled at observation. The number of accepted samples so
   far is a watermark. It does not establish a frame or exposure match.
+  During a tracked recording, a result may arrive before both the first EVR
+  sample and the filename. Its watermark is zero and its counter can precede
+  the sample range. Such rows are retained only for the same recorder session.
+  A canceled take with neither samples nor a path releases its provisional
+  rows without emitting an empty clip. Observed lock losses for a recognized
+  session contribute to the v2 result loss count, including before its path.
+  Unknown legacy takes still require a path or sample to identify a result.
   Kind 1 records the two signed mixer outputs and, when available, the
   33 bytes of corresponding inputs and the scale code. Kinds 2 and 3
   distinguish both synchronous electronic VR paths. Preserve the caller's

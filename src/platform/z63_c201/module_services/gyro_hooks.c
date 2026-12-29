@@ -259,6 +259,7 @@ static struct {
 static void remember_open(uint32_t clip, const char *path, uint64_t ticks, uint32_t session)
 {
     if (clip & (GYRO_CLIP_SKIP | GYRO_CLIP_HAS_PATH)) return;
+    fxi_gyro_sync_unbound(clip, session);
     GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(clip) % GYRO_CLIPS];
     atomic_store_explicit(&slot->session, session, memory_order_relaxed);
     slot->open_ticks = ticks;

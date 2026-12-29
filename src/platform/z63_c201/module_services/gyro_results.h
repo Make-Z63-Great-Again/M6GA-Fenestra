@@ -67,7 +67,7 @@ static void result_eis(FxZ63GyroResultWire *row, uint64_t source, const uint8_t 
 /* The stock function has already returned. No call here waits for a lock,
  * allocates memory, writes media or changes the stock arguments or output. */
 void fx_z63_gyro_result_hook(uint32_t kind, uint64_t source, const uint8_t *output,
-                             uint64_t alternate, uint32_t entry_clip, uint64_t entry_lease)
+                             uint64_t alternate, uint32_t entry_clip, uint64_t entry_lease, uint32_t entry_ticket)
 {
     /* A history-only lease cannot lose results. Counting a lock miss here
      * would advertise an invalid v1 result count and suppress the GVR. */
@@ -76,8 +76,13 @@ void fx_z63_gyro_result_hook(uint32_t kind, uint64_t source, const uint8_t *outp
         entry_lease != atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire)) return;
     FxZ63RecordingSnapshot take = fxi_gyro_movie_snapshot();
     if (take.phase != 2u) return;
+#if FX_Z63_SERVICE_COUNT
+    if (take.session ? fx_z63_recording_open_session(entry_ticket) != take.session : entry_ticket != 0u) return;
+#else
+    (void)entry_ticket;
+#endif
     if (!fxi_gyro_stream_try()) {
-        if (!fxi_gyro_other_session(entry_clip, take.session)) fxi_gyro_missed_result(entry_clip);
+        fxi_gyro_missed_result(entry_clip, take.session);
         return;
     }
     FxZ63GyroRing *ring = &fxi_gyro.ring;
@@ -85,10 +90,17 @@ void fx_z63_gyro_result_hook(uint32_t kind, uint64_t source, const uint8_t *outp
         entry_lease != atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire)) goto done;
     const FxZ63RecordingSnapshot now = fxi_gyro_movie_snapshot();
     if (now.phase != 2u || now.session != take.session) goto done;
+    uint32_t prior = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
+    if (fxi_gyro_clip_id(prior) != fxi_gyro_clip_id(entry_clip) || (prior & GYRO_CLIP_SKIP)) goto done;
+    /* A new recorder session may itself be the first observer of the old
+     * take ending. Validate the entry before advancing that old clip. */
     uint32_t word = fxi_gyro_clip_observe(now);
-    if (fxi_gyro_clip_id(word) != fxi_gyro_clip_id(entry_clip) ||
-        (word & GYRO_CLIP_SKIP) || !(word & (GYRO_CLIP_HAS_PATH | GYRO_CLIP_HAS_SAMPLES))) goto done;
+    if (word & GYRO_CLIP_SKIP) goto done;
     GyroClipSlot *slot = &fxi_gyro_clips[fxi_gyro_clip_id(word) % GYRO_CLIPS];
+    if (!(word & (GYRO_CLIP_HAS_PATH | GYRO_CLIP_HAS_SAMPLES))) {
+        if (!now.session) goto done;
+        atomic_store_explicit(&slot->session, now.session, memory_order_relaxed);
+    }
     uint32_t next = (ring->result_head + 1u) & ring->result_mask;
     uint64_t ticks = fw_ticks();
     if (!output || next == ring->result_tail || ticks == UINT64_MAX) {
