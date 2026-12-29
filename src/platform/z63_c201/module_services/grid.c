@@ -12,7 +12,11 @@ static _Atomic uint32_t s_grid_published;
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 
-enum { GRID_LOCKED, GRID_UNLOCKED, GRID_RESTORE_PENDING };
+enum {
+    GRID_LOCKED = 0u, GRID_UNLOCKED = 1u,
+    GRID_PHOTO_PENDING = 2u, GRID_VIDEO_PENDING = 4u,
+    GRID_RESTORE_PENDING = GRID_UNLOCKED | GRID_PHOTO_PENDING | GRID_VIDEO_PENDING
+};
 
 extern void *fx_port_allocate(uint32_t bytes);
 
@@ -264,21 +268,30 @@ int fx_grid_set_unlock(int enable) {
     return 1;
 }
 
-/* The first live grid can predate the saved selection. Only the UI task
- * may ask stock to recompute geometry. Leave hidden layers to stock. */
+/* d16 and g17 may first become visible on different UI polls. */
 void fx_z63_grid_ui_refresh(void) {
-    uint32_t pending = GRID_RESTORE_PENDING;
-    if (atomic_load_explicit(&s_grid_want_unlock, memory_order_acquire) != pending) return;
-    uint32_t view = fx_z63_live_view();
-    if (view == Z63_VIEW_UNKNOWN) return;
-    if (!atomic_compare_exchange_strong_explicit(&s_grid_want_unlock, &pending, GRID_UNLOCKED,
-                                                 memory_order_acq_rel, memory_order_relaxed)) return;
-    if (!fx_z63_service_master_allowed() || !fw_float() || !fx_z63_grid_visible()) return;
-    uint32_t mode = view == Z63_VIEW_VIDEO;
+    uint32_t state = atomic_load_explicit(&s_grid_want_unlock, memory_order_acquire);
+    if (state <= GRID_UNLOCKED) return;
+    if (!fx_z63_service_master_allowed()) {
+        atomic_compare_exchange_strong(&s_grid_want_unlock, &state, GRID_UNLOCKED);
+        return;
+    }
+    const uint32_t view = fx_z63_live_view();
+    const uint32_t mode = view == Z63_VIEW_VIDEO;
+    const uint32_t bit = mode ? GRID_VIDEO_PENDING : GRID_PHOTO_PENDING;
+    if (view == Z63_VIEW_UNKNOWN || !(state & bit) || !fw_float() || !fx_z63_grid_visible()) return;
+
+    uint32_t remaining = state & ~bit;
+    if (!atomic_compare_exchange_strong(&s_grid_want_unlock, &state, remaining)) return;
     uint32_t selected;
     if (!fx_grid_override(mode, &selected) || selected == stock_property(k_grid_bind[mode].prop)) return;
     uint32_t eligible = ((uint32_t (*)(void))(uintptr_t)Z63_GRID_STOCK_ELIGIBLE)() & 1u;
-    if (eligible && fx_grid_is_unlocked() && fx_z63_service_master_allowed())
+    if (!eligible || fx_z63_live_view() != view || !fx_z63_grid_visible()) {
+        /* Retry only in this session. Never re-arm a stopped or replaced request. */
+        atomic_compare_exchange_strong(&s_grid_want_unlock, &remaining, state);
+        return;
+    }
+    if (atomic_load(&s_grid_want_unlock) == remaining && fx_z63_service_master_allowed())
         ((void (*)(uint32_t))(uintptr_t)Z63_GRID_STOCK_REFRESH)(eligible);
 }
 

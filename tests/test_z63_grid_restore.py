@@ -19,10 +19,10 @@ void *fx_port_allocate(uint32_t bytes) { (void)bytes; return 0; } /* menu not re
 void *fx_z63_current_page(void) { return 0; }
 int master = 1;
 int fx_z63_port_master_on(void) { return master; }
-uint32_t unlock(uint32_t photo, uint32_t video) {
+uint32_t unlock(uint32_t photo, uint32_t video, uint32_t enable) {
     FxServiceRequest q = {0};
     FxServiceReply a;
-    GridUnlock u = {1, photo, video, 0};
+    GridUnlock u = {enable, photo, video, 0};
     q.bytes = sizeof u;
     memcpy(q.data, &u, sizeof u);
     return (uint32_t)fx_grid_call(0, GRID_SET_UNLOCK, &q, &a);
@@ -99,7 +99,15 @@ class GridRestore(unittest.TestCase):
         stub(0x403edebc, lambda group: events.append(('wake', group, cpu.reg_read(r.UC_ARM64_REG_W1))))
         stub(0x403e9510, lambda arg: events.append(('poll', arg)) or 0x45)
         stub(0x403ffcd0, lambda key: stock[key])
-        stub(0x40439370, lambda _: events.append('eligible') or eligible)
+        switch_mode = False
+
+        def check_eligible(_):
+            events.append('eligible')
+            if switch_mode:
+                cpu.mem_write(mode, bytes([1]))
+            return eligible
+
+        stub(0x40439370, check_eligible)
         stub(0x40438f94, lambda enable: events.append(('redraw', enable)))
         screen, pipe, mode = 0xa03f28edc, 0xa03d42100, 0xa0343bdb0
         cpu.mem_write(pipe, struct.pack('<I', 2))
@@ -114,7 +122,7 @@ class GridRestore(unittest.TestCase):
             self.assertEqual(call(addr['fx_z63_grid_property'], 0x2001801), old)
             events.clear()
             for _ in range(2):
-                self.assertEqual(call(addr['unlock'], 5, 5), 0)
+                self.assertEqual(call(addr['unlock'], 5, 5, 1), 0)
                 call(addr['fx_z63_grid_tick'])
             self.assertEqual(events, [('wake', flags, 0x200000)])
             self.assertEqual(call(poll, flags), 0x45)
@@ -122,7 +130,7 @@ class GridRestore(unittest.TestCase):
             cpu.mem_write(screen, bytes([1]))
             self.assertEqual(call(poll, flags), 0x45)
             self.assertEqual(call(addr['fx_z63_grid_property'], 0x2001801), 5)
-            self.assertEqual(call(addr['unlock'], 5, 5), 0)
+            self.assertEqual(call(addr['unlock'], 5, 5, 1), 0)
             call(poll, flags)
             self.assertEqual(events[2:], [('poll', flags), 'eligible', ('redraw', 1), ('poll', flags)])
             call(addr['fx_grid_stop'])
@@ -133,7 +141,7 @@ class GridRestore(unittest.TestCase):
                 eligible = int(case != 'ineligible')
                 cpu.mem_write(mode, bytes([case == 'same_video_grid']))
                 cpu.mem_write(lcd_grid, bytes([case != 'hidden']))
-                self.assertEqual(call(addr['unlock'], 5, 5), 0)
+                self.assertEqual(call(addr['unlock'], 5, 5, 1), 0)
                 if case == 'stop':
                     call(addr['fx_grid_stop'])
                 cpu.mem_write(addr['master'], bytes([case != 'master_off']))
@@ -144,5 +152,57 @@ class GridRestore(unittest.TestCase):
                 eligible = 1
                 call(poll, flags)
                 expected = ['eligible'] if case == 'ineligible' else []
-                self.assertEqual(events, [('poll', flags), *expected, ('poll', flags)])
+                retry = ['eligible', ('redraw', 1)] if case in ('hidden', 'ineligible') else []
+                call(poll, flags)
                 call(addr['fx_grid_stop'])
+                self.assertEqual(events, [('poll', flags), *expected, ('poll', flags), *retry, ('poll', flags)])
+
+        photo, video = 0x2001801, 0x2001869
+        stock = {photo: 7, video: 5}
+        for saved_video in (5, 7):
+            with self.subTest(saved_video=saved_video):
+                # First visible view is g17. It must not consume d16's saved 4:3.
+                events.clear()
+                self.assertEqual(call(addr['unlock'], 5, saved_video, 1), 0)
+                for movie in (1, 0, 1, 0):
+                    cpu.mem_write(mode, bytes([movie]))
+                    self.assertEqual(call(poll, flags), 0x45)
+                    self.assertEqual(call(addr['fx_z63_grid_property'], photo), 7 if movie else 5)
+                    self.assertEqual(call(addr['fx_z63_grid_property'], video), saved_video if movie else 5)
+                call(addr['fx_grid_stop'])
+                first = ['eligible', ('redraw', 1)] if saved_video != 5 else []
+                self.assertEqual(events, [('wake', flags, 0x200000), ('poll', flags), *first,
+                                          ('poll', flags), 'eligible', ('redraw', 1), ('poll', flags), ('poll', flags)])
+
+        # The mode can change while the stock eligibility routine is running.
+        self.assertEqual(call(addr['unlock'], 5, 7, 1), 0)
+        events.clear()
+        switch_mode = True
+        call(poll, flags)
+        switch_mode = False
+        self.assertEqual(events, [('poll', flags), 'eligible'])
+        call(poll, flags)
+        cpu.mem_write(mode, bytes([0]))
+        call(poll, flags)
+        self.assertEqual(events[2:], [('poll', flags), 'eligible', ('redraw', 1)] * 2)
+        call(addr['fx_grid_stop'])
+
+        # Disable while hidden, then re-enable with a different saved selection.
+        cpu.mem_write(lcd_grid, bytes([0]))
+        self.assertEqual(call(addr['unlock'], 4, 7, 1), 0)
+        self.assertEqual(call(addr['fx_z63_grid_property'], photo), 4)
+        call(poll, flags)
+        self.assertEqual(call(addr['unlock'], 255, 255, 0), 0)
+        self.assertEqual(call(addr['fx_z63_grid_property'], photo), 7)
+        events.clear()
+        self.assertEqual(call(addr['unlock'], 5, 5, 1), 0)
+        call(poll, flags)
+        cpu.mem_write(evf, bytes([1]))
+        cpu.mem_write(evf_grid, bytes([1]))
+        call(poll, flags)
+        self.assertEqual(call(addr['fx_z63_grid_property'], photo), 5)
+        call(poll, flags)
+        self.assertEqual(events, [('wake', flags, 0x200000), ('poll', flags), ('poll', flags),
+                                  'eligible', ('redraw', 1), ('poll', flags)])
+        call(addr['fx_grid_stop'])
+        self.assertEqual(call(addr['fx_z63_grid_property'], photo), 7)
