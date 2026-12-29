@@ -8,6 +8,7 @@
 
 #pragma weak fx_z63_m3_proj_is_row
 #pragma weak fx_z63_m3_proj_enabled
+#pragma weak fx_z63_menu3_has_child_for_row
 
 static uint32_t vn_hash(const void *data, size_t n) {
     const uint8_t *bytes = (const uint8_t *)data;
@@ -110,20 +111,6 @@ FXI_VN_HIDDEN void fxi_vn_stock_row_state(uintptr_t page, uint32_t row, uint32_t
     }
     (void)VN_FN(Z63_VN_STOCK_ROW_STATE,
                 uint64_t (*)(uintptr_t, uint32_t, uint32_t))(page, row, disabled);
-}
-
-FXI_VN_HIDDEN void fxi_vn_sync_tone_extra(FxNativePage *p) {
-    const FxNativeDescriptor *d = p ? (const FxNativeDescriptor *)p->descriptor : 0;
-    const FxNativeRow *rows = d ? (const FxNativeRow *)d->rows : 0;
-    if (!rows || d->count <= Z63_VN_TONE_PROJ_COUNT) return;
-    for (uint32_t i = Z63_VN_TONE_PROJ_COUNT; i < d->count; ++i) {
-        uint32_t rid = rows[i].word[6];
-        int en = 0;
-        if (fx_z63_m3_proj_is_row && fx_z63_m3_proj_is_row(rid)) {
-            int vis = fx_z63_m3_proj_enabled && fx_z63_m3_proj_enabled(rid, &en);
-            fxi_vn_stock_row_state((uintptr_t)p, i, vis ? 0u : 1u);
-        }
-    }
 }
 
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_mark(FxNativePage *p, uint32_t id, uint32_t on) {
@@ -244,19 +231,6 @@ FXI_VN_HIDDEN uint32_t fxi_vn_stock_parent(void) { return 0u; }
 FXI_VN_HIDDEN void fxi_vn_stock_row_state(uintptr_t page, uint32_t row, uint32_t disabled) {
     (void)page; (void)row; (void)disabled;
 }
-FXI_VN_HIDDEN void fxi_vn_sync_tone_extra(FxNativePage *p) {
-    const FxNativeDescriptor *d = p ? (const FxNativeDescriptor *)p->descriptor : 0;
-    const FxNativeRow *rows = d ? (const FxNativeRow *)d->rows : 0;
-    if (!rows || d->count <= Z63_VN_TONE_PROJ_COUNT) return;
-    for (uint32_t i = Z63_VN_TONE_PROJ_COUNT; i < d->count; ++i) {
-        uint32_t rid = rows[i].word[6];
-        int en = 0;
-        if (fx_z63_m3_proj_is_row && fx_z63_m3_proj_is_row(rid)) {
-            int vis = fx_z63_m3_proj_enabled && fx_z63_m3_proj_enabled(rid, &en);
-            fxi_vn_stock_row_state((uintptr_t)p, i, vis ? 0u : 1u);
-        }
-    }
-}
 
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_mark(FxNativePage *p, uint32_t id, uint32_t on) {
     (void)p; (void)id; (void)on; return 0u;
@@ -279,6 +253,30 @@ FXI_VN_HIDDEN void fxi_vn_stock_move_call(FxNativePage **nav, int tone, int touc
     (void)nav; (void)tone; (void)touch;
 }
 #endif
+
+FXI_VN_HIDDEN void fxi_vn_sync_tone_extra(FxNativePage *p, FxVideoList *v) {
+    const FxNativeDescriptor *d = p ? (const FxNativeDescriptor *)p->descriptor : 0;
+    FxNativeRow *rows = d ? (FxNativeRow *)d->rows : 0;
+    if (!rows || !d->events || d->count < Z63_VN_TONE_PROJ_COUNT) return;
+    /* A cached projection may outlive a child gate. Keep its ProRes N-Log
+     * arrow and event pointer in sync with the owned list checked by vn_owns. */
+    const unsigned donor = Z63_VN_TONE_DONOR_INDEX;
+    int child = fx_z63_menu3_has_child_for_row &&
+        fx_z63_menu3_has_child_for_row(Z63_VN_MENU_GROUP, Z63_VN_PAGE_TONE, v->rows[donor].word[6]);
+    uintptr_t route = (uintptr_t)(child ? v->log_events : v->actions);
+    v->events[donor] = route;
+    ((uintptr_t *)d->events)[donor] = route;
+    if (child) rows[donor].word[4] |= UINT32_C(0x40);
+    else rows[donor].word[4] &= ~UINT32_C(0x40);
+    for (uint32_t i = Z63_VN_TONE_PROJ_COUNT; i < d->count; ++i) {
+        uint32_t rid = rows[i].word[6];
+        int en = 0;
+        if (fx_z63_m3_proj_is_row && fx_z63_m3_proj_is_row(rid)) {
+            int vis = fx_z63_m3_proj_enabled && fx_z63_m3_proj_enabled(rid, &en);
+            fxi_vn_stock_row_state((uintptr_t)p, i, vis ? 0u : 1u);
+        }
+    }
+}
 
 /* --- Pure policy predicates --- */
 FXI_VN_HIDDEN uint32_t fxi_vn_stock_file_type(uint32_t id) {
@@ -444,7 +442,7 @@ FXI_VN_HIDDEN void fxi_vn_build_list(FxVideoList *v, const FxNativePage *p,
         v->rows[j] = rows[i];
         v->events[j] = (tone || i == donor)
             ? (uintptr_t)v->actions : events[i];
-        if (tone && (i == 5u || i == 8u)) {
+        if (tone && i == 8u) {
             v->rows[j].word[4] |= UINT32_C(0x40);
             v->events[j] = (uintptr_t)v->log_events;
         }

@@ -311,7 +311,7 @@ static uint64_t vn_tone_entry(FxNativePage *p) {
         for (unsigned i = 1u; i < Z63_VN_TONE_PROJ_COUNT; ++i)
             fxi_vn_stock_row_state((uintptr_t)p, i, 1u);
         fxi_vn_stock_row_state((uintptr_t)p, 0u, 0u);
-        fxi_vn_sync_tone_extra(p);
+        fxi_vn_sync_tone_extra(p, &s_vn.tones);
         (void)fxi_vn_stock_mark(p, s_vn.tones.rows[0].word[6], 1u);
         vn_help(p);
         return r;
@@ -320,13 +320,13 @@ static uint64_t vn_tone_entry(FxNativePage *p) {
         uint64_t r = fxi_vn_stock_tone_entry_base(p);
         for (unsigned i = Z63_VN_TONE_STOCK_COUNT; i < Z63_VN_TONE_PROJ_COUNT; ++i)
             fxi_vn_stock_row_state((uintptr_t)p, i, 1u);
-        fxi_vn_sync_tone_extra(p);
+        fxi_vn_sync_tone_extra(p, &s_vn.tones);
         return r;
     }
     int logs = parent == Z63_VN_STOCK_HV10 ? vn_logs_mask(owner) : 0;
     for (unsigned i = 0u; i < Z63_VN_TONE_PROJ_COUNT; ++i)
         fxi_vn_stock_row_state((uintptr_t)p, i, fxi_vn_visible(parent, i, logs) ? 0u : 1u);
-    fxi_vn_sync_tone_extra(p);
+    fxi_vn_sync_tone_extra(p, &s_vn.tones);
     uint32_t key = (parent == Z63_VN_STOCK_HV10)
         ? Z63_VN_KEY_TONE_H265 : Z63_VN_KEY_TONE_PRORES;
     uint32_t tone = fxi_vn_stock_get(&s_vn_cbs, key);
