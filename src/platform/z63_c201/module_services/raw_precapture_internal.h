@@ -9,7 +9,6 @@
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
-#define FX_Z63_PC_BATCH_SCAN    8u
 #define PC_DIMS                 ((UINT32_C(4040) << 16) | UINT32_C(6064))
 /* Hardware-verified StripByteCounts for 6064x4040 pre-capture HE/HE* NEFs
  * (_DSC3232-3258.NEF). Do not gate 6064x4040 on strip+0x48. */
@@ -53,6 +52,9 @@ enum {
 extern uint32_t fx_z63_pc_stock_hsfc(void);
 uint32_t fx_z63_pc_ui_hsfc(void);
 uint32_t fx_z63_pc_icon_read(uint32_t key);
+uint32_t fx_z63_pc_preview_read(const uint32_t *keys, uint32_t *values, uint32_t count);
+extern uint32_t fx_z63_pc_stock_display_get(const uint32_t *keys, uint32_t *values,
+                                             uint32_t count);
 extern uint32_t fx_z63_pc_stock_setting_get(uint32_t key);
 extern uint64_t fx_z63_pc_stock_mark(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);

@@ -40,5 +40,6 @@
 #define Z63_PC_STOCK_FILL          PC_U64(0x40e91e44)
 #define Z63_PC_STOCK_HSFC          PC_U64(0x403bdd94)
 #define Z63_PC_STOCK_SETTING_GET   PC_U64(0x403ffcd0)
+#define Z63_PC_STOCK_DISPLAY_GET   PC_U64(0x4040a8f8)
 
 #endif

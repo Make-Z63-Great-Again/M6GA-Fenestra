@@ -182,3 +182,9 @@ that needs megabytes for minutes borrows them instead (`include/port_module_memo
 - When the module stops, faults, closes the binding or the camera is switched off, the Port takes everything back.
   A piece whose pages cannot be taken out of the module's view is not given back to the camera.
 - At most 48 pieces per module and 64 in all.
+
+## Z6III C2.01 RAW 预拍摄取景显示（R7）
+
+`z63.raw.precapture` v1 的照片 i 菜单和取景控件使用独立的数据源。控件 0x36 比较前后两帧的画质和星标，再决定是否重绘。只处理 i 菜单时，退出菜单后原厂仍会用高速 JPEG 值绘制 FINE。取景数据在专属批读成功后、原厂比较前同步。441 个键中第 4、5 项（索引从 0 开始）是有效画质与星标，第 313、314、285 项是同帧选择的类型、JPEG 档位与星标。保留尺寸键，原厂按类型选择 RAW 或 JPEG 尺寸。i 菜单也读取所选星标。
+
+只允许经过前像匹配的界面调用点。原厂批读包装成功返回 1，读取失败、键表不符、无效组合、开关关闭和插件卸载均保留原值。不要替换公共批读、全局 HSFC、设置写入或原厂载入检查。回归同时检查原厂菜单光标、右上角主图标与轮廓、加号与后缀、尺寸和星标单独切换，确认没有变化时不重绘。

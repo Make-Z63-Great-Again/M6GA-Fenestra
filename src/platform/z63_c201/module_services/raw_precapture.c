@@ -153,11 +153,9 @@ int fx_z63_pc_ring_holds(const FxZ63PcRing *ring, uintptr_t strip)
     return 0;
 }
 
-/* Only the two still-quality picker layouts, their labels, cursor, dial
- * and icon call this adapter. Both layout dispatchers must pick their
- * matching 13-item descriptor (2 or 0x57) before a cursor can exceed 1.
- * Never change the recorder's HSFC predicate,
- * the settings provider, or the global effective quality. */
+/* The two i-menu layouts and the live-view quality widget share this
+ * eligibility check. Only the picker dispatchers select a 13-item list.
+ * The recorder and the global HSFC predicate always use stock values. */
 static int pc_regular_picker(void)
 {
     if (!atomic_load_explicit(&s_pc_ui_attached, memory_order_acquire) ||
@@ -174,20 +172,50 @@ uint32_t fx_z63_pc_ui_hsfc(void)
     return stock && pc_regular_picker() ? 0u : stock;
 }
 
-/* The quick-menu icon reads effective quality before choosing its table.
- * Keep the Nikon star/tier lookup and change only this one read. */
+/* Stock display codes: RAW + JPEG 0..2, RAW 3, JPEG 5..7. Never
+ * substitute a JPEG-only choice for an invalid or unknown combination. */
+static uint32_t pc_display_quality(uint32_t type, uint32_t tier)
+{
+    if (tier > 2u) return UINT32_MAX;
+    if (type == FX_Z63_RAW_PRECAPTURE_FRAME_RAW) return 3u;
+    if (type == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG) return tier;
+    if (type == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG) return 5u + tier;
+    return UINT32_MAX;
+}
+
 uint32_t fx_z63_pc_icon_read(uint32_t key)
 {
     const uint32_t stock = fx_z63_pc_stock_setting_get(key);
-    if (key != FX_Z63_PC_KEY_EFF_QUALITY || !pc_regular_picker() ||
-        !fx_z63_pc_stock_hsfc()) return stock;
+    if ((key != FX_Z63_PC_KEY_EFF_QUALITY && key != FX_Z63_PC_KEY_EFF_STAR) ||
+        !pc_regular_picker() || !fx_z63_pc_stock_hsfc()) return stock;
     const uint32_t type = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
     const uint32_t tier = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_JPEG_TIER);
-    if (type == FX_Z63_RAW_PRECAPTURE_FRAME_RAW) return 3u;
-    if (tier > 2u) return stock;
-    if (type == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG) return tier;
-    if (type == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG) return 5u + tier;
-    return stock;
+    const uint32_t star = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_STAR);
+    const uint32_t quality = pc_display_quality(type, tier);
+    if (quality == UINT32_MAX || star > 1u) return stock;
+    return key == FX_Z63_PC_KEY_EFF_STAR ? star : quality;
+}
+
+/* C2.01 stills live view copies slots 4 and 5 into widget 0x36 before
+ * comparing the previous frame. Use the corresponding selection in this
+ * very snapshot. The shared batch reader, other displays, recorder and
+ * size keys stay untouched. This stock wrapper returns 1 on success. */
+uint32_t fx_z63_pc_preview_read(const uint32_t *keys, uint32_t *values, uint32_t count)
+{
+    enum { Q = 4, STAR = 5, PICK_STAR = 285, TYPE = 313, TIER = 314, COUNT = 441 };
+    const uint32_t ok = fx_z63_pc_stock_display_get(keys, values, count);
+    if (ok != 1u || count != COUNT || !keys || !values ||
+        keys[Q] != FX_Z63_PC_KEY_EFF_QUALITY || keys[STAR] != FX_Z63_PC_KEY_EFF_STAR ||
+        keys[PICK_STAR] != FX_Z63_PC_KEY_STAR || keys[TYPE] != FX_Z63_PC_KEY_QUALITY ||
+        keys[TIER] != FX_Z63_PC_KEY_JPEG_TIER || values[Q] > 7u || values[STAR] > 1u ||
+        values[PICK_STAR] > 1u || !pc_regular_picker() || !fx_z63_pc_stock_hsfc())
+        return ok;
+    const uint32_t quality = pc_display_quality(values[TYPE], values[TIER]);
+    if (quality != UINT32_MAX) {
+        values[Q] = quality;
+        values[STAR] = values[PICK_STAR];
+    }
+    return ok;
 }
 
 static void fill_snapshot(FxZ63RawPrecaptureInputs *inputs)

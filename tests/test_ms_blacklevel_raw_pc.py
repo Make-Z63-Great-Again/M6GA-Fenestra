@@ -37,6 +37,7 @@ HARNESS = r'''
 #include "raw_precapture_addrs.h"
 extern uint32_t fx_z63_pc_ui_hsfc(void);
 extern uint32_t fx_z63_pc_icon_read(uint32_t key);
+extern uint32_t fx_z63_pc_preview_read(const uint32_t *, uint32_t *, uint32_t);
 #include "port_blacklevel.h"
 #include "port_raw_precapture.h"
 
@@ -147,10 +148,13 @@ uint32_t fx_z63_pc_stock_setting_get(uint32_t key) {
     }
 }
 
-int32_t fx_z63_pc_stock_batch_get(const uint32_t *keys, int32_t *values, uint32_t count) {
-    for (uint32_t i = 0u; i < count; ++i)
-        values[i] = (int32_t)fx_z63_pc_stock_setting_get(keys[i]);
-    return 0;
+/* The display wrapper reports success as 1. Keep the simulated snapshot
+ * independent of the current settings to detect a second, racy read. */
+static uint32_t g_display[441], g_display_result = 1u, g_display_calls;
+uint32_t fx_z63_pc_stock_display_get(const uint32_t *keys, uint32_t *values, uint32_t count) {
+    ++g_display_calls;
+    if (keys && values && count <= 441u) memcpy(values, g_display, count * sizeof(*values));
+    return g_display_result;
 }
 
 uint64_t fx_z63_pc_stock_mark(uint64_t req, uint64_t ids, uint64_t q,
@@ -414,6 +418,52 @@ static void make_raw_entry(uint64_t y_addr, uint8_t *entry) {
     memcpy(entry + 0x2b8u, &wmode, 4u);
 }
 
+static void verify_preview(uint32_t expected_q, uint32_t expected_star, int eligible) {
+    uint32_t keys[441] = {
+        [4] = FX_Z63_PC_KEY_EFF_QUALITY, [5] = FX_Z63_PC_KEY_EFF_STAR,
+        [285] = FX_Z63_PC_KEY_STAR, [313] = FX_Z63_PC_KEY_QUALITY, [314] = FX_Z63_PC_KEY_JPEG_TIER,
+    };
+    uint32_t out[441], expected[441];
+    for (unsigned i = 0; i < 441; ++i) g_display[i] = i + 10u;
+    g_display[4] = 6; g_display[5] = 0; g_display[285] = g_pc_star;
+    g_display[313] = g_pc_quality; g_display[314] = g_pc_tier;
+    memcpy(expected, g_display, sizeof(expected));
+    if (eligible) { expected[4] = expected_q; expected[5] = expected_star; }
+    const uint32_t calls = g_display_calls;
+    /* A dial change after the stock read must not mix two frames. */
+    const uint32_t type = g_pc_quality;
+    g_pc_quality = 2;
+    assert(fx_z63_pc_preview_read(keys, out, 441) == 1u);
+    g_pc_quality = type;
+    assert(g_display_calls == calls + 1u);
+    assert(memcmp(out, expected, sizeof(expected)) == 0);
+    assert(fx_z63_pc_icon_read(FX_Z63_PC_KEY_EFF_STAR) == expected[5]);
+    assert(fx_z63_pc_icon_read(FX_Z63_PC_KEY_EFF_QUALITY) == expected[4]);
+    assert(fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_EFF_QUALITY) == 6u);
+    assert(fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_EFF_STAR) == 0u);
+    if (!eligible) return;
+    g_display_result = 0;
+    assert(fx_z63_pc_preview_read(keys, out, 441) == 0u);
+    assert(memcmp(out, g_display, sizeof(out)) == 0);
+    g_display_result = 1;
+    assert(fx_z63_pc_preview_read(keys, out, 8) == 1u);
+    assert(memcmp(out, g_display, 8u * sizeof(*out)) == 0);
+    const unsigned slots[] = {4, 5, 285, 313, 314};
+    for (unsigned i = 0; i < 5; ++i) {
+        keys[slots[i]] ^= 1u;
+        assert(fx_z63_pc_preview_read(keys, out, 441) == 1u);
+        assert(memcmp(out, g_display, sizeof(out)) == 0);
+        keys[slots[i]] ^= 1u;
+    }
+    for (unsigned i = 4; i <= 5; ++i) {
+        uint32_t saved = g_display[i];
+        g_display[i] = UINT32_MAX;
+        assert(fx_z63_pc_preview_read(keys, out, 441) == 1u);
+        assert(memcmp(out, g_display, sizeof(out)) == 0);
+        g_display[i] = saved;
+    }
+}
+
 static void test_quality_picker(void) {
     FxPlatformOwner owner = {.owner = 1u, .generation = 1u};
     FxServiceRequest q = {0};
@@ -421,6 +471,7 @@ static void test_quality_picker(void) {
     const uint32_t key = FX_Z63_PC_KEY_EFF_QUALITY;
     g_ready = g_pc_gate = 1;
     assert(fx_z63_pc_ui_hsfc() == 1u && fx_z63_pc_icon_read(key) == 6u);
+    verify_preview(0, 0, 0);
     assert(fx_z63_raw_precapture_service.call(&owner, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &q, &a) == FX_OK);
     for (g_pc_release = 2u; g_pc_release <= 7u; ++g_pc_release) {
         for (g_pc_comp = 2u; g_pc_comp <= 4u; ++g_pc_comp) {
@@ -437,16 +488,31 @@ static void test_quality_picker(void) {
                 assert(fx_z63_pc_icon_read(key) == (regular ? 5u + g_pc_tier : 6u));
                 assert(fx_z63_pc_stock_setting_get(key) == 6u);
                 assert(fx_z63_pc_icon_read(FX_Z63_PC_KEY_RELEASE) == g_pc_release);
+                for (g_pc_star = 0; g_pc_star < 2; ++g_pc_star) {
+                    g_pc_quality = 0; verify_preview(g_pc_tier, g_pc_star, regular);
+                    g_pc_quality = 1; verify_preview(3, g_pc_star, regular);
+                    g_pc_quality = 3; verify_preview(5 + g_pc_tier, g_pc_star, regular);
+                }
+                g_pc_star = 0;
             }
         }
     }
-    g_pc_release = 3; g_pc_comp = 4; g_pc_tier = 1; g_pc_quality = 0;
+    g_pc_release = 3; g_pc_comp = 4; g_pc_tier = 1; g_pc_quality = 2;
+    verify_preview(0, 0, 0);
+    g_pc_quality = 0; g_pc_star = 2; verify_preview(0, 0, 0);
+    g_pc_star = 0; g_pc_tier = 3; verify_preview(0, 0, 0);
+    g_pc_tier = 1; g_pc_hdr = 0; verify_preview(0, 0, 0);
+    g_pc_hdr = 1; g_pc_raw_lossless = 1; verify_preview(0, 0, 0);
+    g_pc_raw_lossless = 0;
     g_master_on = 0;
+    verify_preview(0, 0, 0);
     assert(fx_z63_pc_ui_hsfc() == 1u && fx_z63_pc_icon_read(key) == 6u);
     g_master_on = 1; g_pc_gate = 0;
+    verify_preview(0, 0, 0);
     assert(fx_z63_pc_ui_hsfc() == 1u && fx_z63_pc_icon_read(key) == 6u);
     g_pc_gate = 1;
     fx_z63_raw_precapture_service.stop();
+    verify_preview(0, 0, 0);
     assert(fx_z63_pc_ui_hsfc() == 1u && fx_z63_pc_icon_read(key) == 6u);
     g_ready = g_pc_gate = 0;
 }
@@ -664,6 +730,7 @@ class BlacklevelRawPrecaptureTests(unittest.TestCase):
             'fx_z63_pc_stock_now',
             'fx_z63_pc_stock_fill',
             'fx_z63_pc_stock_setting_get',
+            'fx_z63_pc_stock_display_get',
         ):
             self.assertIn(sym, pc_s)
         self.assertNotIn('fx_z63_pc_hsfc', pc_s)
@@ -677,16 +744,24 @@ class BlacklevelRawPrecaptureTests(unittest.TestCase):
         pc_sites = re.findall(r'^#define\s+(Z63_PC_\w+_SITE)\s+PC_U64\((0x[0-9a-fA-F]+)\)', pc_h, re.M)
         self.assertEqual(len(pc_sites), 4)  # Capture sites only
         routes = json.loads((ROOT / "targets/z63-c201-module-services.json").read_text())["routes"]
-        ui = [r for r in routes if r["symbol"] in ("fx_z63_pc_ui_hsfc", "fx_z63_pc_icon_read")]
-        self.assertEqual(len(ui), 20)
+        targets = {"fx_z63_pc_ui_hsfc": "HSFC", "fx_z63_pc_icon_read": "SETTING_GET",
+                   "fx_z63_pc_preview_read": "DISPLAY_GET"}
+        ui = [r for r in routes if r["symbol"] in targets]
+        self.assertEqual(len(ui), 22)
         self.assertEqual(len(set(r["site"] for r in ui)), len(ui))
-        self.assertEqual(sum(r["symbol"] == "fx_z63_pc_icon_read" for r in ui), 1)
+        self.assertEqual(sum(r["symbol"] == "fx_z63_pc_ui_hsfc" for r in ui), 19)
+        self.assertEqual({r["site"] for r in ui if r["symbol"] == "fx_z63_pc_icon_read"},
+                         {"0x404fe6c4", "0x404fe6d0"})
+        self.assertEqual([r["site"] for r in ui if r["symbol"] == "fx_z63_pc_preview_read"],
+                         ["0x4043e614"])
+        self.assertTrue({"0x403bdd94", "0x406e8978", "0x40446840"}.isdisjoint(
+            r["site"] for r in routes))
         for r in ui:
             self.assertTrue(r["link"])
             word = int(r["before"], 0)
             self.assertEqual(word >> 26, 0x25)  # BL only, no replaced function entries
             dest = int(r["site"], 0) + (((word & 0x03ffffff) ^ 0x02000000) - 0x02000000) * 4
-            expected = "SETTING_GET" if r["symbol"] == "fx_z63_pc_icon_read" else "HSFC"
+            expected = targets[r["symbol"]]
             match = re.search(rf"Z63_PC_STOCK_{expected} +PC_U64\((0x[0-9a-f]+)\)", pc_h)
             self.assertEqual(dest, int(match[1], 0))
 

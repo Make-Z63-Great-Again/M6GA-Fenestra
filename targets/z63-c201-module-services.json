@@ -792,6 +792,12 @@
       "symbol": "fx_z63_pc_fill"
     },
     {
+      "site": "0x4043e614",
+      "before": "0x97ff30b9",
+      "link": true,
+      "symbol": "fx_z63_pc_preview_read"
+    },
+    {
       "site": "0x404690c4",
       "before": "0x97fd5334",
       "link": true,
@@ -886,6 +892,12 @@
       "before": "0x97fb23d9",
       "link": true,
       "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404fe6c4",
+      "before": "0x97fc0583",
+      "link": true,
+      "symbol": "fx_z63_pc_icon_read"
     },
     {
       "site": "0x404fe6d0",

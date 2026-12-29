@@ -59,3 +59,4 @@ PC_STOCK_TRAMP fx_z63_pc_stock_now,         Z63_PC_STOCK_NOW
 PC_STOCK_TRAMP fx_z63_pc_stock_fill,        Z63_PC_STOCK_FILL
 PC_STOCK_TRAMP fx_z63_pc_stock_setting_get, Z63_PC_STOCK_SETTING_GET
 PC_STOCK_TRAMP fx_z63_pc_stock_hsfc,        Z63_PC_STOCK_HSFC
+PC_STOCK_TRAMP fx_z63_pc_stock_display_get, Z63_PC_STOCK_DISPLAY_GET
