@@ -1002,6 +1002,12 @@
       "symbol": "fx_log_lv"
     },
     {
+      "site": "0x40434cac",
+      "before": "0x1400031a",
+      "link": false,
+      "symbol": "fx_z63_r3d_ne_hud"
+    },
+    {
       "site": "0x4059037c",
       "before": "0x97f9d8d3",
       "link": true,

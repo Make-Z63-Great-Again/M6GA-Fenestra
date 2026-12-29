@@ -4,6 +4,7 @@
   - camera.video.log_display v2
 """
 from __future__ import annotations
+import json
 import os
 
 from pathlib import Path
@@ -72,6 +73,13 @@ static int g_va_mapped = 1;
 static uint32_t g_va_variant;
 static uint64_t g_index_slot;
 static uint32_t g_stock_id;
+static int g_r3d_selected;
+static uint32_t g_hud[5];
+int fx_z63_r3d_ne_selected(void) { return g_r3d_selected; }
+extern void fx_z63_r3d_ne_hud(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+void fx_test_r3d_ne_hud_draw(uint32_t item, uint32_t front, uint32_t back, uint32_t fill, uint32_t edge) {
+    g_hud[0] = item; g_hud[1] = front; g_hud[2] = back; g_hud[3] = fill; g_hud[4] = edge;
+}
 static unsigned g_disp_menu_changes;
 void fx_z63_log_display_menu_changed(void) { ++g_disp_menu_changes; }
 void fx_log_stock_index(const uint32_t *id, VcLogIndex *out) {
@@ -778,7 +786,41 @@ static void test_copy_hooks(void) {
     assert(!fx_z63_video_color_photo_log_active(0));
 }
 
+static void test_r3d_ne_hud(void) {
+    /* A same-format pick leaves both native IDs unchanged. A different ID
+     * dirties the widget and keeps the two decoded images apart. */
+    const uint32_t stock[] = {0x4bu, 1u, 0u, 0x15d1u, 0x15d2u};
+    const uint32_t selected[] = {0x4bu, 1u, 0u, 0x7019u, 0x701au};
+    g_color_gate = 0; /* R3D alone, without any Log plugin. */
+    for (unsigned step = 0; step < 6; ++step) {
+        g_r3d_selected = step != 0 && step != 4;
+        g_master_on = step != 2;
+        g_ready = step != 3;
+        fx_z63_r3d_ne_hud(0x4b, 1, 0, 0x15d1, 0x15d2);
+        assert(!memcmp(g_hud, step == 1 || step == 5 ? selected : stock, sizeof(stock)));
+    }
+    for (unsigned i = 0; i < 5; ++i) {
+        uint32_t other[5]; memcpy(other, stock, sizeof(other));
+        other[i] ^= 1u;
+        fx_z63_r3d_ne_hud(other[0], other[1], other[2], other[3], other[4]);
+        assert(!memcmp(g_hud, other, sizeof(other)));
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        uint32_t id = stock[3+i];
+        VcLogIndex idx = {0};
+        fx_log_index(&id, &idx);
+        assert(g_stock_id == id && !idx.data); /* no global replacement */
+        id = selected[3+i];
+        fx_log_index(&id, &idx);
+        assert(idx.flags == 0x100 && idx.bytes > 24 && !memcmp(idx.data, "\x89PNG", 4));
+        assert(idx.data[19] == 82 + 4*i && idx.data[23] == 32 + 4*i);
+    }
+    g_r3d_selected = 0;
+    g_color_gate = 1;
+}
+
 int main(void) {
+    test_r3d_ne_hud();
     test_video_tone();
     test_log_display();
     test_video_color();
@@ -790,6 +832,15 @@ int main(void) {
 
 
 class VideoColorModuleServiceTests(unittest.TestCase):
+    def test_r3d_ne_hud_route(self) -> None:
+        routes = json.loads((ROOT / 'targets/z63-c201-module-services.json').read_text(encoding='utf-8'))['routes']
+        matches = [r for r in routes if int(r['site'], 0) == 0x40434cac]
+        self.assertEqual(len(matches), 1)
+        route = matches[0]
+        self.assertEqual(route['symbol'], 'fx_z63_r3d_ne_hud')
+        self.assertFalse(route['link'])  # tail branch to the stock pair renderer
+        self.assertEqual(int(route['before'], 0), 0x1400031a)
+
     def test_r_arch_11_no_raw_firmware_addrs_in_c(self) -> None:
         for name in (
             'video_color_svc.c',

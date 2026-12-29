@@ -28,8 +28,8 @@ static uint32_t g_check_on[8], g_check_rid[8], g_check_n;
 static uint32_t g_fn3_slot[2];
 static FxNativePage g_stock_119, g_stock_10a, g_stock_116, g_stock_117, g_stock_2d;
 static FxNativeDescriptor g_desc_119, g_desc_10a, g_desc_116, g_desc_117, g_desc_2d;
-static FxNativeRow g_rows_119[2], g_rows_10a[1], g_rows_116[4], g_rows_117[3], g_rows_2d[2];
-static uintptr_t g_evs_119[2], g_evs_10a[1], g_evs_116[4], g_evs_117[3], g_evs_2d[2];
+static FxNativeRow g_rows_119[2], g_rows_10a[2], g_rows_116[4], g_rows_117[3], g_rows_2d[2];
+static uintptr_t g_evs_119[2], g_evs_10a[2], g_evs_116[4], g_evs_117[3], g_evs_2d[2];
 static uintptr_t g_cb_119[5], g_cb_10a[5];
 static FxNativeEvent g_ev_stock[4];
 static uint8_t g_hdr[340];
@@ -219,7 +219,8 @@ int main(void) {
     g_stock_119.callbacks = (uintptr_t)g_cb_119;
 
     g_rows_10a[0].word[6] = 0x31b5u; /* Video Quality (N-RAW) */
-    init_page(&g_stock_10a, &g_desc_10a, g_rows_10a, g_evs_10a, 0x10au, 1u);
+    g_rows_10a[1].word[6] = 0x31b8u; /* Video file type */
+    init_page(&g_stock_10a, &g_desc_10a, g_rows_10a, g_evs_10a, 0x10au, 2u);
     g_cb_10a[0] = (uintptr_t)stock_open_noop;
     g_cb_10a[4] = (uintptr_t)stock_refresh_10a;
     g_stock_10a.callbacks = (uintptr_t)g_cb_10a;
@@ -361,6 +362,7 @@ int main(void) {
     /* 2. Duplicate MUTEX_OPTION on 0x116 (0x31e1 pre-exists) skipped & NOT wrapped as stock */
     FxZ63Menu3Mutex r3d = mxf;
     r3d.page_id = 0x116u; r3d.group_key = 2u; r3d.option_id = 0x31e1u; strcpy(r3d.id, "r3d.mode");
+    strcpy(r3d.badge, "R3D NE");
     assert(call_m3(TOK, FX_Z63_MENU3_MUTEX_OPTION, &r3d, sizeof(r3d), &rep) == FX_OK);
     uint32_t h_r3d = (uint32_t)rep.value[0];
     sv = (FxZ63Menu3SetValue){.handle = h_r3d, .value = 1};
@@ -560,6 +562,27 @@ int main(void) {
     fx_z63_m3_proj_restore_stock_badges(p10a, 2u, 0x10au);
     ((uint64_t (*)(FxNativePage *))((const uintptr_t *)p10a->callbacks)[4])(p10a);
     assert(g_10a_refreshes == 1u);
+
+    /* A native pick preselects the row. Its asynchronous confirmation must
+     * refresh the visible parent even if the registry value already matches. */
+    g_current = p10a;
+    atomic_store(&g_fs.menu2.dirty, 0u);
+    for (int on = 0; on <= 1; ++on) {
+        assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x116u, 2u, on ? 0x31e1u : 0x3184u, !on) == 1);
+        assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+        memcpy(&ev, rep.data, sizeof(ev));
+        assert(ev.handle == h_r3d && ev.kind == (on ? FX_Z63_M3_EV_MUTEX_SELECT : FX_Z63_M3_EV_STOCK_SELECT));
+        assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+        sv = (FxZ63Menu3SetValue){.handle = h_r3d, .value = on};
+        assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &sv, sizeof(sv), &rep) == FX_OK);
+        g_10a_refreshes = 0u;
+        fx_z63_refresh_pending_menu(&g_port);
+        assert(g_10a_refreshes == 1u && last_refresh_page == p10a);
+        fx_z63_refresh_pending_menu(&g_port);
+        assert(g_10a_refreshes == 1u);
+        assert(fx_z63_menu3_lookup_badge(2u, 0x10au, 0x31b8u, bbuf));
+        assert(on ? !memcmp(bbuf, u"R3D NE", sizeof(u"R3D NE")) : !bbuf[0]);
+    }
 
     /* 5b. Grade labels stay pure (no active suffix) and help buffer persists after return */
     FxZ63Menu3Mutex gr = {
