@@ -47,6 +47,36 @@ class PixelShiftTests(unittest.TestCase):
             subprocess.run([str(exe)], check=True)
 
     @unittest.skipUnless(os.environ.get('FENESTRA_Z63_ORIGINAL'), 'needs C2.01 image')
+    def test_stock_playback_retouch(self):
+        """Check the photo i menu and the Retouch event donor used by the host fixture."""
+        from platform_profiles import load, BASE
+        profile, image = load('z63-c201', Path(os.environ['FENESTRA_Z63_ORIGINAL']))
+        port = profile['port']
+        # Translate the initialized descriptor pointers using the known Setup descriptor.
+        setup = struct.pack('<QQQ', port['SETUP_HEADER'], port['SETUP_ROWS'], port['SETUP_EVENTS'])
+        offset = image.index(setup) - 8 - port['SETUP_DESCRIPTOR']
+
+        def descriptor(group, page):
+            start = profile['native_pages']['first'] + (page - 1) * 96
+            identity, pointer = struct.unpack_from('<I76xQ', image, start)
+            self.assertEqual(identity, page << 16 | group)
+            return struct.unpack_from('<I4xQQQH', image, pointer + offset)
+
+        self.assertEqual(descriptor(2, 0x33b)[-1], 11)
+        _, _, parent_rows, _, _ = descriptor(3, 0x606)
+        flags, header, _, events, count = descriptor(3, 0x60e)
+        self.assertEqual((flags, count), (0x80000808, 17))
+        # The parent Retouch item and the nested page title use the same resource.
+        title, = struct.unpack_from('<I', image, header - BASE + 204)
+        self.assertEqual((title,), struct.unpack_from('<I', image, parent_rows - BASE + 17 * 44))
+        self.assertEqual(title, 0x2d9)
+        donor, = struct.unpack_from('<Q', image, events - BASE + (count - 1) * 8)
+        codes = [struct.unpack_from('<H', image, donor - BASE + i * 32)[0] for i in range(30)]
+        self.assertEqual(codes.index(0x3f2), 29)
+        for event in (0x2b2, 0x2cd, 0x2b3, 0x2b8, 0x2cc, 0x2db):
+            self.assertEqual(codes.count(event), 1)
+
+    @unittest.skipUnless(os.environ.get('FENESTRA_Z63_ORIGINAL'), 'needs C2.01 image')
     def test_stock_shift_codes(self):
         """Replay the C2.01 MakerNote 0x005e writer and VR position command builder."""
         try:

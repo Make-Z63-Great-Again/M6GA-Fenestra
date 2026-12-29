@@ -29,9 +29,55 @@ static inline int nr_choice(const FxZ63Menu2Slot *sl) {
            sl->control == FX_Z63_MENU2_CONTROL_CHOICE && sl->option_count == FX_Z63_NLOG_NR_COUNT;
 }
 
+static inline uint32_t native_link(const FxZ63Menu2Slot *sl) {
+    if (!sl->enabled) return 0u;
+    if (sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) return 1u;
+    if (sl->control == FX_Z63_MENU2_CONTROL_LIST) return 2u;
+    return 0u;
+}
+
 static inline int pixel_row(FxZ63FeatureState *fs, uint32_t identity, uint32_t slot) {
-    return identity == Z63_RETOUCH_ID && slot < fs->menu2.catalog_count && slot + 1u == fs->pixel_slot &&
+    return z63_pixel_retouch(identity) && slot < fs->menu2.catalog_count && slot + 1u == fs->pixel_slot &&
            fx_z63_pixel_pending && fx_z63_pixel_request;
+}
+
+static inline int pixel_row_state(FxZ63FeatureState *fs, int *enabled, uint32_t *link) {
+    int state = fx_z63_pixel_pending();
+    *enabled = state == 1 || state == 3 || (state == 2 && z63_pixel_list(fs) < Z63_MENU2_SLOTS);
+    *link = *enabled ? 2u : 0u;
+    return state != 0;
+}
+
+/* Photo playback Retouch has longer event tables than Setup. Keep the last
+ * native row's Back, cursor, dial, touch guards and help, never its action. */
+static inline uintptr_t pixel_i_link(Z63DynamicPage *d, const FxNativeDescriptor *base,
+                                     const FxNativeMenuProfile *profile, uintptr_t action) {
+    if (d->pixel_i_events) return (uintptr_t)d->pixel_i_events;
+    if (base->count != 17u) return 0u;
+    const FxNativeEvent *src = (const FxNativeEvent *)((const uintptr_t *)base->events)[base->count - 1u];
+    if (!src) return 0u;
+    uint32_t n = 0u;
+    while (n < 30u && (src[n].event & 65535u) != profile->terminal) ++n;
+    if (n == 30u) return 0u;
+    FxNativeEvent *out = fx_port_allocate((n + 1u) * sizeof(*out));
+    if (!out) return 0u;
+    memcpy(out, src, (n + 1u) * sizeof(*out));
+    uint32_t replaced = 0u;
+    for (uint32_t i = 0; i < n; ++i) {
+        for (unsigned k = 0; k < 4u; ++k) {
+            if ((out[i].event & 65535u) != profile->select_events[k]) continue;
+            out[i].callback = action;
+            out[i].next = profile->stay;
+            ++replaced;
+            break;
+        }
+    }
+    if (replaced != 4u) {
+        fx_port_release(out);
+        return 0u;
+    }
+    d->pixel_i_events = out;
+    return (uintptr_t)out;
 }
 
 static inline uint32_t pixel_click(FxZ63FeatureState *fs, const FxNativePage *cur, Z63DynamicPage *d) {
@@ -39,6 +85,12 @@ static inline uint32_t pixel_click(FxZ63FeatureState *fs, const FxNativePage *cu
     if (!state || !d) return 0u;
     uint32_t slot = z63_pixel_list(fs);
     if (state == 2 && slot < Z63_MENU2_SLOTS) {
+        /* A native next selector stays in group 3. Let pixel_resume open the
+         * group-2 LIST explicitly, even if the plugin is already running. */
+        if (cur->identity == Z63_RETOUCH_I_ID) {
+            d->pixel_wait = 100u;
+            return 0u;
+        }
         d->pixel_wait = 0u;
         return fx_z63_dispatch_m2_locked(fs, cur, slot);
     }
@@ -80,7 +132,7 @@ static inline int pixel_idle_locked(FxPortState *s, FxZ63FeatureState *fs) {
     /* Nikon can retain list_parent, widgets and the descriptor after Back. */
     const FxPortHal *hal = fx_port_hal();
     const FxNativePage *cur = hal && hal->ui.current_page ? hal->ui.current_page() : 0;
-    if (!cur || cur == &fs->list_menu.page || cur == &fs->own_menu.page || cur->identity == Z63_RETOUCH_ID ||
+    if (!cur || cur == &fs->list_menu.page || cur == &fs->own_menu.page || z63_pixel_retouch(cur->identity) ||
         cur->previous == (uintptr_t)&fs->list_menu.page) return 0;
     uint32_t page = cur->identity >> 16;
     if (!page || (page >= FX_PORT_FENESTRA_ID && page < FX_NATIVE_EXTENSION_PAGE_LIMIT)) return 0;
@@ -90,7 +142,7 @@ static inline int pixel_idle_locked(FxPortState *s, FxZ63FeatureState *fs) {
     }
     for (unsigned i = 0; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
         const Z63DynamicPage *d = fs->projection.dynamic[i];
-        if (d && (d->pixel_wait || (d->projected.page.identity == Z63_RETOUCH_ID &&
+        if (d && (d->pixel_wait || (z63_pixel_retouch(d->projected.page.identity) &&
                                     cur->previous == (uintptr_t)&d->projected.page))) return 0;
     }
     return hal->ui.current_page() == cur;
@@ -103,7 +155,7 @@ static inline void pixel_resume(FxPortState *s, FxZ63FeatureState *fs) {
         void *mutex = (void *)(uintptr_t)FX_PORT_GUI_MUTEX;
         FX_PORT_FN(FX_PORT_GUI_LOCK_FN, void (*)(void *))(mutex);
         FxNativePage *page = &d->projected.page;
-        if (fx_port_hal()->ui.current_page() != page || page->identity != Z63_RETOUCH_ID ||
+        if (fx_port_hal()->ui.current_page() != page || !z63_pixel_retouch(page->identity) ||
             !atomic_load(&s->menu_attached) || fx_startup_service_shutting_down(fx_port_core_startup(s))) {
             pixel_leave(d);
         } else if (d->pixel_wait && !atomic_exchange(&fs->menu2.lock, 1u)) {
