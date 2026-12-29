@@ -130,6 +130,20 @@ static inline void menu2_unlock(FxZ63Menu2State *m) {
     atomic_store_explicit(&m->lock, 0u, memory_order_release);
 }
 
+/* free_slot clears pages before a different registration can reuse this text ID.
+ * Reserve one bit above the native pages. A slot belongs to just one category. */
+_Static_assert(Z63_NATIVE_PAGE_COUNT + Z63_DYNAMIC_PAGE_MAX < 32u, "category binding mask");
+#define Z63_CATEGORY_BOUND (1u << (Z63_NATIVE_PAGE_COUNT + Z63_DYNAMIC_PAGE_MAX))
+
+static inline int menu_row_bound_locked(FxZ63FeatureState *fs, uint32_t place, uint32_t idx) {
+    if (idx >= Z63_MENU2_SLOTS) return 0;
+    const FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
+    if (place == FX_Z63_MENU_PLACE_OWN_PAGE)
+        return sl->place == place && sl->owner == fs->menu2.own_page_owner;
+    return (fs->projection.bindings[idx].pages & Z63_CATEGORY_BOUND) &&
+           (sl->place == place || (place == FX_Z63_MENU_PLACE_CAT_SYSTEM && sl->place == FX_Z63_MENU_PLACE_CAT_DEBUG));
+}
+
 static inline int place_ok(const FxZ63Menu2Row *row) {
     uint32_t place = row->place;
     if (id_eq(row->id, "phototls.sdr"))
