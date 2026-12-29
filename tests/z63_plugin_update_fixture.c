@@ -20,7 +20,9 @@ static uint64_t ticks;
 static unsigned starts, stops, files, cursor;
 #define fx_load_ticks_now() ticks
 #define fx_load_frq_hz() 1000u
+/* Both workers must observe this fixture's clock, also on AArch64 hosts. */
 #include "z63_plugin_switch.c"
+#include "z63_plugin_update.c"
 int fx_z63_app_ready(void) { return app_ready; }
 uint32_t fx_z63_recording_phase(void) { return recording; }
 uint32_t fxi_pc_plan_release(void) { return 0; }
@@ -133,8 +135,15 @@ int main(void) {
     phase=FX_PORT_WORKER_QUIESCED; port.deferred_slots=1; responded=0;
     fx_z63_update_tick(&port,&fs); assert(fs.update_status==Z63_UPDATE_STAGED);
     update="caps.bin"; check(Z63_UPDATE_RESTART); assert(port.update_data==saved);
-    fs.update_status=Z63_UPDATE_STAGED; port.deferred_slots=0; port.update_started=1;
+    fs.update_status=Z63_UPDATE_STAGED; port.deferred_slots=0; ticks=1; port.update_started=ticks;
     phase=FX_PORT_WORKER_ACTIVE;
+    fx_z63_update_tick(&port,&fs); assert(fs.update_status==Z63_UPDATE_LOADING);
+    ticks+=4999;
+    fx_z63_update_tick(&port,&fs); assert(fs.update_status==Z63_UPDATE_LOADING);
+    ++ticks;
+    fx_z63_update_tick(&port,&fs); assert(fs.update_status==Z63_UPDATE_FAILED);
+    assert(port.update_data==saved && !stops && allocations==1);
+    fs.update_status=Z63_UPDATE_STAGED; port.update_started=ticks;
     fx_z63_update_tick(&port,&fs); assert(fs.update_status==Z63_UPDATE_LOADING);
     responded=1; fx_z63_update_tick(&port,&fs); assert(fs.update_status==Z63_UPDATE_LOADED);
     phase=FX_PORT_WORKER_FAULT; fx_z63_update_tick(&port,&fs); assert(fs.update_status==Z63_UPDATE_FAILED);

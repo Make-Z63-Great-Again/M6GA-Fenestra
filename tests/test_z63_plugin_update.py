@@ -48,6 +48,6 @@ class UpdateTests(unittest.TestCase):
         subprocess.run([cc, '-std=c11', '-O1', '-DFX_CARD_PORT_INPUTS=1', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
                         f'-I{tmp}', f'-I{ROOT / "include"}', f'-I{port}', f'-I{common}',
                         ROOT / 'tests/z63_plugin_update_fixture.c', common / 'port_bootpkg.c',
-                        port / 'z63_plugin_update.c', ROOT / 'src/memory.c', ROOT / 'src/sha256.c',
+                        ROOT / 'src/memory.c', ROOT / 'src/sha256.c',
                         ROOT / 'src/card_payload.c', ROOT / 'src/module.c', '-o', exe], check=True)
         subprocess.run([exe], cwd=tmp, check=True, timeout=10)
