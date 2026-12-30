@@ -109,14 +109,16 @@ with SET locked. Detaching cannot carry a setting into another take.
   timed estimates (`0x40d077fc`), buffer sizing and the hard-stop path (`0x40d245e0` ->
   `0x40d25034`) are unchanged, so displayed remaining time and the actual hard-stop limit
   can differ while a reduced rate is selected.
-* ProRes remaining-time display is scaled without touching duration limits. The two
-  display-only byte-rate calls at `0x40d20c20` and `0x40d20cd0` (`bl 0x40d22150` inside
-  `0x40d20bc4` / `0x40d20c64`, reached only from the screen recording-info UI) go through
-  `rwpr_display_rate_gate` -> `rwpr_display_rate`. Idle selection uses the pending grade's
-  `rate_weight`; recording/finishing uses the confirmed take's grade unless its encoder
-  verdict was lost. The hard-stop duration (`0x40d25034` -> `0x40ca2ec0`), start checks and
-  `rwpr_current_rate` remain at stock HQ capacity (`RWPR_FACT_RATE_USE_VERIFIED` stays 0),
-  so displayed time may exceed the actual hard-stop time at smaller grades.
+* ProRes standby and REC admission share the duration computed by `0x40d20bc4`.
+  A zero value at `0x407597d4` sets reason bit `0x10`. The Port leaves the original rate
+  queries at `0x40d20c20` and `0x40d20cd0` intact. At `0x40d20c48`, the stock calculation
+  returns zero below the reserved space plus two seconds of combined HQ video and audio.
+  `rwpr_standby_time_gate` preserves that threshold and passes both RAW families through.
+  With sufficient space, `rwpr_display_rate` scales only the video component for 422,
+  LT and Proxy. The selected grade applies at idle and the confirmed grade while recording
+  or finishing, unless the encoder verdict was lost. Required bytes for a fixed duration,
+  hard-stop duration and `rwpr_current_rate` stay at stock capacity. The displayed estimate
+  can therefore exceed the hard-stop duration for a single clip.
 * ProRes 422 checks both the encoder's start copy and the grade used for frame dispatch before changing a MOV
   description. The first verdict belongs to that encoder start. A confirmed grade survives the same take's drain.
   Only a complete stock description can be relabelled. The Port cleans the modified cache lines and restores
