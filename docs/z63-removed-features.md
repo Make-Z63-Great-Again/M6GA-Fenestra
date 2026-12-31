@@ -12,15 +12,37 @@ again from the camera's own behaviour or from public formulas.
 | ProRes 422 / LT / Proxy | `prores_ctrl` | stock ProRes 422 HQ only |
 | H.265 bit rate tiers | `h265_quality` | stock bit rate |
 | Anamorphic desqueeze | `desqueeze` | stock picture |
-| Black level correction | `black_level` | stock black level |
+| Black level correction | `black_level` | stock black level (fully removed; see update note below) |
 | RAW pre-capture | `raw_precapture` | stock pre-capture (JPEG) |
 | N-Log high ISO noise reduction | `item51.nlog_nr` | stock setting |
 | View Assist tables for S-Log3 and Log3G10 | part of `item51.view_assist` | see below |
-| S-Log3 / Log3G10 live view badge | part of `camera.video.log_display` | stock N-LOG badge |
+| S-Log3 / Log3G10 live view badge | part of `camera.video.log_display` | original geometric-stroke badges (see update note below) |
 
 A `GATE.CFG` from an older package still loads: the switch bits keep their
 positions and the retired ones enable nothing. A plugin of a removed feature
 that is still on a card is not started.
+
+## Subsequent compliance cleanup (2026-12-31)
+
+- **Black level (`camera.sensor.black_level`)**: although the legacy
+  `src/platform/z63_c201/blacklevel.c` was removed in `945dfb68`, a split
+  service copy was later re-introduced in `09a9ab85` under
+  `src/platform/z63_c201/module_services/blacklevel*` and
+  `port_abi/port_blacklevel.h`. That service, its 11 routes in
+  `targets/z63-c201-module-services.json`, its build/link entries, its
+  catalog mapping (bit 40 retired and not reused), and its test cases have
+  now been completely removed.
+- **Log live view badge (`src/platform/z63_c201/module_services/log_png.h`)**:
+  the original GPL-3.0-only PNG bytes from `NikonFirmwarePatch` / `z63patch`
+  are **not** present in this repository. Commit `97012bc1` redrew all four
+  badges from original pure geometric strokes (`tools/make-log-icons.py`), and
+  commit `730503a1` restored those original bytes into
+  `src/platform/z63_c201/module_services/log_png.h` (`slog3_fill` and
+  `log3g10_fill` at 64x32; `slog3_outline` and `log3g10_outline` at 68x36).
+  The header notice now documents this provenance explicitly.
+- Other rows above reflect the 2026-12-23 baseline; full upstream
+  acknowledgements and license boundaries are tracked in
+  [CREDITS.md](../CREDITS.md).
 
 ## Monitoring S-Log3 and Log3G10
 

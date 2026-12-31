@@ -1,8 +1,12 @@
-"""Host & AArch64 freestanding verification for camera.sensor.black_level v1 and z63.raw.precapture v1."""
+"""Host & AArch64 freestanding verification for z63.raw.precapture v1.
+
+Note: camera.sensor.black_level (blacklevel) was removed for license
+compliance; this file keeps its historical name to preserve references while
+covering raw_precapture only.
+"""
 from __future__ import annotations
 import os
 
-import json
 from pathlib import Path
 import re
 import shutil
@@ -14,8 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 MS = ROOT / 'src/platform/z63_c201/module_services'
 CLANG = os.path.join(os.environ.get('FENESTRA_LLVM_BIN', ''), 'clang.exe')
 PLUGINS_ROOT = Path(os.environ.get('M6GA_PLUGINS_DIR', str(Path(__file__).resolve().parents[2] / 'M6GA-Plugins' / 'plugins')))
-BL_SDK = PLUGINS_ROOT / 'blacklevel/include/fenestra_z63_sdk.h'
-BL_HOOKS = PLUGINS_ROOT / 'blacklevel/hooks.json'
 PC_SDK = PLUGINS_ROOT / 'raw_precapture/include/fenestra_z63_sdk.h'
 
 RAW_ADDR_RE = re.compile(r'\b0x(?:4[01][0-9a-fA-F]{6}|a0[0-9a-fA-F]{7}|84[0-9a-fA-F]{7})(?:[uUlL]*)\b', re.I)
@@ -33,12 +35,9 @@ HARNESS = r'''
 #include <string.h>
 
 #include "services.h"
-#include "blacklevel_addrs.h"
 #include "raw_precapture_addrs.h"
-#include "port_blacklevel.h"
 #include "port_raw_precapture.h"
 
-extern const FxZ63ModuleService fx_z63_blacklevel_service;
 extern const FxZ63ModuleService fx_z63_raw_precapture_service;
 
 /* --- Shared test hooks for firmware.h & services.h --- */
@@ -47,59 +46,15 @@ static uint32_t g_route_word = 0x14000000u;
 static uint64_t g_route_fail_addr = 0u;
 static uint32_t g_route_fail_word = 0u;
 
-static uint8_t g_bl_ctx[0x200];
-static uint32_t g_bl_step = 0u;
-static uint8_t g_bl_skip = 0u;
-
 int fx_z63_port_master_on(void) { return g_master_on; }
 uint64_t fx_test_ticks(void) { return 24000000u; }
 
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     (void)bytes;
-    if (at == Z63_BL_CTX_ADDR)  return g_bl_ctx;
-    if (at == Z63_BL_STEP_ADDR) return (const volatile uint8_t *)&g_bl_step;
-    if (at == Z63_BL_SKIP_ADDR) return &g_bl_skip;
     if (g_route_fail_addr && at == g_route_fail_addr)
         return (const volatile uint8_t *)&g_route_fail_word;
     return (const volatile uint8_t *)&g_route_word;
 }
-
-/* --- Host stubs for blacklevel stock functions --- */
-static uint32_t g_bl_stock_ret = 0u;
-static uint32_t g_bl_send_count = 0u;
-static uint32_t g_bl_last_pkt = 0u;
-static uint32_t g_bl_last_lens = 0u;
-static uint32_t g_bl_row_state_arg = 99u;
-static uint32_t g_bl_offset_group = 0u, g_bl_offset_val = 0u;
-static uint32_t g_bl_addable_ret = 1u;
-static int g_bl_monitor_on = 0;
-
-static int bl_monitor_cb(uint64_t window) { return g_bl_monitor_on && window == 0x1000u; }
-
-uint32_t fx_z63_bl_stock_gain(uint32_t type, uint64_t ctx) { (void)type; (void)ctx; return g_bl_stock_ret; }
-uint32_t fx_z63_bl_stock_publish(uint32_t sel, uint32_t flags) { (void)sel; (void)flags; return g_bl_stock_ret; }
-uint32_t fx_z63_bl_stock_pass(void) { g_bl_step = 0u; return g_bl_stock_ret; }
-uint32_t fx_z63_bl_stock_dispatch(uint32_t type, uint64_t ctx) { (void)type; (void)ctx; return g_bl_stock_ret; }
-uint32_t fx_z63_bl_stock_send(uint64_t bytes, uint64_t lens) {
-    ++g_bl_send_count;
-    g_bl_last_pkt = *(const uint32_t *)(uintptr_t)bytes;
-    g_bl_last_lens = *(const uint32_t *)(uintptr_t)lens;
-    return 0u;
-}
-void fx_z63_bl_stock_cs_offset(uint32_t group, uint32_t offset) {
-    g_bl_offset_group = group;
-    g_bl_offset_val = offset;
-}
-uint64_t fx_z63_bl_stock_row_state(uint64_t window, uint32_t index, uint32_t state) {
-    (void)window; (void)index;
-    g_bl_row_state_arg = state;
-    return state;
-}
-void *fx_z63_bl_stock_row_value(uint64_t window, uint32_t id, uint32_t widget) {
-    (void)window; (void)id; (void)widget;
-    return (void *)(uintptr_t)0x5555u;
-}
-uint32_t fx_z63_bl_stock_addable(uint32_t code) { (void)code; return g_bl_addable_ret; }
 
 /* --- Host stubs for raw_precapture --- */
 static int g_ready, g_pc_gate;
@@ -174,170 +129,6 @@ uint64_t fx_z63_pc_stock_fill(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
     return 0x77u;
-}
-
-static void test_blacklevel(void) {
-    FxPlatformOwner own = {.owner = 1u, .generation = 1u};
-    FxServiceRequest q;
-    FxServiceReply a;
-    int32_t detail = -1;
-
-    assert(fx_z63_blacklevel_routes_check(&detail) == 0u && detail == 0);
-
-    /* Initial status: revision >= 1, inactive, writable=1, stills=0 */
-    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
-    assert(fx_z63_blacklevel_service.call(&own, FX_Z63_BLACKLEVEL_STATUS, &q, &a) == FX_OK);
-    assert(a.bytes == sizeof(FxZ63BlacklevelStatus));
-    FxZ63BlacklevelStatus st;
-    memcpy(&st, a.data, sizeof(st));
-    assert(st.revision == 1u && st.active == 0u && st.writable == 1u && st.stills_opt_in == 0u);
-
-    /* Bad revision -> FX_STALE */
-    FxZ63BlacklevelSet set;
-    memset(&set, 0, sizeof(set));
-    set.revision = 99u;
-    set.active = 1u;
-    set.mode_first = 8u;
-    set.mode_last = 16u;
-    set.lens_word = 4u;
-    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
-    memcpy(q.data, &set, sizeof(set)); q.bytes = sizeof(set);
-    assert(fx_z63_blacklevel_service.call(&own, FX_Z63_BLACKLEVEL_SET, &q, &a) == FX_STALE);
-
-    /* Bad action -> FX_ARGUMENT */
-    set.revision = 1u;
-    set.gain_action = 9u;
-    memcpy(q.data, &set, sizeof(set)); q.bytes = sizeof(set);
-    assert(fx_z63_blacklevel_service.call(&own, FX_Z63_BLACKLEVEL_SET, &q, &a) == FX_ARGUMENT);
-
-    /* Valid SET matching plugins/blacklevel build_policy */
-    memset(&set, 0, sizeof(set));
-    set.revision = 1u;
-    set.active = 1u;
-    set.mode_first = 8u;
-    set.mode_last = 16u;
-    set.mode_inhibit_mask = 0xffu;
-    set.mode_inhibit_allowed = 0u;
-    set.capture_inhibit_mask = 0u;
-    set.capture_inhibit_allowed = 0u;
-    set.gain_action = FX_Z63_BLACKLEVEL_SEND_FAST;
-    set.publish_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
-    set.pass_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
-    set.start_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
-    set.capture_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
-    set.publish_selector = 1u;
-    set.publish_step_blocked = 2u;
-    set.publish_flags_mask = 4u;
-    set.publish_flags_blocked = 4u;
-    set.publish_skip_mask = 1u;
-    set.publish_skip_blocked = 1u;
-    set.publish_aux_mask = ~0u;
-    set.publish_aux_blocked = 1u;
-    set.pass_step_before = 2u;
-    set.pass_step_after = 0u;
-    set.fast_packet = 0x08302881u;
-    set.slow_packet = 0x01302881u;
-    set.lens_word = 4u;
-    set.row_hide_limit = 97u;
-    set.row_value_id = 0x3487u;
-    set.row_value_widget = 0x4dc0u;
-    set.offset_group = 3u;
-    set.offset_from = 2u;
-    set.offset_to = 1u;
-    set.blocked_code = 0x4033u;
-    memcpy(q.data, &set, sizeof(set)); q.bytes = sizeof(set);
-    assert(fx_z63_blacklevel_service.call(&own, FX_Z63_BLACKLEVEL_SET, &q, &a) == FX_OK);
-
-    /* Status bumped revision to 2, active=1 */
-    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
-    assert(fx_z63_blacklevel_service.call(&own, FX_Z63_BLACKLEVEL_STATUS, &q, &a) == FX_OK);
-    memcpy(&st, a.data, sizeof(st));
-    assert(st.revision == 2u && st.active == 1u);
-
-    /* Setup valid mode=10, inhibit=0, aux=0 */
-    memset(g_bl_ctx, 0, sizeof(g_bl_ctx));
-    uint32_t mode = 10u;
-    memcpy(g_bl_ctx, &mode, 4u);
-    g_bl_step = 1u;
-    g_bl_skip = 0u;
-    g_bl_send_count = 0u;
-
-    /* Gain sends FAST packet */
-    assert(fx_z63_blacklevel_gain(0u, (uint64_t)(uintptr_t)g_bl_ctx) == 0u);
-    assert(g_bl_send_count == 1u && g_bl_last_pkt == 0x08302881u && g_bl_last_lens == 4u);
-
-    /* Publish sends SLOW when allowed, blocked when skip bit0 set */
-    assert(fx_z63_blacklevel_publish(1u, 0u) == 0u);
-    assert(g_bl_send_count == 2u && g_bl_last_pkt == 0x01302881u);
-    g_bl_skip = 1u;
-    assert(fx_z63_blacklevel_publish(1u, 0u) == 0u);
-    assert(g_bl_send_count == 2u);
-    g_bl_skip = 0u;
-
-    /* Pass sends SLOW on step 2 -> 0 */
-    g_bl_step = 2u;
-    assert(fx_z63_blacklevel_pass() == 0u);
-    assert(g_bl_send_count == 3u && g_bl_last_pkt == 0x01302881u);
-
-    /* Start sends SLOW when inhibit==0, blocked when inhibit!=0 */
-    assert(fx_z63_blacklevel_start(0u, (uint64_t)(uintptr_t)g_bl_ctx) == 0u);
-    assert(g_bl_send_count == 4u);
-    g_bl_ctx[0x188u] = 1u;
-    assert(fx_z63_blacklevel_start(0u, (uint64_t)(uintptr_t)g_bl_ctx) == 0u);
-    assert(g_bl_send_count == 4u);
-    /* Capture ignores inhibit because capture_inhibit_mask==0 */
-    assert(fx_z63_blacklevel_capture(0u, (uint64_t)(uintptr_t)g_bl_ctx) == 0u);
-    assert(g_bl_send_count == 5u);
-    g_bl_ctx[0x188u] = 0u;
-
-    /* Menu hooks */
-    fx_z63_blacklevel_set_monitor_cb(bl_monitor_cb);
-    g_bl_monitor_on = 1;
-    (void)fx_z63_bl_menu_row_show(0x1000u, 10u, 1u);
-    assert(g_bl_row_state_arg == 0u);
-    (void)fx_z63_bl_menu_row_show(0x2000u, 10u, 1u);
-    assert(g_bl_row_state_arg == 1u);
-    assert(fx_z63_bl_menu_row_value(0x1000u, 0x3487u, 0x4dc0u) == 0);
-    assert(fx_z63_bl_menu_row_value(0x2000u, 0x3487u, 0x4dc0u) != 0);
-    fx_z63_bl_menu_offset(3u, 2u);
-    assert(g_bl_offset_group == 3u && g_bl_offset_val == 1u);
-    assert(fx_z63_bl_menu_addable(0x4033u) == 0u);
-    assert(fx_z63_bl_menu_addable(0x1234u) == 1u);
-
-    /* STILLS op */
-    FxZ63BlacklevelChoice ch = {1u, 0u};
-    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
-    memcpy(q.data, &ch, sizeof(ch)); q.bytes = sizeof(ch);
-    assert(fx_z63_blacklevel_service.call(&own, FX_Z63_BLACKLEVEL_STILLS, &q, &a) == FX_OK);
-    ch.reserved = 1u;
-    memcpy(q.data, &ch, sizeof(ch)); q.bytes = sizeof(ch);
-    assert(fx_z63_blacklevel_service.call(&own, FX_Z63_BLACKLEVEL_STILLS, &q, &a) == FX_ARGUMENT);
-
-    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
-    assert(fx_z63_blacklevel_service.call(&own, FX_Z63_BLACKLEVEL_STATUS, &q, &a) == FX_OK);
-    memcpy(&st, a.data, sizeof(st));
-    assert(st.stills_opt_in == 1u);
-
-    /* stop() clears policy and stills */
-    fx_z63_blacklevel_service.stop();
-    assert(fx_z63_blacklevel_gain(0u, (uint64_t)(uintptr_t)g_bl_ctx) == 0u);
-    assert(g_bl_send_count == 5u);
-    assert(fx_z63_blacklevel_service.call(&own, FX_Z63_BLACKLEVEL_STATUS, &q, &a) == FX_OK);
-    memcpy(&st, a.data, sizeof(st));
-    assert(st.active == 0u && st.stills_opt_in == 0u && st.revision == 3u);
-
-    /* Master off rejects SET/STILLS with FX_INTERRUPTED */
-    g_master_on = 0;
-    ch.value = 1u; ch.reserved = 0u;
-    memcpy(q.data, &ch, sizeof(ch)); q.bytes = sizeof(ch);
-    assert(fx_z63_blacklevel_service.call(&own, FX_Z63_BLACKLEVEL_STILLS, &q, &a) == FX_INTERRUPTED);
-    g_master_on = 1;
-
-    /* Route check detects stock word on site #11 (addable1) */
-    g_route_fail_addr = Z63_BL_ADDABLE1_SITE;
-    g_route_fail_word = Z63_BL_ADDABLE1_STOCK;
-    assert(fx_z63_blacklevel_routes_check(&detail) == 2u && detail == 11);
-    g_route_fail_addr = 0u;
 }
 
 static void test_raw_precapture(void) {
@@ -665,37 +456,21 @@ static void test_raw_precapture(void) {
 }
 
 int main(void) {
-    test_blacklevel();
     test_raw_precapture();
-    printf("PASS blacklevel + raw_precapture\n");
+    printf("PASS raw_precapture\n");
     return 0;
 }
 '''
 
 
-class BlacklevelRawPrecaptureTests(unittest.TestCase):
+class RawPrecaptureTests(unittest.TestCase):
     def test_r_arch_11_no_raw_firmware_addrs_in_c(self) -> None:
-        for name in ('blacklevel.c', 'raw_precapture.c', 'raw_precapture_ops.c', 'raw_precapture_internal.h'):
+        for name in ('raw_precapture.c', 'raw_precapture_ops.c', 'raw_precapture_internal.h'):
             text = (MS / name).read_text(encoding='utf-8')
             hits = RAW_ADDR_RE.findall(text)
             self.assertEqual(hits, [], f'R-ARCH-11 violation in {name}: {hits}')
 
     def test_pie_safe_gates_and_rel_ro(self) -> None:
-        bl_s = (MS / 'blacklevel_gates.S').read_text(encoding='utf-8')
-        self.assertIn('.macro PIE_JUMP target', bl_s)
-        for sym in (
-            'fx_z63_bl_stock_gain',
-            'fx_z63_bl_stock_send',
-            'fx_z63_bl_stock_publish',
-            'fx_z63_bl_stock_pass',
-            'fx_z63_bl_stock_dispatch',
-            'fx_z63_bl_stock_row_state',
-            'fx_z63_bl_stock_row_value',
-            'fx_z63_bl_stock_cs_offset',
-            'fx_z63_bl_stock_addable',
-        ):
-            self.assertIn(sym, bl_s)
-
         pc_s = (MS / 'raw_precapture_gates.S').read_text(encoding='utf-8')
         self.assertIn('.macro PIE_JUMP target', pc_s)
         self.assertIn('.section .data.rel.ro.fx_z63_pc_service,"aw",%progbits', pc_s)
@@ -715,30 +490,12 @@ class BlacklevelRawPrecaptureTests(unittest.TestCase):
             self.assertIn(sym, pc_s)
 
     def test_unique_route_tables_and_plugin_abi(self) -> None:
-        bl_h = (MS / 'blacklevel_addrs.h').read_text(encoding='utf-8')
-        bl_sites = re.findall(r'^#define\s+(Z63_BL_\w+_SITE)\s+BL_U64\((0x[0-9a-fA-F]+)\)', bl_h, re.M)
-        self.assertEqual(len(bl_sites), 11)
-
         pc_h = (MS / 'raw_precapture_addrs.h').read_text(encoding='utf-8')
         pc_sites = re.findall(r'^#define\s+(Z63_PC_\w+_SITE)\s+PC_U64\((0x[0-9a-fA-F]+)\)', pc_h, re.M)
         self.assertEqual(len(pc_sites), 11)
 
-        all_addrs = [int(addr, 16) for _, addr in bl_sites + pc_sites]
+        all_addrs = [int(addr, 16) for _, addr in pc_sites]
         self.assertEqual(len(all_addrs), len(set(all_addrs)), 'duplicate route site address')
-
-        if BL_HOOKS.is_file():
-            hooks = json.loads(BL_HOOKS.read_text(encoding='utf-8'))
-            hook_addrs = sorted(int(r['site'], 0) for r in hooks['routes'])
-            self.assertEqual(sorted(int(a, 16) for _, a in bl_sites), hook_addrs)
-
-        if BL_SDK.is_file():
-            sdk = BL_SDK.read_text(encoding='utf-8')
-            port_h = (MS / 'port_abi/port_blacklevel.h').read_text(encoding='utf-8')
-            for needle in ('"camera.sensor.black_level"', 'FX_Z63_BLACKLEVEL_STATUS = 0u',
-                           'FX_Z63_BLACKLEVEL_SET = 1u', 'FX_Z63_BLACKLEVEL_CLEAR = 2u',
-                           'FX_Z63_BLACKLEVEL_STILLS = 3u'):
-                self.assertIn(needle.replace(' = ', '=').replace('=', ' = '), sdk.replace('    ', ''))
-                self.assertIn(needle.split('=')[0].strip(), port_h)
 
         if PC_SDK.is_file():
             sdk = PC_SDK.read_text(encoding='utf-8')
@@ -755,8 +512,8 @@ class BlacklevelRawPrecaptureTests(unittest.TestCase):
         clang = CLANG if Path(CLANG).is_file() else shutil.which('clang')
         self.assertIsNotNone(clang, 'clang not found')
         inc_flags = [f'-I{p}' for p in INCLUDES]
-        with tempfile.TemporaryDirectory(prefix='ms-bl-pc-a64-') as tmp:
-            for src in ('blacklevel.c', 'blacklevel_gates.S', 'raw_precapture.c', 'raw_precapture_ops.c', 'raw_precapture_gates.S'):
+        with tempfile.TemporaryDirectory(prefix='ms-pc-a64-') as tmp:
+            for src in ('raw_precapture.c', 'raw_precapture_ops.c', 'raw_precapture_gates.S'):
                 obj = Path(tmp) / (src + '.o')
                 cmd = [
                     clang, '-target', 'aarch64-none-elf',
@@ -771,14 +528,13 @@ class BlacklevelRawPrecaptureTests(unittest.TestCase):
         clang = CLANG if Path(CLANG).is_file() else shutil.which('clang')
         self.assertIsNotNone(clang, 'clang not found')
         inc_flags = [f'-I{p}' for p in INCLUDES]
-        with tempfile.TemporaryDirectory(prefix='ms-bl-pc-host-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='ms-pc-host-') as tmp:
             harness = Path(tmp) / 'harness.c'
             exe = Path(tmp) / 'harness.exe'
             harness.write_text(HARNESS, encoding='utf-8')
             cmd = [
                 clang, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                 *inc_flags,
-                str(MS / 'blacklevel.c'),
                 str(MS / 'raw_precapture.c'),
                 str(MS / 'raw_precapture_ops.c'),
                 str(ROOT / 'src/memory.c'),
@@ -789,7 +545,7 @@ class BlacklevelRawPrecaptureTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f'host build failed:\n{res.stdout}{res.stderr}')
             run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=15)
             self.assertEqual(run.returncode, 0, f'host run failed:\n{run.stdout}{run.stderr}')
-            self.assertIn('PASS blacklevel + raw_precapture', run.stdout)
+            self.assertIn('PASS raw_precapture', run.stdout)
 
 
 if __name__ == '__main__':

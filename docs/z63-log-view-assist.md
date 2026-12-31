@@ -7,8 +7,9 @@
 (N-Log) 时生效。SDR (`tone=0`)、HLG (`tone=1`)、其他文件类型、总开关关闭
 或 feature 未允许时一律回原厂路径；Log 文件标签也沿原厂路径。
 
-S-Log3 / Log3G10 的内置监看还原表和自定义 LV 图标已在 2026-12-23 拿掉，见
-[z63-removed-features.md](z63-removed-features.md)：没有用户 LUT 时，View Assist 用的是相机自己的 N-Log 表；LV 图标始终是相机自己的。
+S-Log3 / Log3G10 的内置监看还原表和原来自 `NikonFirmwarePatch` / `z63patch` 的 GPL-3.0-only LV 图标已在 2026-12-23 拿掉，见
+[z63-removed-features.md](z63-removed-features.md)：没有用户 LUT 时，View Assist 用的是相机自己的 N-Log 表。
+现行 `src/platform/z63_c201/module_services/log_png.h`（由 `730503a1` 恢复、`video_log_display_svc.c` 引用）使用本项目原创纯几何笔画重绘的 4 张 PNG（源自 `tools/make-log-icons.py`，提交 `97012bc1`；`*_fill` 为 64x32，`*_outline` 为 68x36），不含第三方 PNG 字节。
 
 共享判定集中在 `src/platform/z63_c201/log_interlock.h`，由三处调用：
 
