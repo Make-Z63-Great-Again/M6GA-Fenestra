@@ -678,76 +678,10 @@
       "symbol": "fx_z63_desq_pb_fit"
     },
     {
-      "site": "0x4116d294",
-      "before": "0x14000092",
-      "link": false,
-      "symbol": "fx_z63_blacklevel_gain"
-    },
-    {
-      "site": "0x4116a0d4",
-      "before": "0x97fffe7b",
-      "link": true,
-      "symbol": "fx_z63_blacklevel_publish"
-    },
-    {
-      "site": "0x40f3f858",
-      "before": "0x9408ab22",
-      "link": true,
-      "symbol": "fx_z63_blacklevel_pass"
-    },
-    {
-      "site": "0x41167bcc",
-      "before": "0x9400153b",
-      "link": true,
-      "symbol": "fx_z63_blacklevel_start"
-    },
-    {
-      "site": "0x41168780",
-      "before": "0x9400124e",
-      "link": true,
-      "symbol": "fx_z63_blacklevel_start"
-    },
-    {
-      "site": "0x4116b2ac",
-      "before": "0x94000783",
-      "link": true,
-      "symbol": "fx_z63_blacklevel_capture"
-    },
-    {
-      "site": "0x4053b150",
-      "before": "0x97fa1f8a",
-      "link": true,
-      "symbol": "fx_z63_bl_menu_row_show"
-    },
-    {
-      "site": "0x4053d68c",
-      "before": "0x97ffbc9d",
-      "link": true,
-      "symbol": "fx_z63_bl_menu_row_value"
-    },
-    {
       "site": "0x4053b368",
       "before": "0x97fb0e77",
       "link": true,
       "symbol": "fx_z63_monitor_group_lookup"
-    },
-    {
-      "site": "0x4053b420",
-      "before": "0x97ffcd5a",
-      "link": true,
-      "symbol": "fx_z63_bl_menu_offset"
-    },
-    {
-      "site": "0x405a7d2c",
-      "before": "0x9400012b",
-      "link": true,
-      "symbol": "fx_z63_bl_menu_addable"
-    },
-    {
-      "site": "0x405a8bac",
-      "before": "0x97fffd8b",
-      "link": true,
-      "symbol": "fx_z63_bl_menu_addable"
     },
     {
       "site": "0x40f7f3e4",

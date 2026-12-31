@@ -44,7 +44,6 @@ static const FxZ63ModuleService *const k_services[MS_COUNT] = {
     [FX_Z63_MS_GYRO - 1u] = &fx_z63_gyro_service,
     [FX_Z63_MS_NLOG_NR - 1u] = &fx_z63_nlog_nr_service,
     [FX_Z63_MS_DESQUEEZE - 1u] = &fx_z63_desqueeze_service,
-    [FX_Z63_MS_BLACKLEVEL - 1u] = &fx_z63_blacklevel_service,
     [FX_Z63_MS_RAW_PRECAPTURE - 1u] = &fx_z63_raw_precapture_service,
     [FX_Z63_MS_NRAW_TIER - 1u] = &fx_z63_nraw_tier_service,
     [FX_Z63_MS_R3D_NE - 1u] = &fx_z63_r3d_ne_service,

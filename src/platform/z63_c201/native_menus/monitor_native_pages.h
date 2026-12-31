@@ -130,7 +130,7 @@ int fx_z63_monitor_native_sync(void *owner);
 void fx_z63_monitor_native_stop(void);
 FxNativePage *fx_z63_monitor_native_project(void *owner, uint32_t page_id);
 
-/* Drop-in monitor window check for fx_z63_blacklevel_set_monitor_cb(). */
+/* Check whether the projected monitor menu descriptor is active on `window`. */
 int fx_z63_monitor_page_active(uint64_t window);
 
 int fx_z63_monitor_native_installed(void);

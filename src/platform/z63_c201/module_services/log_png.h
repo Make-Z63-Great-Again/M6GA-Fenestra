@@ -1,4 +1,8 @@
-/* Generated from original geometric strokes by tools/make-log-icons.py (97012bc1). */
+/* Original HUD badge PNGs generated from pure geometric strokes by this
+ * project (tools/make-log-icons.py, commit 97012bc1). No third-party PNG bytes
+ * from NikonFirmwarePatch or z63patch are included.
+ * Dimensions: slog3_fill / log3g10_fill = 64x32; *_outline = 68x36 (2 px pad).
+ * Licensed under PolyForm Noncommercial 1.0.0 with EXCEPTIONS.md. */
 static const unsigned char slog3_fill[] __attribute__((aligned(8))) = {
     137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,
     0,0,0,64,0,0,0,32,8,0,0,0,0,135,246,33,

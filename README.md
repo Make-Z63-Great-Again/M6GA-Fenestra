@@ -110,11 +110,12 @@ python -B -m unittest \
 - 自动化检查不连接相机、不写卡、不启动 QEMU。
 - `card_file/` / `release-zip` 生成的 `SHA256SUMS.txt` 记录本仓构建的卡包产物校验清单（`FENESTRA/BOOT.BIN`、`FENESTRA/PORTS/P_236BBD.BIN`，以及传入 `PLUGINS_DIR` 时打包的 `FENESTRA/BOOTPKG.BIN` 与 `.wlm`）；不包含 `.zplugin` Loader 或用户自备的 `ZH_CN.HIF` 字体文件。
 
-## 许可证
+## 许可证与致谢
 
-本项目使用 [PolyForm Noncommercial 1.0.0](LICENSE)，另附[商业摄影例外](EXCEPTIONS.md)，与上游 Fenestra 一致。版权和署名声明见 [NOTICE](NOTICE)。
+本项目使用 [PolyForm Noncommercial 1.0.0](LICENSE)，另附[商业摄影例外](EXCEPTIONS.md)，与上游 Fenestra 一致。版权和署名声明见 [NOTICE](NOTICE)，完整的上游致谢与参考仓库清单见 [CREDITS.md](CREDITS.md)。
 
 - 可以非商业使用、修改和分享；分享时要一并附上许可证（或其网址）和 `NOTICE` 里以 `Required Notice:` 开头的那一行。
 - 可以用于付费拍摄、商业影片等工作，拍出的照片和视频不受本许可证约束。
 - 不可以出售本软件或模块，也不可以提供收费的安装、刷写服务。
 - 含有 Fenestra 代码的 `.wlm` 模块同样适用本许可证和例外；另有许可证的第三方部分仍按各自的条款。
+- 除上游底座 [WonderLantern/Fenestra](https://github.com/WonderLantern/Fenestra) 外，[CREDITS.md](CREDITS.md) 所列仓库仅作参考/致谢，不并入与本仓库许可证不兼容的代码或资产。

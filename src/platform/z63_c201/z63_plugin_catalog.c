@@ -22,7 +22,8 @@ static int boot_bit(const uint8_t *row) {
         {"opengate", "opengate", Z63_GATE_NRAW_OPENGATE_INDEX}, {"photenh", "photo_enhance", 29},
         {"safefmt", "safe_format", 31}, {"rawprec", "raw_precapture", Z63_GATE_RAW_PRECAPTURE_INDEX},
         {"nlog_nr", "nlog_nr", Z63_GATE_NLOG_NR_INDEX},
-        {"blklvl", "blacklevel", 40}, {"dbgbrdg", "debug_bridge", 41}, {"desq", "desqueeze", Z63_GATE_DESQ_INDEX},
+        /* bit 40 (blacklevel) retired and not reused; see docs/z63-removed-features.md */
+        {"dbgbrdg", "debug_bridge", 41}, {"desq", "desqueeze", Z63_GATE_DESQ_INDEX},
         {"facereg", "facereg", 43}, {"fn3", "fn3", Z63_GATE_FN3_INDEX}, {"gridunlk", "grid_unlock", 45},
         {"guide", "guide", 46}, {"hlrange", "hlrange", 47}, {"langsw", "lang_switch", 48},
         {"photlook", "photo_look", 49}, {"recfx", "recfx", 50}, {"theme", "theme", 51},

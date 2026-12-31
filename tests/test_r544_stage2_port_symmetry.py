@@ -288,7 +288,6 @@ int fx_z63_photo_native_init(const FxZ63PhotoNativeConfig *cfg, const FxZ63Photo
 }
 int fx_z63_monitor_native_init(const FxZ63MonitorNativeCallbacks *cb) { (void)cb; return 0; }
 int fx_z63_monitor_page_active(uint64_t window) { (void)window; return 0; }
-void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t)) { (void)cb; }
 int fx_z63_video_native_init(void) { return 0; }
 int fx_z63_imenu_init(void) { return 0; }
 int fx_z63_ai_native_init(void) { return 0; }

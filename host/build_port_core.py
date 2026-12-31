@@ -73,7 +73,6 @@ CARD_PORT_DEFSYMS = (
     '--defsym=fx_z63_photo_native_init=0',
     '--defsym=fx_z63_monitor_native_init=0',
     '--defsym=fx_z63_monitor_page_active=0',
-    '--defsym=fx_z63_blacklevel_set_monitor_cb=0',
     '--defsym=fx_z63_ai_native_init=0',
     '--defsym=fx_card_payload_crc32_step=0',
     '--defsym=fx_card_port_boot_aborted=0',

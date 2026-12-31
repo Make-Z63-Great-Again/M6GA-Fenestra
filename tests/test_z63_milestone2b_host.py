@@ -429,7 +429,6 @@ int fx_z63_imenu_init(void) { return 0; }
 int fx_z63_photo_native_init(const void *cfg, const void *ops) { (void)cfg; (void)ops; return ++photo_calls > 1; }
 int fx_z63_monitor_native_init(const void *ops) { (void)ops; return 0; }
 int fx_z63_monitor_page_active(uint64_t w) { (void)w; return 0; }
-void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t w)) { (void)cb; }
 int fx_z63_ai_native_init(void) { return 0; }
 FxResult fx_z63_gate_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
 FxResult fx_z63_menu_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
@@ -508,7 +507,7 @@ int main(void) {
     memset(&st, 0, sizeof(st));
     assert(fx_z63_feature_hooks.on_state_init(&st) == 1);
     const FxPlatform *merged = fx_z63_feature_hooks.platform_view(&st, &g_base_platform);
-    assert(merged && merged->count == 46u); /* 3 base + 7 ABI (incl. debug.control) + 37 k_ms (display.scene replaced in-place) */
+    assert(merged && merged->count == 45u); /* 3 base + 7 ABI (incl. debug.control) + 36 k_ms (display.scene replaced in-place) */
     uint32_t scene_hits = 0u, log_hits = 0u;
     for (uint32_t i = 0u; i < merged->count; ++i) {
         const FxNamedBinding *b = &merged->bindings[i];

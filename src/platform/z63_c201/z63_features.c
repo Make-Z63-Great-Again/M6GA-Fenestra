@@ -17,7 +17,6 @@
 #include "native_menus/menu2_projection.h"
 #include "fenestra_memory.h"
 
-extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
 #pragma weak fx_z63_m3_proj_tick_shortcuts
 #pragma weak fx_z63_demand_loader_tick
 #pragma weak fx_z63_demand_shutdown
@@ -136,7 +135,6 @@ static uint32_t register_z63_bindings(FxZ63FeatureState *fs, const FxPlatform *b
         {"camera.motion.gyro", 1u, FX_Z63_MS_GYRO},
         {"z63.nlog_nr", 2u, FX_Z63_MS_NLOG_NR},
         {"camera.video.desqueeze", 1u, FX_Z63_MS_DESQUEEZE},
-        {"camera.sensor.black_level", 1u, FX_Z63_MS_BLACKLEVEL},
         {"z63.raw.precapture", 1u, FX_Z63_MS_RAW_PRECAPTURE},
         {"camera.video.codec_nraw", 2u, FX_Z63_MS_NRAW_TIER},
         {"camera.video.r3d_ne", 1u, FX_Z63_MS_R3D_NE},
@@ -293,9 +291,7 @@ static int init_photo_menu(void) {
 }
 
 static int init_monitor_menu(void) {
-    if (!fx_z63_monitor_native_init(0)) return 0;
-    fx_z63_blacklevel_set_monitor_cb(fx_z63_monitor_page_active);
-    return 1;
+    return fx_z63_monitor_native_init(0) != 0;
 }
 
 __attribute__((weak)) extern void fx_z63_video_color_bind_native(
