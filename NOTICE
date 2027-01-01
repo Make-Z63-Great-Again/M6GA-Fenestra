@@ -16,9 +16,161 @@ The PolyForm Noncommercial License 1.0.0 text is published by the PolyForm
 Project. The commercial photography permission is a separate grant by the
 applicable project rights holders.
 
-See CREDITS.md for the full list of upstream acknowledgements, reference
-repositories, and their respective licenses. Except for WonderLantern/Fenestra
-(the upstream base sharing PolyForm Noncommercial 1.0.0 and EXCEPTIONS.md),
-listed reference repositories are credited for research and reference only;
+Upstream Base and Historical Attribution
+----------------------------------------
+
+- WonderLantern/Fenestra (https://github.com/WonderLantern/Fenestra)
+  Contributors: WonderLantern, R3tr0ooo, and contributors.
+  License: PolyForm Noncommercial 1.0.0 + EXCEPTIONS.md (earlier release/v1.0
+  was CC BY-NC-SA 4.0 + EXCEPTIONS.md).
+  Boundary: Upstream base of this repository, sharing the same license and
+  commercial photography permission.
+
+- Historical snapshot attribution — RdWing/Fenestra (z63-c201-port branch)
+  License: CC BY-NC-SA 4.0.
+  Boundary: The historical snapshot commit 21098a6 previously contained six
+  files under src/platform/z63_c201/ derived from the z63-c201-port branch of
+  RdWing/Fenestra (module_session.c, private_call.S, user_call.S,
+  address_space.c, exec_context.h, exec_time.h). Those six files were removed
+  from main in commit fc166ac7 when syncing upstream WonderLantern/Fenestra
+  release/v1.0 (4cdae22). This historical attribution is preserved here.
+
+Reference Projects and Research Acknowledgements
+------------------------------------------------
+
+This project acknowledges and references the research findings and ideas of
+the following upstream developers and public repositories (in particular, this
+project references the research findings and ideas of RdWing's z63patch at
+https://github.com/RdWing/z63patch). Except for WonderLantern/Fenestra above,
+all repositories listed below are credited for research and reference only;
 code or assets under incompatible licenses are not incorporated into this
-repository.
+repository. See CREDITS.md for the companion Chinese table.
+
+- NLoader Developers — ShiSheng233/NLoader
+  (https://github.com/ShiSheng233/NLoader) and ShiSheng233/NLoader-apps
+  (https://github.com/ShiSheng233/NLoader-apps)
+  License: MIT + Commons Clause v1.0.
+  Boundary: Reference and acknowledgement only (EXPEED 7 loader architecture,
+  plugin ABI, and camera-side app design); no incompatible code or assets
+  incorporated.
+
+- RdWing/z63patch (https://github.com/RdWing/z63patch)
+  License: AGPL-3.0-only (upstream marked DO_NOT_FLASH, emulator research only).
+  Boundary: Research findings, ideas, and reference only (Z6III C2.01 firmware
+  patch structure, menus, and feature studies); no incompatible code or assets
+  incorporated. The former blacklevel port has been completely removed.
+
+- RdWing/z8-qemu (https://github.com/RdWing/z8-qemu)
+  License: GPL-2.0.
+  Boundary: Reference and acknowledgement only (Nikon Z8 C3.11 experimental
+  QEMU emulator and multi-layer UI/storage design); no incompatible code or
+  assets incorporated.
+
+- XinmiaoZhao/NikonFirmwarePatch
+  (https://github.com/XinmiaoZhao/NikonFirmwarePatch)
+  License: GPL-3.0-only.
+  Boundary: Reference and acknowledgement only (Z8 C3.11 community patches and
+  video/color/pre-capture behavior); no incompatible code or assets
+  incorporated. The former GPL-3.0-only Log icons were replaced by original
+  geometric-stroke badges.
+
+- WonderLantern/z63-qemu (https://github.com/WonderLantern/z63-qemu)
+  License: No top-level license found in repository (verify QEMU GPL-2.0 terms
+  for derivative use).
+  Boundary: Reference and acknowledgement only (Z6III QEMU patches and USB/IP
+  PTP debug toolchain); no incompatible code or assets incorporated.
+
+- 71031123/z63-qemu (https://github.com/71031123/z63-qemu)
+  License: GPL-2.0.
+  Boundary: Reference and acknowledgement only (nikon-z63-s31 hardware baseline,
+  virtual storage, and display/recording extensions); no incompatible code or
+  assets incorporated.
+
+- WonderLantern/zr-qemu (https://github.com/WonderLantern/zr-qemu)
+  License: GPL-2.0.
+  Boundary: Reference and acknowledgement only (Nikon ZR standalone QEMU
+  emulator); no incompatible code or assets incorporated.
+
+- WonderLantern/nikon-fw-key-tool
+  (https://github.com/WonderLantern/nikon-fw-key-tool)
+  License: GPL-3.0.
+  Boundary: Reference and acknowledgement only (early Nikon firmware key scheme
+  comparison research); no incompatible code or assets incorporated.
+
+- WonderLantern/z30-sapp (https://github.com/WonderLantern/z30-sapp)
+  License: MIT.
+  Boundary: Reference and acknowledgement only (Nikon Z30 bare-metal SAPP.BIN
+  bootstrap); no incompatible code or assets incorporated.
+
+- WonderLantern/e7-bird-network
+  (https://github.com/WonderLantern/e7-bird-network)
+  License: No unified software license declared (its NOTICE states model assets
+  carry no unified license).
+  Boundary: Reference and acknowledgement only (resource744 bird-detection
+  network CPU reproduction and bit-exact verification); no incompatible code or
+  assets incorporated.
+
+- AnyZcam/zplugin-examples (https://github.com/AnyZcam/zplugin-examples)
+  License: AGPL-3.0.
+  Boundary: Reference and acknowledgement only (SAPLUGIN v6 / v7 .zplugin format
+  specification and examples); no incompatible code or assets incorporated.
+
+- AnyZcam/ZFlashCore (https://github.com/AnyZcam/ZFlashCore)
+  License: CC BY-NC-SA 4.0.
+  Boundary: Reference and acknowledgement only (AnyZCam keyless installer,
+  verification, and rollback core); no incompatible code or assets
+  incorporated.
+
+- AnyZcam/ZFlashKit (https://github.com/AnyZcam/ZFlashKit)
+  License: CC BY-NC-SA 4.0.
+  Boundary: Reference and acknowledgement only (ZFlashKit desktop install and
+  rollback tool); no incompatible code or assets incorporated.
+
+- AnyZcam/ZFlashCli (https://github.com/AnyZcam/ZFlashCli)
+  License: CC BY-NC-SA 4.0.
+  Boundary: Reference and acknowledgement only (ZFlashCli CLI install, inspection,
+  and rollback tool); no incompatible code or assets incorporated.
+
+- AnyZcam/cardtool (https://github.com/AnyZcam/cardtool)
+  License: CC BY-NC-SA 4.0.
+  Boundary: Reference and acknowledgement only (AnyZCam boot card tool and MBR
+  conversion); no incompatible code or assets incorporated.
+
+- Ran-ying/Z63 (https://github.com/Ran-ying/Z63)
+  License: MIT.
+  Boundary: Reference and acknowledgement only (EXPEED 7 firmware container and
+  decryption research); no incompatible code or assets incorporated.
+
+- PIPA12344/Fenestra-Z8-C311-source
+  (https://github.com/PIPA12344/Fenestra-Z8-C311-source)
+  License: CC BY-NC-SA 4.0 (with commercial photography exception).
+  Boundary: Reference and acknowledgement only (Nikon Z8 C3.11 Fenestra port
+  source and toolchain); no incompatible code or assets incorporated.
+
+- QHXWL/zf-burst-precapture (https://github.com/QHXWL/zf-burst-precapture)
+  License: CC BY-NC-SA 4.0.
+  Boundary: Reference and acknowledgement only (Nikon Zf C3.01 Fenestra
+  burst/pre-capture module); no incompatible code or assets incorporated.
+
+- QHXWL/zf-topscreen (https://github.com/QHXWL/zf-topscreen)
+  License: CC BY-NC-SA 4.0.
+  Boundary: Reference and acknowledgement only (Nikon Zf C3.01 top-screen
+  battery, burst, and remaining shots module); no incompatible code or assets
+  incorporated.
+
+- JKWTCN/z7ii-extensions (https://github.com/JKWTCN/z7ii-extensions)
+  License: MIT.
+  Boundary: Reference and acknowledgement only (Nikon Z7 II EXPEED 6 firmware
+  extensions); no incompatible code or assets incorporated.
+
+- PuzzleFF/zfc-patchkit (https://github.com/PuzzleFF/zfc-patchkit)
+  License: MIT.
+  Boundary: Reference and acknowledgement only (Nikon Zfc feature patch tool);
+  no incompatible code or assets incorporated.
+
+- YCX81/expeed7-models (https://github.com/YCX81/expeed7-models)
+  License: No unified top-level license detected (measurement/ is AGPL-3.0-only;
+  model/weight rights unconfirmed).
+  Boundary: Reference and acknowledgement only (EXPEED 7 subject-detection model
+  research and metadata); no incompatible code, assets, or model weights
+  incorporated.
