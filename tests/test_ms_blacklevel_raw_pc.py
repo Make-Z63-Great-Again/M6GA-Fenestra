@@ -171,6 +171,7 @@ static uint32_t g_pc_hdr = 1u;
 static uint32_t g_pc_raw_lossless = 0u;
 static uint32_t g_pc_release = 3u;     /* C30 */
 static uint32_t g_pc_quality = 0u;     /* RAW+JPEG */
+static int g_pc_switch_on_compression;
 static uint32_t g_pc_comp = 4u;        /* HE */
 static uint32_t g_pc_tier = 1u;
 static uint32_t g_pc_star = 0u;
@@ -213,7 +214,12 @@ uint32_t fx_z63_pc_stock_setting_get(uint32_t key) {
     case FX_Z63_PC_KEY_RAW_LOSSLESS: return g_pc_raw_lossless;
     case FX_Z63_PC_KEY_RELEASE:      return g_pc_release;
     case FX_Z63_PC_KEY_QUALITY:      return g_pc_quality;
-    case FX_Z63_PC_KEY_COMPRESSION:  return g_pc_comp;
+    case FX_Z63_PC_KEY_COMPRESSION:
+        if (g_pc_switch_on_compression) {
+            g_pc_switch_on_compression = 0;
+            g_pc_release = 2u; /* H+ while building a C15 request. */
+        }
+        return g_pc_comp;
     case FX_Z63_PC_KEY_JPEG_TIER:    return g_pc_tier;
     case FX_Z63_PC_KEY_STAR:         return g_pc_star;
     case FX_Z63_PC_KEY_EFF_QUALITY:  return 6u; /* stock forced JPEG */
@@ -832,6 +838,19 @@ static void test_raw_precapture(void) {
     (void)fx_z63_pc_restore((uint64_t)(uintptr_t)&slot, f_addr);
     memcpy(&restored, frame + 0x6c0u, 8u);
     assert(restored == other && fx_z63_pc_ring()->used == 0u);
+
+    /* C15 can end after the initial release read but before RAW is marked. */
+    g_pc_release = 6u;
+    setup_frame(strip, frame, meta, req, ybuf, &slot);
+    plan = make_plan();
+    memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
+    g_pc_switch_on_compression = 1;
+    const uint32_t admitted = fx_z63_pc_ring()->admitted;
+    assert(fx_z63_pc_mark((uintptr_t)req, ids_addr, q_addr, 0, 0, 0, 0, 0) == 0x42u);
+    assert(g_pc_release == 2u);
+    assert(g_pc_mark_seen_mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
+    assert(fx_z63_pc_ring()->admitted == admitted);
 
     /* A guessed regular DX size must still fail before RAW is marked. */
     setup_frame(strip, frame, meta, req, ybuf, &slot);

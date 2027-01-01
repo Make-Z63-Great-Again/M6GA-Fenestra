@@ -285,10 +285,10 @@ static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q,
         if (reason) *reason = PC_REFUSE_FRAME;
         return 0u;
     }
-    return frame;
+    return metadata;
 }
 
-static int pc_admit(uint64_t req, uint64_t ids, uint64_t q, uint32_t *mode)
+static uint64_t pc_admit(uint64_t req, uint64_t ids, uint64_t q, uint32_t *mode)
 {
     const uint32_t epoch = fxi_pc_epoch();
     const uint32_t planned = fxi_pc_plan_release();
@@ -325,15 +325,20 @@ static int pc_admit(uint64_t req, uint64_t ids, uint64_t q, uint32_t *mode)
         return 0;
     }
     uint32_t reason = 0u;
-    if (pc_frame(req, ids, q, planned, &reason) != 0u) {
-        /* Stop or recorder setup during the stock reads wins before mark. */
-        if ((planned == PC_RELEASE_C120 && fxi_pc_plan_release() != planned) ||
-            epoch != fxi_pc_epoch()) {
+    const uint64_t metadata = pc_frame(req, ids, q, planned, &reason);
+    if (metadata) {
+        /* The release dial can change while the old selector still owns
+         * this request. Recheck the release and plan before marking. */
+        if (fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE) != planned ||
+            fxi_pc_plan_release() != planned || epoch != fxi_pc_epoch() ||
+            pc_ld64(req + 0x18u) != metadata ||
+            pc_ld64(ids - PC_F_IDS + PC_F_M) != metadata ||
+            pc_ld32(req + 0x30u) != pc_ld32(metadata + PC_M_SEQ)) {
             fxi_pc_note_admit_why(PC_ADMIT_FAIL_PLAN_INVALID);
             return 0;
         }
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_NONE);
-        return 1;
+        return metadata;
     }
     fxi_pc_note_admit_why(PC_ADMIT_FAIL_FRAME);
     if (ring->refused != UINT32_MAX)
@@ -349,8 +354,8 @@ uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
     FxZ63PcRing *ring = fxi_pc_ring_ptr();
     fxi_pc_note_mark_call();
     uint32_t mode = FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG;
-    if (pc_admit(req, ids, q, &mode)) {
-        uint64_t metadata = pc_ld64(req + 0x18u);
+    const uint64_t metadata = pc_admit(req, ids, q, &mode);
+    if (metadata) {
         uint32_t *mode_slot = (uint32_t *)(uintptr_t)(metadata + PC_M_MODE);
         uint32_t expected = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
         if (__atomic_compare_exchange_n(mode_slot, &expected, mode, 0,
