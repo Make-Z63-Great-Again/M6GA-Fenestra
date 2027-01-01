@@ -7,6 +7,7 @@ instruction replays, not a device trace or proof of cross-task timing.
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import struct
 import sys
 import tempfile
@@ -26,6 +27,99 @@ except ImportError:
 
 PIE, STACK = 0x42000000, 0x50008000
 IDLE, PREPARE, ACTIVE, FINISHING = range(4)
+
+
+class CameraEvents(unittest.TestCase):
+    def test_shared_readers_and_recorder(self):
+        cc = shutil.which('clang') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('needs host C compiler')
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'events.exe'
+            subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-DFX_Z63_SERVICE_COUNT=1',
+                            '-DFX_Z63_SHUTDOWN_CLEANUP=1', '-Iinclude', '-Isrc/platform/common', '-I', MS,
+                            'tests/z63_camera_events_fixture.c', MS / 'recording_state.c',
+                            MS / 'core/power_status.c', 'src/memory.c', '-o', exe], cwd=ROOT, check=True)
+            subprocess.run([exe], check=True, timeout=10)
+
+    @unittest.skipUnless(Uc and all(shutil.which(t) for t in ('clang', 'ld.lld', 'llvm-nm')),
+                         'needs Unicorn and AArch64 LLVM')
+    def test_file_create_gate_preserves_stock_result_and_pre_wait_ticket(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            out = Path(tmp)
+            helper = out / 'probe.c'
+            helper.write_text('''
+#include <stdint.h>
+uint32_t fx_z63_gyro_hook_armed, fx_z63_recording_word, fx_z63_event_users;
+uint64_t seen[4];
+uint32_t fxi_gyro_clip;
+uint64_t fxi_gyro_lease;
+void fx_z63_gyro_evr_mode_hook(void) {}
+void fx_z63_gyro_packet_hook(void) {}
+void fx_z63_gyro_result_hook(void) {}
+void fx_z63_movie_created(uint64_t path, uint32_t ticket, uint64_t lease, uint32_t ordinary) {
+    seen[0] = path; seen[1] = ticket; seen[2] = lease; seen[3] = ordinary;
+}
+''', encoding='ascii')
+            objs = build.compile_pie_sources(out, 'file', [MS / 'gyro_gates.S', helper],
+                                             defines=('FX_Z63_SERVICE_COUNT=1',))
+            _, pie, symbols = build.link_pie(out, 'file', objs, 'fx_z63_gyro_create_gate',
+                                             flags=['--undefined=fx_z63_gyro_movie_open_gate'])
+        lease = 0xabcdef123456789
+        # Kind, armed, event readers, ticket, flags, attributes, stock result, observe.
+        cases = ((0, 0, 0, 17, 101, 102, 0, False),
+                 (0, 0, 1, 0, 101, 102, 0, False),
+                 (0, 1, 0, 0, 101, 102, 7, True),
+                 (0, 0, 1, 17, 101, 102, 9, True),
+                 (0, 1, 1, 17, 101, 102, 0x80000001, True),
+                 (1, 0, 1, 17, 0x101, 0x20, 9, False),
+                 (1, 1, 1, 0, 0x101, 0x20, 9, False),
+                 (1, 1, 0, 17, 0, 0x20, 9, False),
+                 (1, 1, 0, 17, 0x302, 0x20, 9, False),
+                 (1, 1, 0, 17, 0x101, 0, 9, False),
+                 (1, 1, 0, 17, 0x101, 0x20, 0, True),
+                 (1, 1, 1, 18, 0x101, 0x20, 0x38, True),
+                 (1, 1, 0, 17, 0x101, 0x20, 0x80000001, True))
+        for ordinary, gyro, users, ticket, flags, attr, result, wrapped in cases:
+            name = 'fx_z63_gyro_movie_open_gate' if ordinary else 'fx_z63_gyro_create_gate'
+            start, size, _ = symbols[name]
+            stock, = struct.unpack_from('<Q', pie['image'], start + size - 8)
+            self.assertEqual(stock, 0x402e3674 if ordinary else 0x40905b4c)
+            cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+            cpu.mem_map(PIE, 0x10000)
+            cpu.mem_write(PIE, pie['image'])
+            cpu.mem_map(STACK - 0x8000, 0x10000)
+            cpu.mem_map(stock & ~4095, 4096)
+            def put(symbol, word):
+                cpu.mem_write(PIE + symbols[symbol][0], struct.pack('<I', word))
+            put('fx_z63_gyro_hook_armed', gyro)
+            put('fx_z63_event_users', users)
+            put('fx_z63_recording_word', ticket)
+            cpu.mem_write(PIE + symbols['fxi_gyro_lease'][0], struct.pack('<Q', lease))
+            for i, arg in enumerate((100, flags, attr, 103)):
+                cpu.reg_write(X0 + i, arg)
+            cpu.reg_write(SP, STACK)
+            cpu.reg_write(LR, STACK + 256)
+            cpu.reg_write(X0 + 19, 0xabcdef)
+            cpu.emu_start(PIE + start, stock, count=64)
+            self.assertEqual(cpu.reg_read(PC), stock)
+            self.assertEqual([cpu.reg_read(X0 + i) for i in range(4)],
+                             [100, flags, attr, 103 if ordinary else 1])
+            self.assertEqual(cpu.reg_read(LR) != STACK + 256, wrapped)
+            put('fx_z63_recording_word', 33)  # The recorder advanced during the stock call.
+            cpu.mem_write(PIE + symbols['fxi_gyro_lease'][0], struct.pack('<Q', lease + 1))
+            for i in range(1, 18):
+                cpu.reg_write(X0 + i, 0xdeadbeef)
+            cpu.reg_write(X0, result)
+            if wrapped:
+                cpu.emu_start(cpu.reg_read(LR), STACK + 256, count=64)
+                self.assertEqual(cpu.reg_read(PC), STACK + 256)
+            seen = struct.unpack('<4Q', cpu.mem_read(PIE + symbols['seen'][0], 32))
+            observed = (100, ticket, lease, ordinary) if wrapped and result < 1 << 31 else (0,) * 4
+            self.assertEqual(seen, observed)
+            self.assertEqual(cpu.reg_read(LR), STACK + 256)
+            self.assertEqual((cpu.reg_read(SP), cpu.reg_read(X0 + 19), cpu.reg_read(X0)),
+                             (STACK, 0xabcdef, result))
 
 
 @unittest.skipUnless(Uc and os.getenv('FENESTRA_Z63_ORIGINAL'), 'needs Unicorn and local original')

@@ -195,7 +195,7 @@ static FxNativeUi *instance_ui(FxPortState *s, uint32_t index, const FxNativePag
     fx_allocation_observe(observer, (uint32_t)sizeof(*u), FX_ALLOC_REQUESTED);
     const FxPortHal *hal = fx_port_hal();
     FxNativeMenuProfile profile = fx_port_make_menu_profile(
-        s, parent, &s->rows[FX_PORT_SETUP_TEMPLATE_ROW_INDEX + fx_port_setup_extra_rows()], parent->identity >> 16);
+        s, parent, fx_port_setup_template_row(s), parent->identity >> 16);
     uintptr_t close_cb = hal->menu.page_close_cb ? hal->menu.page_close_cb : (uintptr_t)fx_port_noop;
     uintptr_t callbacks[5] = {(uintptr_t)fx_port_page_opened, (uintptr_t)fx_native_ui_page_close,
                               close_cb, (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop};
@@ -282,7 +282,7 @@ FxNativePage *fx_port_apps_page(FxPortState *s, uint32_t page) {
         const FxPortHal *hal = fx_port_hal();
         FxNativeMenuProfile profile = fx_port_make_menu_profile(
             s, fx_port_stock_page(2u, FX_PORT_SETUP_ID),
-            &s->rows[FX_PORT_SETUP_TEMPLATE_ROW_INDEX + fx_port_setup_extra_rows()], FX_PORT_SETUP_ID);
+            fx_port_setup_template_row(s), FX_PORT_SETUP_ID);
         uintptr_t close_cb = hal->menu.page_close_cb ? hal->menu.page_close_cb : (uintptr_t)fx_port_noop;
         uintptr_t callbacks[5] = {(uintptr_t)fx_port_page_opened, (uintptr_t)fx_native_ui_page_close,
                                   close_cb, (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop};
@@ -471,7 +471,7 @@ uint32_t fx_port_manage_modules_from(FxPortState *s, const FxNativePage *parent)
         m = fx_port_allocate((uint32_t)sizeof(*m));
         if (!m) return 0u;
         FxNativeMenuProfile profile = fx_port_make_menu_profile(
-            s, parent, &s->rows[FX_PORT_SETUP_TEMPLATE_ROW_INDEX + fx_port_setup_extra_rows()], back);
+            s, parent, fx_port_setup_template_row(s), back);
         uintptr_t callbacks[5] = {(uintptr_t)fx_port_page_opened, (uintptr_t)fx_native_ui_page_close,
                                   (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop};
         if (fx_native_modules_init(m, fx_port_platform(), &profile, fx_port_allocate,

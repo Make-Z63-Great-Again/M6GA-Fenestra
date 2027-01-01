@@ -42,11 +42,20 @@
 #define Z63_VN_STOCK_RAW_A              VN_U32(0x3184)
 #define Z63_VN_STOCK_RAW_B              VN_U32(0x3185)
 #define Z63_VN_FILE_SINGLE_ID           VN_U32(0x31e1) /* Single extra row (e.g. R3D NE) */
+#define Z63_VN_M3_GROUP_GRADES          VN_U32(1)
 #define Z63_VN_M3_GROUP_SINGLE          VN_U32(2)
 
 /* --- Projected row counts --- */
 #define Z63_VN_FILE_STOCK_COUNT         VN_U32(10)
-#define Z63_VN_FILE_PROJ_COUNT          VN_U32(14)
+/* Projected 0x116 order: stock through HQ, three grades, both H.265
+ * families with four reduced targets each, H.264, single format. */
+#define Z63_VN_M3_GROUP_RATES           VN_U32(3)
+#define Z63_VN_RATE_BASE                VN_U32(0x7200)
+#define Z63_VN_RATE_STEPS               VN_U32(4)
+#define Z63_VN_RATE_COUNT               (2u * Z63_VN_RATE_STEPS)
+#define Z63_VN_HV10_INDEX               VN_U32(8)
+#define Z63_VN_HV8_INDEX                (Z63_VN_HV10_INDEX + 2u + Z63_VN_RATE_STEPS)
+#define Z63_VN_FILE_PROJ_COUNT          (14u + Z63_VN_RATE_COUNT)
 #define Z63_VN_TONE_STOCK_COUNT         VN_U32(9)
 #define Z63_VN_TONE_PROJ_COUNT          VN_U32(13)
 #define Z63_VN_FILE_DONOR_INDEX         VN_U32(3)
@@ -120,14 +129,20 @@
 
 #define Z63_VN_BADGE_TEXT_SLOT          VN_U32(0x46)
 #define Z63_VN_BADGE_ROW_TAG            VN_U32(0x4dc0)
+#define Z63_VN_BADGE_PR_SLOT            VN_U32(2)
+#define Z63_VN_BADGE_HV10_SLOT          VN_U32(3)
 #define Z63_VN_SOUND_COMMIT             VN_U32(0x016d)
 #define Z63_VN_COMMIT_DELAY             VN_U32(0x1388)
 
 /* --- Stock NOR function addresses --- */
 #define Z63_VN_STOCK_VIDEO_GET          VN_U64(0x403ffcd0)
+#define Z63_VN_STOCK_VIDEO_SET          VN_U64(0x403ffcd4)
 #define Z63_VN_STOCK_VIDEO_PAIR         VN_U64(0x403ffcec)
 #define Z63_VN_STOCK_PAGE_STACK         VN_U64(0x403ee108)
 #define Z63_VN_STOCK_ROW_STATE          VN_U64(0x403c2f78)
+/* C2.01 0x403c3018 writes the byte read by 0x403c2eac, indexed by row ID. */
+#define Z63_VN_STOCK_ROW_FLAGS          VN_U64(0xa03415a48)
+#define Z63_VN_STOCK_ROW_FIRST          VN_U32(0x298a)
 #define Z63_VN_STOCK_CURSOR_MODE        VN_U64(0x403bf168)
 #define Z63_VN_STOCK_CURSOR_SET         VN_U64(0x403c0f8c)
 #define Z63_VN_STOCK_MARK               VN_U64(0x403c0ffc)

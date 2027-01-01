@@ -29,6 +29,7 @@ enum {
     FX_Z63_MS_GYRO,
     FX_Z63_MS_NLOG_NR,
     FX_Z63_MS_DESQUEEZE,
+    FX_Z63_MS_BLACKLEVEL,
     FX_Z63_MS_RAW_PRECAPTURE,
     FX_Z63_MS_NRAW_TIER,
     FX_Z63_MS_R3D_NE,
@@ -74,6 +75,7 @@ extern const FxZ63ModuleService fx_z63_ai_model_service;
 extern const FxZ63ModuleService fx_z63_gyro_service;
 extern const FxZ63ModuleService fx_z63_nlog_nr_service;
 extern const FxZ63ModuleService fx_z63_desqueeze_service;
+extern const FxZ63ModuleService fx_z63_blacklevel_service;
 extern const FxZ63ModuleService fx_z63_raw_precapture_service;
 extern const FxZ63ModuleService fx_z63_nraw_tier_service;
 extern const FxZ63ModuleService fx_z63_r3d_ne_service;

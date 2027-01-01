@@ -34,7 +34,7 @@ typedef struct {
     const FxNativePage *stock_tone;
     FxZ63PhotoNativeCallbacks cbs;
     uint64_t sdr_token;
-    uint32_t sdr_epoch;
+    uint32_t sdr_epoch, sdr_open_pick;
     _Atomic uint32_t installed;
     _Atomic uint32_t active;
 } FxZ63PhotoNativeState;
@@ -70,16 +70,23 @@ static FxZ63Menu2Slot *sdr_slot_locked(FxZ63FeatureState *fs) {
            choice->owner == gate->owner && choice->generation == gate->generation ? choice : 0;
 }
 
-enum SdrOperation { SDR_PROBE, SDR_OPEN, SDR_CHILD, SDR_JPEG, SDR_HEIF };
+enum SdrOperation { SDR_PROBE, SDR_OPEN, SDR_CHILD, SDR_JPEG, SDR_HEIF, SDR_ULTRA };
+enum { SDR_ROWS = 3 };
+_Static_assert(FX_Z63_PHOTO_SDR_HEIF_ROW_ID == FX_Z63_PHOTO_SDR_JPEG_ROW_ID + 1u &&
+               FX_Z63_PHOTO_SDR_ULTRA_ROW_ID == FX_Z63_PHOTO_SDR_JPEG_ROW_ID + 2u, "SDR row order");
 
-static int sdr_access(FxPortState *s, enum SdrOperation action) {
+static int sdr_access(FxPortState *s, enum SdrOperation action, uint32_t *choice) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || !atomic_load(&s_pnp.active) || !atomic_load(&fs->gate.master_on)) return 0;
+    /* Reconfirming the same live choice must not disarm the next shot.
+     * Keep stock reads outside the menu lock, and validate the lease below. */
+    int settled = action >= SDR_HEIF && fx_z63_photo_tools_sdr_shown() != 0;
     uint32_t epoch = fx_z63_photo_tools_sdr_epoch();
     if (!epoch) return 0;
     if (atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) {
         /* Do not leave an old HEIF shot armed behind a rejected reversal. */
-        if (action == SDR_JPEG && epoch == s_pnp.sdr_epoch)
+        if (action >= SDR_JPEG && epoch == s_pnp.sdr_epoch &&
+            (action == SDR_JPEG || (uint32_t)action - SDR_JPEG != s_pnp.sdr_open_pick))
             fx_z63_photo_tools_sdr_revoke();
         atomic_store(&fs->menu2.dirty, 1u);
         return 0;
@@ -87,12 +94,20 @@ static int sdr_access(FxPortState *s, enum SdrOperation action) {
     FxZ63Menu2Slot *sl = sdr_slot_locked(fs);
     int ok = sl != 0;
     if (sl && action == SDR_OPEN) {
+        /* The WLM declares two or three options. Do not expose an action an
+         * older module cannot consume. Freeze the row count for this lease. */
+        s_pnp.sdr_menu.descriptor.count = (uint16_t)sl->option_count;
+        s_pnp.sdr_open_pick = sl->value;
         s_pnp.sdr_token = sl->token;
         s_pnp.sdr_epoch = epoch;
     } else if (sl && action != SDR_PROBE) {
-        ok = sl->token == s_pnp.sdr_token && epoch == s_pnp.sdr_epoch;
-        if (ok && action != SDR_CHILD) {
-            sl->value = action == SDR_HEIF;
+        ok = sl->token == s_pnp.sdr_token && epoch == s_pnp.sdr_epoch &&
+             sl->option_count == s_pnp.sdr_menu.descriptor.count;
+        if (ok && choice) *choice = sl->value;
+        uint32_t target = action == SDR_CHILD ? sl->value : (uint32_t)action - SDR_JPEG;
+        if (action != SDR_CHILD && target >= sl->option_count) ok = 0;
+        if (ok && action != SDR_CHILD && !(settled && sl->value == target)) {
+            sl->value = target;
             fx_z63_menu2_push_event_locked(sl, 1u, sl->value);
             atomic_store(&fs->menu2.dirty, 1u);
         }
@@ -102,32 +117,34 @@ static int sdr_access(FxPortState *s, enum SdrOperation action) {
 }
 
 static int sdr_allowed(void *owner) {
-    return sdr_access(owner, SDR_PROBE);
+    return sdr_access(owner, SDR_PROBE, 0);
 }
 
 static int sdr_select(uint32_t action) {
     const FxNativePage *cur = fx_port_hal()->ui.current_page();
-    if (cur != &s_pnp.sdr_menu.page || (action != FX_Z63_PNP_ACT_SDR_JPEG &&
-        action != FX_Z63_PNP_ACT_SDR_HEIF)) return 0;
-    uint32_t index = action == FX_Z63_PNP_ACT_SDR_HEIF;
-    if (fx_native_page_row_index(cur) != index || cur->descriptor != (uintptr_t)&s_pnp.sdr_menu.descriptor ||
-        s_pnp.sdr_menu.rows[index].word[6] != (index ? FX_Z63_PHOTO_SDR_HEIF_ROW_ID : FX_Z63_PHOTO_SDR_JPEG_ROW_ID))
+    uint32_t index = action == FX_Z63_PNP_ACT_SDR_JPEG ? 0u : action == FX_Z63_PNP_ACT_SDR_HEIF ? 1u :
+                     action == FX_Z63_PNP_ACT_SDR_ULTRA ? 2u : SDR_ROWS;
+    if (cur != &s_pnp.sdr_menu.page || index >= SDR_ROWS || index >= s_pnp.sdr_menu.descriptor.count ||
+        fx_native_page_row_index(cur) != index || cur->descriptor != (uintptr_t)&s_pnp.sdr_menu.descriptor ||
+        s_pnp.sdr_menu.rows[index].word[6] != FX_Z63_PHOTO_SDR_JPEG_ROW_ID + index)
         return 0;
-    return sdr_access(fx_port_state(), index ? SDR_HEIF : SDR_JPEG);
+    return sdr_access(fx_port_state(), (enum SdrOperation)(SDR_JPEG + index), 0);
 }
 
-static void sdr_mark(FxNativePage *page, int enabled, int enter) {
-    if (!fx_z63_photo_tools_menu_preimage_ok()) return;
-    /* Mirror the cursor-mode check and checkmark calls in the original Tone entry.
-     * Refreshing a pending selection must not move the user's cursor. */
-    uint32_t selected = fx_z63_photo_tools_sdr_shown() == 1 ? 1u : 0u;
-    for (uint32_t i = 0; i < 2u; ++i) {
+static int sdr_mark(FxNativePage *page, int enter) {
+    /* The checkmark follows the current lease's absolute choice, including
+     * pending and paused picks. It never grants permission to encode. */
+    uint32_t selected = 0u;
+    int enabled = sdr_access(fx_port_state(), SDR_CHILD, &selected);
+    if (!fx_z63_photo_tools_menu_preimage_ok()) return 0;
+    for (uint32_t i = 0; i < s_pnp.sdr_menu.descriptor.count; ++i) {
         uint32_t id = s_pnp.sdr_menu.rows[i].word[6];
         uint32_t on = enabled && selected == i;
         if (on && enter && FX_PORT_FN(Z63_PT_UI_STATE_SITE, uint32_t (*)(void))() != 1u)
             FX_PORT_FN(Z63_PT_UI_ITEM_SITE, void (*)(FxNativePage *, uint32_t))(page, id);
         (void)FX_PORT_FN(Z63_PT_UI_FOCUS_SITE, uint64_t (*)(FxNativePage *, uint32_t, uint32_t))(page, id, on);
     }
+    return enabled;
 }
 
 /* Under the existing GUI lock. Release the SDR label cache without resetting
@@ -135,9 +152,8 @@ static void sdr_mark(FxNativePage *page, int enabled, int enter) {
 void fx_z63_photo_sdr_refresh(FxNativePage *page) {
     const FxPortHal *hal = fx_port_hal();
     if (page == &s_pnp.sdr_menu.page) {
-        int enabled = sdr_access(fx_port_state(), SDR_CHILD);
-        sdr_mark(page, enabled, 0);
-        for (uint32_t i = 0; i < 2u; ++i) {
+        int enabled = sdr_mark(page, 0);
+        for (uint32_t i = 0; i < s_pnp.sdr_menu.descriptor.count; ++i) {
             const FxNativeRow *r = &s_pnp.sdr_menu.rows[i];
             (void)fx_native_text_prepare(hal->ui.text, page, r->word[6], r->word[0], 0u, enabled, 0);
         }
@@ -170,7 +186,7 @@ uint32_t fx_z63_photo_sdr_open(void *context) {
     if (!d || !d->count || !d->events || !d->rows ||
         ((const uintptr_t *)d->events)[0] != s_pnp.tone_menu.events[0] ||
         ((const FxNativeRow *)d->rows)[0].word[6] != Z63_PNP_TONE_ROW0_ID) return 0;
-    return (uint32_t)sdr_access(fx_port_state(), SDR_OPEN);
+    return (uint32_t)sdr_access(fx_port_state(), SDR_OPEN, 0);
 }
 
 uint32_t fxi_pnp_sdr_alt_right(void *context) {
@@ -324,10 +340,15 @@ static int pnp_resolve_stock(FxPnpStockRefs *r) {
 #endif
 }
 
+static uint32_t sdr_select_ultra(void *context) {
+    (void)context;
+    return dispatch_action(FX_Z63_PNP_ACT_SDR_ULTRA);
+}
+
 static uint32_t sdr_enter(void *context) {
     FxNativePage *page = context;
     if (page != &s_pnp.sdr_menu.page) return 0u;
-    sdr_mark(page, sdr_access(fx_port_state(), SDR_CHILD), 1);
+    (void)sdr_mark(page, 1);
     return 1u;
 }
 
@@ -342,11 +363,13 @@ static int pnp_build_sdr_menu(const FxZ63PhotoNativeConfig *cfg,
     const FxNativeEvent *nav_events = cfg->nav_events;
     if (!nav_events || nav_events[0].event != Z63_PNP_EV_BACK) return 0;
 
-    const FxNativeEntry sdr_entries[2] = {
+    const FxNativeEntry sdr_entries[SDR_ROWS] = {
         {cfg->sdr_jpeg_text, FX_Z63_PHOTO_SDR_JPEG_ROW_ID, 0u, 0u,
          (uintptr_t)fx_z63_photo_select_jpeg, FX_Z63_PHOTO_TONE_PAGE},
         {cfg->sdr_heif_text, FX_Z63_PHOTO_SDR_HEIF_ROW_ID, 0u, 0u,
          (uintptr_t)fx_z63_photo_select_heif, FX_Z63_PHOTO_TONE_PAGE},
+        {Z63_TEXT_SDR_ULTRA, FX_Z63_PHOTO_SDR_ULTRA_ROW_ID, 0u, 0u,
+         (uintptr_t)sdr_select_ultra, FX_Z63_PHOTO_TONE_PAGE},
     };
     const FxNativeMenuProfile sdr_profile = {
         r->page_tone, &r->rows_tone[0], nav_events, Z63_PNP_EV_TERMINAL, Z63_PNP_EV_BACK,
@@ -356,8 +379,8 @@ static int pnp_build_sdr_menu(const FxZ63PhotoNativeConfig *cfg,
 
     memset(&s_pnp.sdr_menu, 0, sizeof(s_pnp.sdr_menu));
     if (fx_native_menu_build(&s_pnp.sdr_menu, &sdr_profile, FX_Z63_PHOTO_SDR_PAGE,
-                             cfg->sdr_title_text, sdr_entries, 2u, sdr_callbacks) != FX_OK) return 0;
-    for (uint32_t i = 0; i < 2u; ++i) {
+                             cfg->sdr_title_text, sdr_entries, SDR_ROWS, sdr_callbacks) != FX_OK) return 0;
+    for (uint32_t i = 0; i < SDR_ROWS; ++i) {
         for (uint32_t k = 0; k < FX_NATIVE_EVENTS; ++k) {
             FxNativeEvent *e = &s_pnp.sdr_menu.handlers[i][k];
             if (e->event == Z63_PNP_EV_TERMINAL) break;
@@ -476,7 +499,7 @@ FxNativePage *fx_z63_photo_native_project(void *owner, uint32_t page_id) {
     }
 
     if (page_id == FX_Z63_PHOTO_SDR_PAGE) {
-        if (s_pnp.sdr_menu.page.identity && sdr_access(owner, SDR_CHILD))
+        if (s_pnp.sdr_menu.page.identity && sdr_access(owner, SDR_CHILD, 0))
             return &s_pnp.sdr_menu.page;
         return 0;
     }

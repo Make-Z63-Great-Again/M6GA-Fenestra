@@ -202,6 +202,8 @@ uint32_t fx_z63_photo_tools_routeb_lv_route(uint64_t session, uint64_t out)
         return result;
     const uint32_t width = rb_rd16((const void *)(uintptr_t)out, 0x10u);
     const uint32_t height = rb_rd16((const void *)(uintptr_t)out, 0x12u);
+    const uint16_t orig_x = rb_rd16((const void *)(uintptr_t)out, 0x14u);
+    const uint16_t orig_y = rb_rd16((const void *)(uintptr_t)out, 0x16u);
     if (width < 2u || height < 2u) {
         rb_runtime_fail(FX_Z63_WIDE_STAGE_LIVEVIEW);
         return result;
@@ -218,6 +220,8 @@ uint32_t fx_z63_photo_tools_routeb_lv_route(uint64_t session, uint64_t out)
     }
     rb_wr16((void *)(uintptr_t)out, 0x10u, (uint16_t)fit_w);
     rb_wr16((void *)(uintptr_t)out, 0x12u, (uint16_t)fit_h);
+    rb_wr16((void *)(uintptr_t)out, 0x14u, (uint16_t)(orig_x + (width - fit_w) / 2u));
+    rb_wr16((void *)(uintptr_t)out, 0x16u, (uint16_t)(orig_y + (height - fit_h) / 2u));
     rb_stage_mark(FX_Z63_WIDE_STAGE_LIVEVIEW);
     return result;
 }

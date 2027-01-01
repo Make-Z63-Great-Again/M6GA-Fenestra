@@ -32,6 +32,7 @@ enum {
  * key injection and UI navigation; any mismatch forces fail-closed refusal. */
 #define Z63_C201_DEBUG_EVENT_GROUP_FN UINT64_C(0x403eddf0)
 #define Z63_C201_DEBUG_EVENT_SET_FN   UINT64_C(0x403edebc)
+#define Z63_C201_DEBUG_KEY_ENQUEUE_FN UINT64_C(0x403f903c)
 #define Z63_C201_CARD_MKDIR_FN        UINT64_C(0x402e68cc)
 /* C2.01 exFAT first path component, directory-only branch of the stock resolver. */
 #define Z63_C201_EXFAT_PARENT         UINT64_C(0x408ff25c)
@@ -53,6 +54,10 @@ enum {
     X(0x403edec0u, 0xb4000040u); \
     X(0x403edec4u, 0x142511b7u); \
     X(0x403edec8u, 0xd65f03c0u); \
+    X(0x403f903cu, 0xa9bc7bfdu); \
+    X(0x403f9040u, 0xa9015ff8u); \
+    X(0x403f9044u, 0xa90257f6u); \
+    X(0x403f9048u, 0xa9034ff4u); \
     X(0x40d325a0u, 0xf81e0ffeu); \
     X(0x40d325a4u, 0xa9014ff4u); \
     X(0x40d325a8u, 0x2a0103f3u); \

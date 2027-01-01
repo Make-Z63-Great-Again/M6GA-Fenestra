@@ -13,10 +13,13 @@ typedef struct {
     uint32_t identity,reserved;uintptr_t previous,next,surface,content,callbacks;
     uint16_t count,selected,scroll,other;uint64_t unknown[3];uintptr_t descriptor,tail;
 } FxNativePage;
-/* Type-8 confirmation/reader buttons are children of the surface, while
- * ordinary list rows belong to content. This is Nikon's descriptor layout. */
+/* Type-8 confirmation/reader dialogs (0x80000008 / 0x80001108) attach buttons
+ * to page->surface, whereas 0x80001008 list subpages (0x116/0x117/Photo Area/
+ * Photo Tone) have bit 12 set without modal bit 8 and attach rows to content. */
 static inline int fx_native_page_modal(const FxNativePage *p) {
-    return p && p->descriptor && (((const FxNativeDescriptor *)p->descriptor)->flags&255u)==8u;
+    if (!p || !p->descriptor) return 0;
+    uint32_t f = ((const FxNativeDescriptor *)p->descriptor)->flags;
+    return (f & 255u) == 8u && ((f & 0x1000u) == 0u || (f & 0x100u) != 0u);
 }
 static inline void *fx_native_page_rows(const FxNativePage *p) {
     return (void *)(fx_native_page_modal(p)?p->surface:p->content);

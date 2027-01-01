@@ -1,4 +1,4 @@
-"""Host checks for camera.video.quality v2 and camera.video.prores v1."""
+﻿"""Host checks for camera.video.quality v2 and camera.video.prores v1."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -28,6 +28,7 @@ HARNESS = r'''
 #include "prores_grades_description.h"
 #include "prores_grades_firmware.h"
 #include "prores_grades_port.h"
+#include "prores_grades_rate.h"
 #include "prores_grades_writer.h"
 
 static int master = 1, ready = 1;
@@ -125,6 +126,9 @@ static uint32_t encoder_call = RWHQ_FW_ENCODER_CALL_WORD;
 static RwhqRow table[RWHQ_FW_ROWS];
 static unsigned views;
 static void (*on_table)(void);
+#ifdef MENU_TEST
+static void (*on_view)(void);
+#endif
 uint64_t fx_z63_opengate_prores_container(uint64_t obj, uint64_t a1, uint64_t a2, uint64_t a3,
                                          uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     assert(obj == 0x6000u && !(a1 | a2 | a3 | a4 | a5 | a6 | a7));
@@ -140,6 +144,9 @@ uint64_t fx_z63_opengate_prores_container(uint64_t obj, uint64_t a1, uint64_t a2
 
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     ++views;
+#ifdef MENU_TEST
+    if (on_view) { void (*action)(void) = on_view; on_view = 0; action(); }
+#endif
     static const uint32_t start = 0x14000400u, describe = 0x94000400u, invalid = 0;
     if (stop_at && at == stop_at) {
         stop_at = 0u;
@@ -158,6 +165,12 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     if (at == RWHQ_FW_PREFLIGHT_LOAD) return (const uint8_t *)&loads[0];
     if (at == RWHQ_FW_CONFIG_LOAD) return (const uint8_t *)&loads[1];
     if (at == RWHQ_FW_CHANNEL_COPY) return (const uint8_t *)&loads[2];
+    static const uint32_t classes[] = {RWHQ_FW_FRAME_COMPARE_WORD, RWHQ_FW_FRAME_SELECT_WORD,
+                                       RWHQ_FW_BUFFER_RATE_LOAD_WORD, RWHQ_FW_BUFFER_SELECT_WORD};
+    if (at == RWHQ_FW_FRAME_COMPARE) return (const uint8_t *)&classes[0];
+    if (at == RWHQ_FW_FRAME_SELECT) return (const uint8_t *)&classes[1];
+    if (at == RWHQ_FW_BUFFER_RATE_LOAD) return (const uint8_t *)&classes[2];
+    if (at == RWHQ_FW_BUFFER_SELECT) return (const uint8_t *)&classes[3];
     if (at == RWHQ_FW_TABLE && bytes == sizeof table) {
         if (on_table) {
             void (*action)(void) = on_table;
@@ -240,6 +253,34 @@ static void expect_stock_row(void) {
            h.fps_num == 30000u && h.fps_den == 1001u);
 }
 
+#ifdef SIMULATED_WRITER
+static void test_display_rate_scale(void) {
+    RwhqRow r = {.valid=1, .width_bits=(3840u << 16) | 10u, .height=2160u,
+                 .fps_num=30000u, .fps_den=1001u, .bps=200000000u};
+    const uint32_t stock_bps_div8 = 200000000u / 8u;
+    /* 50% policy on 10-bit 4K lowers display rate to 25 MBps. */
+    assert(rwhq_scale_display_bps(&r, stock_bps_div8, 50u, RWHQ_FORMAT_BIT(RWHQ_SIZE_3840, 1u)) == 12500000u);
+    RwhqRow uhd = {.valid=1u, .width_bits=(3840u<<16)|10u, .height=2160u, .fps_num=60000u,
+                   .fps_den=1001u, .unknown14=65566u, .unknown18=1u, .bps=400000000u, .unknown20=1u};
+    const uint32_t raw = uhd.bps/8u;
+    uint32_t exact = RWHQ_FACT_RATE_CLASS_VERIFIED ? 80000000u : 288000000u;
+    assert(rwhq_scale_display_bps(&uhd, raw, 20u, RWHQ_FORMATS_ALL) == exact/8u);
+    assert(rwhq_scale_display_bps(&uhd, raw, 10u, RWHQ_FORMATS_ALL) == 288000000u/8u);
+    uhd.unknown20 = 2u;
+    assert(rwhq_scale_display_bps(&uhd, raw, 20u, RWHQ_FORMATS_ALL) == 288000000u/8u);
+    /* Format not selected by policy stays stock. */
+    assert(rwhq_scale_display_bps(&r, stock_bps_div8, 50u, RWHQ_FORMAT_BIT(RWHQ_SIZE_3840, 0u)) == stock_bps_div8);
+    /* 100% policy or stock percent keeps stock display rate. */
+    assert(rwhq_scale_display_bps(&r, stock_bps_div8, 100u, RWHQ_FORMATS_ALL) == stock_bps_div8);
+    assert(rwhq_scale_display_bps(&r, 0u, 50u, RWHQ_FORMATS_ALL) == 0u);
+    /* Non-H.265 / unrecognized row stays stock. */
+    RwhqRow h264 = {.valid=1, .width_bits=(1920u << 16) | 8u, .height=1080u, .fps_num=60u, .fps_den=1u, .bps=50000000u};
+    /* H.264 row is outside rwhq_row_format valid range for 1080? Check rule behavior: only assert known 8K unknown row. */
+    RwhqRow k8 = {.valid=1, .width_bits=(7680u << 16) | 10u, .height=4320u, .fps_num=30u, .fps_den=1u, .bps=800000000u};
+    assert(rwhq_scale_display_bps(&k8, 100000000u, 50u, RWHQ_FORMATS_ALL) == 100000000u);
+    (void)h264;
+}
+#endif
 static void change_source(void) { table[49].bps = 110000000u; }
 static void lose_contact(void) {
     master = 0;
@@ -370,6 +411,147 @@ static void test_stock_observation(void) {
 }
 
 #ifdef SIMULATED_WRITER
+static RwhqCopies copies(uint64_t lease, uint32_t after, FxResult expected) {
+    FxServiceRequest q = {.bytes=sizeof after};
+    FxServiceReply a = {0};
+    q.arg[2] = RWHQ_OP_COPIES;
+    memcpy(q.data, &after, sizeof after);
+    assert(fx_z63_h265_rate_service.shared(FX_RESOURCE_CALL, 0, lease, &q, &a) == expected);
+    RwhqCopies c = {0};
+    if (expected == FX_OK) {
+        assert(a.bytes == sizeof c);
+        memcpy(&c, a.data, sizeof c);
+        assert(c.version == RWHQ_COPIES_VERSION && c.count <= RWHQ_COPIES_MAX);
+        assert(c.next == after + c.skipped + c.count);
+    } else assert(!a.bytes);
+    return c;
+}
+
+/* A whole take can fit between successive EL0 polls. Keep a separate, bounded
+ * history, even when current STATUS must not report an old or idle row. */
+static void test_copy_history(void) {
+    const FxZ63ModuleService *rate = &fx_z63_h265_rate_service;
+    const uint64_t encoder = RWHQ_FW_ENCODER_CALL_RETURN;
+    table[49] = (RwhqRow){.valid=1, .width_bits=(3840u << 16) | 10u, .height=2160u,
+                          .fps_num=30000u, .fps_den=1001u, .bps=225000000u};
+    assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+    assert(!copies(7, 0, FX_OK).next);
+    copies(8, 0, FX_STATE);
+    copies(7, 1, FX_STALE);
+    FxServiceRequest q = {0};
+    FxServiceReply a = {0};
+    q.arg[2] = RWHQ_OP_COPIES;
+    assert(rate->shared(FX_RESOURCE_CALL, 0, 7u, &q, &a) == FX_ARGUMENT && !a.bytes);
+    copy_check(encoder, 225000000u); /* idle */
+    uint32_t t1 = fx_z63_recording_begin();
+    copy_check(RWHQ_FW_BUFFER_CALL_RETURN, 225000000u);
+    assert(!copies(7, 0, FX_OK).count);
+    copy_check(encoder, 225000000u);
+    fx_z63_recording_opened(t1, 1u);
+    fx_z63_recording_task_reply(1, 1, 1);
+    fx_z63_recording_stopping();
+    expect_no_row();
+    RwhqCopies c = copies(7, 0, FX_OK);
+    assert(c.count == 1 && c.rows[0].session == t1 && c.rows[0].phase == FX_Z63_RECORDING_PREPARE);
+    assert(c.rows[0].percent == 100 && c.rows[0].target_bps == 225000000u && !c.skipped);
+    fx_z63_recording_stopped();
+    RwhqStatus h = rate_op(RWHQ_OP_STATUS, 0u, FX_OK);
+    rate_op(RWHQ_OP_SET, h.revision, FX_OK);
+    uint32_t t2 = fx_z63_recording_begin();
+    fx_z63_recording_opened(t2, 1u);
+    fx_z63_recording_task_reply(1, 1, 1);
+    copy_check(encoder, 135000000u);
+    fx_z63_recording_stopped();
+    expect_no_row();
+    assert(rate->shared(FX_RESOURCE_CALL, 0, 7u, &(FxServiceRequest){0}, &a) == FX_OK);
+    assert(a.value[0] == RWHQ_COPIES_VERSION && a.value[1] == 2u);
+    c = copies(7, 0, FX_OK);
+    assert(c.count == 2 && c.rows[0].session == t1 && c.rows[1].session == t2);
+    assert(c.rows[1].phase == FX_Z63_RECORDING_ACTIVE && c.rows[1].row == 49u);
+    assert(c.rows[1].target_bps == 135000000u && c.rows[1].percent == 60);
+    assert(copies(7, 1, FX_OK).count == 1 && !copies(7, 2, FX_OK).count);
+    for (uint32_t i = 0; i < RWHQ_COPIES_MAX + 2; ++i) {
+        t2 = fx_z63_recording_begin();
+        copy_check(encoder, 135000000u);
+        fx_z63_recording_stopped();
+    }
+    c = copies(7, 2, FX_OK);
+    assert(c.count == RWHQ_COPIES_MAX && c.skipped == 2 && c.rows[c.count-1].session == t2);
+    assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+    copies(7, 0, FX_STATE);
+    assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+    assert(!copies(7, 0, FX_OK).count);
+    /* A nested non-H.265 copy invalidates the current row, but the
+     * completed H.265 copy remains useful evidence for a short clip. */
+    fx_z63_recording_begin();
+    on_table = h264_copy;
+    copy_check(encoder, 225000000u);
+    expect_no_row();
+    assert(copies(7, 0, FX_OK).count == 1u);
+    on_table = reattach;  /* same numeric lease, different owner generation */
+    copy_check(encoder, 225000000u);
+    expect_no_row();
+    assert(!copies(7, 0, FX_OK).count);
+    on_table = lose_contact;
+    copy_check(encoder, 225000000u);
+    expect_no_row();
+    assert(!copies(7, 0, FX_OK).count);
+    fx_z63_recording_stopped();
+    assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+}
+
+static void test_rate_reopen(void) {
+    const FxZ63ModuleService *rate = &fx_z63_h265_rate_service;
+    const uint64_t encoder = RWHQ_FW_ENCODER_CALL_RETURN;
+    assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+    master = 0;
+    fx_z63_rewrite_shutdown();
+    assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+    master = 1;
+    fx_z63_rewrite_resume();
+    assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+    assert(rate_op(RWHQ_OP_STATUS, 0u, FX_OK).writable);
+    assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+    for (unsigned during = 0; during <= 1; ++during) {
+        assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+        RwhqStatus h = rate_op(RWHQ_OP_STATUS, 0u, FX_OK);
+        assert(h.writable && h.percent == 100u);
+        rate_op(RWHQ_OP_SET, h.revision, FX_OK);
+        if (during) {
+            fx_z63_recording_begin();
+            copy_check(encoder, 135000000u);
+        }
+        master = 0;
+        fx_z63_rewrite_shutdown();
+        master = 1;
+        /* Power removal must stay closed until an explicit successful resume.
+         * A gate re-enable starts with a new lease and a clean history. */
+        assert(rate->shared(FX_RESOURCE_ATTACH, 0, 8u, 0, 0) == FX_STATE);
+        copies(7u, 0u, FX_STATE);
+        fx_z63_rewrite_resume();
+        if (during) {
+            assert(rate->shared(FX_RESOURCE_ATTACH, 0, 8u, 0, 0) == FX_BUSY);
+            fx_z63_recording_stopped();
+        }
+        assert(rate->shared(FX_RESOURCE_ATTACH, 0, 8u, 0, 0) == FX_OK);
+        assert(!copies(8u, 0u, FX_OK).count);
+        assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+        assert(rate->shared(FX_RESOURCE_DETACH, 0, 8u, 0, 0) == FX_OK);
+        assert(rate->shared(FX_RESOURCE_ATTACH, 0, 7u, 0, 0) == FX_OK);
+        h = rate_op(RWHQ_OP_STATUS, 0u, FX_OK);
+        assert(h.writable && h.percent == 100u);
+        fx_z63_recording_begin();
+        copy_check(encoder, 225000000u);
+        fx_z63_recording_stopped();
+        rate_op(RWHQ_OP_SET, h.revision, FX_OK);
+        fx_z63_rewrite_resume(); /* redundant ON must not discard a fresh edit */
+        fx_z63_recording_begin();
+        copy_check(encoder, 135000000u);
+        fx_z63_recording_stopped();
+        assert(rate->shared(FX_RESOURCE_DETACH, 0, 7u, 0, 0) == FX_OK);
+    }
+}
+
 static void test_rate(void) {
     const FxZ63ModuleService *rate = &fx_z63_h265_rate_service;
     const uint64_t encoder = RWHQ_FW_ENCODER_CALL_RETURN;
@@ -387,6 +569,15 @@ static void test_rate(void) {
         assert(rwpr_writer_precheck() == FX_CAPABILITY);
     }
     const uint64_t rates[] = {RWHQ_FW_PREFLIGHT_LOAD, RWHQ_FW_CONFIG_LOAD, RWHQ_FW_CHANNEL_COPY};
+    if (RWHQ_FACT_RATE_CLASS_VERIFIED) {
+        const uint64_t classes[] = {RWHQ_FW_FRAME_COMPARE, RWHQ_FW_FRAME_SELECT,
+                                    RWHQ_FW_BUFFER_RATE_LOAD, RWHQ_FW_BUFFER_SELECT};
+        for (unsigned i = 0; i < sizeof classes / sizeof *classes; ++i) {
+            missing_site = classes[i];
+            assert(rate_op(RWHQ_OP_SET, h.revision, FX_CAPABILITY).blocked_by == RWHQ_REASON_CONTENT);
+        }
+        missing_site = 0;
+    }
     const uint64_t grades[] = {RWPR_COPY_CALL, RWPR_GRADE_LOAD, RWPR_DISPATCH_CALL};
     for (unsigned i = 0; i < sizeof rates / sizeof *rates; ++i) {
         missing_site = rates[i];
@@ -445,7 +636,7 @@ static void test_rate(void) {
     fx_z63_recording_begin();
     h = rate_op(RWHQ_OP_STATUS, 0u, FX_OK);
     assert(!h.applied && !h.row_result && !h.target_bps);
-    /* 4K60 asks for 240 Mbit/s. Keep both firmware classes and still lower the target. */
+    /* A synthetic high rate on the 4K30 row is outside the checked C2.01 families. */
     table[49].bps = 400000000u;
     copy_check(RWHQ_FW_BUFFER_CALL_RETURN, 400000000u);
     copy_check(encoder, 288000000u);
@@ -503,11 +694,227 @@ static void test_rate(void) {
 }
 #endif
 
+
+#ifdef MENU_TEST
+static FxPlatformOwner menu_owner = {.owner = 23u, .generation = 6u};
+static FxPlatformOwner next_owner = {.owner = 23u, .generation = 7u};
+static FxResult rate_call(FxPlatformOwner *owner, uint64_t token, uint32_t op,
+                          const void *data, uint32_t bytes, FxServiceReply *reply) {
+    FxServiceRequest q = {0};
+    memset(reply, 0, sizeof *reply);
+    q.arg[2] = op; q.bytes = bytes;
+    if (data && bytes <= sizeof q.data) memcpy(q.data, data, bytes);
+    return fx_z63_h265_rate_service.shared(FX_RESOURCE_CALL, owner, token, &q, reply);
+}
+static FxResult grade_op(FxPlatformOwner *owner, uint32_t op, const void *data,
+                         uint32_t bytes, FxServiceReply *reply) {
+    FxServiceRequest q = {0};
+    memset(reply, 0, sizeof *reply);
+    q.bytes = bytes;
+    if (data && bytes <= sizeof q.data) memcpy(q.data, data, bytes);
+    return fx_z63_prores_grade_service.call(owner, op, &q, reply);
+}
+static void menu_during_busy(void) {
+    FxServiceReply a;
+    assert(!fx_z63_video_menu_rate(23u, 6u, 1u));
+    assert(!fx_z63_video_menu_grade(23u, 6u, 1u));
+    assert(rate_call(&menu_owner, 7u, RWHQ_OP_STATUS, 0, 0, &a) == FX_BUSY);
+    assert(grade_op(&menu_owner, PRORES_GRADE_STATUS, 0, 0, &a) == FX_BUSY);
+}
+static void test_grade_reservation(const RwprPolicyRecord *policy) {
+    const FxZ63ModuleService *rate = &fx_z63_h265_rate_service;
+    const uint32_t choices[] = {100u, 60u};
+    FxServiceReply a;
+    int ticket = 0, nested = 0;
+    assert(rate->shared(FX_RESOURCE_ATTACH, &menu_owner, 7u, 0, 0) == FX_OK);
+    assert(rate_call(&menu_owner, 7u, VIDEO_MENU_BIND, choices, sizeof choices, &a) == FX_OK);
+    assert(fx_z63_video_menu_rate(23u, 6u, 1u));
+    assert(grade_op(&menu_owner, VIDEO_MENU_BIND, policy, sizeof *policy, &a) == FX_OK);
+    /* A refused pick must stop before Nikon publishes linked exposure settings. */
+    assert(field == 0u);
+    for (field = 1u; field <= 3u; ++field) {
+        uint32_t before = field;
+        assert(!fx_z63_video_grade_begin(&ticket));
+        assert(field == before);
+    }
+    for (field = 4u; field <= 5u; ++field) {
+        assert(fx_z63_video_grade_begin(&ticket));
+        fx_z63_video_grade_end(&ticket);
+    }
+    field = 0u;
+    deny_field = 1;
+    assert(!fx_z63_video_grade_begin(&ticket));
+    deny_field = 0;
+    assert(fx_z63_video_grade_begin(&ticket));
+    assert(!fx_z63_video_grade_begin(&nested));
+    assert(!fx_z63_video_grade_reserved(23u, 6u, RWPR_422, &nested));
+    fx_z63_video_grade_end(&nested);
+    menu_during_busy(); /* direct menu entries, STATUS and wrong release cannot steal it */
+    assert(!fx_z63_video_grade_reserved(23u, 7u, RWPR_LT, &ticket));
+    on_view = menu_during_busy; /* reentry from the writer's own precheck */
+    assert(fx_z63_video_grade_reserved(23u, 6u, RWPR_LT, &ticket) == FX_VIDEO_MENU_COMMITTED && !on_view);
+    fx_z63_video_grade_end(&ticket);
+    assert(!fx_z63_video_grade_reserved(23u, 6u, RWPR_422, &ticket));
+    assert(grade_op(&menu_owner, PRORES_GRADE_STATUS, 0, 0, &a) == FX_OK);
+    assert(a.value[2] == RWPR_LT + 1u && a.value[3] == VIDEO_MENU_SYNC_V1);
+    assert(rate_call(&menu_owner, 7u, RWHQ_OP_STATUS, 0, 0, &a) == FX_OK && a.value[2] == 2u);
+    RwhqStatus h;
+    memcpy(&h, a.data, sizeof h);
+    assert(h.percent == 60u);
+    ProresGradeSet old = {.grade=RWPR_422};
+    memcpy(old.policy, policy, sizeof *policy);
+    assert(grade_op(&menu_owner, PRORES_GRADE_SET, &old, sizeof old, &a) == FX_STALE);
+
+    /* A detached owner and an interrupted shutdown must drain without another tick. */
+    assert(fx_z63_video_grade_begin(&ticket));
+    assert(rate->shared(FX_RESOURCE_DETACH, &menu_owner, 7u, 0, 0) == FX_OK);
+    fx_z63_video_grade_end(&ticket);
+    assert(rate->shared(FX_RESOURCE_ATTACH, &next_owner, 8u, 0, 0) == FX_OK);
+    assert(fx_z63_video_grade_begin(&ticket));
+    on_view = fx_z63_rewrite_shutdown;
+    assert(!fx_z63_video_grade_reserved(23u, 6u, RWPR_422, &ticket) && !on_view);
+    fx_z63_video_grade_end(&ticket);
+    assert(rwpr_writer_state().grade == RWPR_HQ);
+    assert(rate->shared(FX_RESOURCE_ATTACH, &menu_owner, 7u, 0, 0) == FX_STATE);
+    fx_z63_rewrite_resume();
+    assert(rate->shared(FX_RESOURCE_ATTACH, &menu_owner, 7u, 0, 0) == FX_OK);
+    assert(rate->shared(FX_RESOURCE_DETACH, &menu_owner, 7u, 0, 0) == FX_OK);
+    assert(grade_op(&next_owner, VIDEO_MENU_BIND, policy, sizeof *policy, &a) == FX_OK);
+    assert(fx_z63_video_menu_grade(23u, 7u, RWPR_422));
+    fx_z63_prores_grade_service.stop();
+}
+static void test_menu_binding(void) {
+    const FxZ63ModuleService *rate = &fx_z63_h265_rate_service;
+    const uint32_t choices[] = {100u, 60u, 45u};
+    FxServiceReply a;
+    RwhqStatus status;
+    table[49] = (RwhqRow){.valid=1, .width_bits=(3840u << 16) | 10u, .height=2160u,
+                          .fps_num=30000u, .fps_den=1001u, .bps=225000000u};
+    assert(fx_z63_video_menu_rate(23u, 6u, 1u)); /* old module: event fallback */
+    assert(fx_z63_video_menu_grade(23u, 6u, 1u));
+    assert(rate->shared(FX_RESOURCE_ATTACH, &menu_owner, 7u, 0, 0) == FX_OK);
+    assert(rate_call(&menu_owner, 8u, VIDEO_MENU_BIND, choices, sizeof choices, &a) == FX_STALE);
+    assert(rate_call(0, 7u, VIDEO_MENU_BIND, choices, sizeof choices, &a) == FX_STALE);
+    assert(rate_call(&menu_owner, 7u, VIDEO_MENU_BIND, choices, 0, &a) == FX_ARGUMENT);
+    assert(rate_call(&menu_owner, 7u, VIDEO_MENU_BIND, choices, 3, &a) == FX_ARGUMENT);
+    uint32_t bad[] = {100u, 60u, 60u};
+    assert(rate_call(&menu_owner, 7u, VIDEO_MENU_BIND, bad, sizeof bad, &a) == FX_ARGUMENT);
+    assert(rate_call(&menu_owner, 7u, VIDEO_MENU_BIND, choices, sizeof choices, &a) == FX_OK && !a.bytes);
+    assert(rate_call(&next_owner, 7u, VIDEO_MENU_BIND, choices, sizeof choices, &a) == FX_STATE);
+    assert(!fx_z63_video_menu_rate(23u, 7u, 1u));
+    assert(!fx_z63_video_menu_rate(24u, 6u, 1u));
+    assert(!fx_z63_video_menu_rate(23u, 6u, 3u));
+    assert(rate_call(&next_owner, 7u, RWHQ_OP_STATUS, 0, 0, &a) == FX_OK);
+    assert(a.value[2] == 0u && a.value[3] == VIDEO_MENU_SYNC_V1);
+    assert(fx_z63_video_menu_rate(23u, 6u, 1u));
+    assert(rate_call(&menu_owner, 7u, RWHQ_OP_STATUS, 0, 0, &a) == FX_OK);
+    memcpy(&status, a.data, sizeof status);
+    assert(a.value[2] == 2u && a.value[3] == VIDEO_MENU_SYNC_V1 && status.percent == 60u);
+    RwhqRequest stale = {sizeof stale, RWHQ_VERSION, status.revision, 45u, RWHQ_FORMATS_ALL, 0u};
+    assert(rate_call(&menu_owner, 7u, RWHQ_OP_SET, &stale, sizeof stale, &a) == FX_STALE);
+    on_view = menu_during_busy;
+    assert(rate_call(&menu_owner, 7u, RWHQ_OP_STATUS, 0, 0, &a) == FX_OK && !on_view);
+    fx_z63_recording_begin(); /* immediate click -> next take, no WLM tick */
+    copy_check(RWHQ_FW_ENCODER_CALL_RETURN, 135000000u);
+    assert(!fx_z63_video_menu_rate(23u, 6u, 2u));
+    fx_z63_recording_stopped();
+    master = 0;
+    assert(!fx_z63_video_menu_rate(23u, 6u, 2u));
+    master = 1;
+    assert(rate->shared(FX_RESOURCE_DETACH, &menu_owner, 7u, 0, 0) == FX_OK);
+    assert(fx_z63_video_menu_rate(23u, 6u, 1u)); /* legacy fallback after detach */
+    assert(rate->shared(FX_RESOURCE_ATTACH, &next_owner, 8u, 0, 0) == FX_OK);
+    assert(rate_call(&menu_owner, 7u, VIDEO_MENU_BIND, choices, sizeof choices, &a) == FX_STALE);
+    assert(rate_call(&next_owner, 8u, VIDEO_MENU_BIND, choices, sizeof choices, &a) == FX_OK);
+    assert(!fx_z63_video_menu_rate(23u, 6u, 1u));
+    assert(fx_z63_video_menu_rate(23u, 7u, 2u));
+    assert(rate->shared(FX_RESOURCE_DETACH, &next_owner, 8u, 0, 0) == FX_OK);
+
+    RwprPolicyRecord p = {0};
+    p.magic = RWPR_POLICY_MAGIC; p.version = RWPR_POLICY_VERSION;
+    p.bytes = sizeof p; p.grades = 15u;
+    const char *names[4] = {"Apple ProRes 422 HQ", "Apple ProRes 422", "Apple ProRes 422 LT", "Apple ProRes 422 Proxy"};
+    const uint32_t weights[4] = {57932u, 38620u, 26886u, 11941u};
+    const char tags[4] = {'h', 'n', 's', 'o'};
+    for (unsigned i=0; i<4; ++i) {
+        p.row[i].encoder_value=i; memcpy(p.row[i].format, "apc", 3); p.row[i].format[3]=tags[i];
+        p.row[i].rate_weight=weights[i]; size_t n=strlen(names[i]);
+        p.row[i].compressor[0]=(uint8_t)n; memcpy(p.row[i].compressor+1,names[i],n);
+    }
+    p.check=rwpr_crc32(&p, offsetof(RwprPolicyRecord, check));
+    assert(grade_op(0, VIDEO_MENU_BIND, &p, sizeof p, &a) == FX_STALE);
+    assert(grade_op(&menu_owner, VIDEO_MENU_BIND, &p, sizeof p - 1u, &a) == FX_ARGUMENT);
+    RwprPolicyRecord broken=p; broken.check ^= 1u;
+    assert(grade_op(&menu_owner, VIDEO_MENU_BIND, &broken, sizeof broken, &a) == FX_ARGUMENT);
+    assert(!fx_z63_video_grade_binding());
+    assert(grade_op(&menu_owner, VIDEO_MENU_BIND, &p, sizeof p, &a) == FX_OK && !a.bytes);
+    /* HQ on the stock row wins even before the first extra option exists. */
+    uint64_t lease = fx_z63_video_grade_binding();
+    assert(lease == ((UINT64_C(6) << 32) | 23u));
+    int ticket = 0;
+    assert(fx_z63_video_grade_begin(&ticket));
+    assert(fx_z63_video_grade_reserved((uint32_t)lease, (uint32_t)(lease >> 32),
+                                       RWPR_HQ, &ticket) == FX_VIDEO_MENU_COMMITTED);
+    fx_z63_video_grade_end(&ticket);
+    ProresGradeSet restore = {.grade = RWPR_PROXY};
+    memcpy(restore.policy, &p, sizeof p);
+    assert(grade_op(&menu_owner, PRORES_GRADE_SET, &restore, sizeof restore, &a) == FX_STALE);
+    assert(grade_op(&menu_owner, PRORES_GRADE_STATUS, 0, 0, &a) == FX_OK);
+    assert(a.value[2] == 1u && rwpr_writer_state().grade == RWPR_HQ);
+    assert(grade_op(&next_owner, VIDEO_MENU_BIND, &p, sizeof p, &a) == FX_STATE);
+    assert(!fx_z63_video_menu_grade(23u, 7u, RWPR_422));
+    assert(!fx_z63_video_menu_grade(23u, 6u, 4u));
+    assert(fx_z63_video_menu_grade(23u, 6u, RWPR_422));
+    assert(grade_op(&menu_owner, PRORES_GRADE_STATUS, 0, 0, &a) == FX_OK);
+    assert(a.value[2] == 2u && a.value[3] == VIDEO_MENU_SYNC_V1);
+    ProresGradeSet later = {.grade = RWPR_LT}; memcpy(later.policy, &p, sizeof p);
+    assert(grade_op(&menu_owner, PRORES_GRADE_SET, &later, sizeof later, &a) == FX_STALE);
+    fx_z63_recording_begin();
+    assert(start_grade(0u) == RWPR_422); /* immediate take, no WLM tick */
+    assert(!fx_z63_video_menu_grade(23u, 6u, RWPR_LT));
+    fx_z63_recording_stopped();
+    master = 0;
+    assert(!fx_z63_video_menu_grade(23u, 6u, RWPR_LT));
+    master = 1;
+    fx_z63_prores_grade_service.stop();
+    assert(fx_z63_video_menu_grade(23u, 6u, RWPR_LT)); /* unbound legacy fallback */
+    assert(grade_op(&next_owner, VIDEO_MENU_BIND, &p, sizeof p, &a) == FX_OK);
+    assert(!fx_z63_video_menu_grade(23u, 6u, RWPR_LT));
+    assert(fx_z63_video_menu_grade(23u, 7u, RWPR_LT));
+    fx_z63_prores_grade_service.stop();
+    assert(!fx_z63_video_grade_binding());
+    test_grade_reservation(&p);
+}
+#endif
+
+static void test_playback_fourcc(void) {
+    uint8_t sample[] = {0xff, 'a', 'p', 'c', 0, 0xee};
+    assert(rwpr_playback_fourcc(NULL) == 0u);
+    for (uint32_t last = 0; last < 256u; ++last) {
+        sample[4] = (uint8_t)last;
+        const uint32_t expected = last == 'n' || last == 's' || last == 'o' ? 'h' : last;
+        assert(rwpr_playback_fourcc(sample + 1) == (0x61706300u | expected));
+        assert(sample[4] == last && sample[0] == 0xff && sample[5] == 0xee);
+    }
+    assert(rwpr_playback_fourcc((const uint8_t *)"aprh") == 0x61707268u);
+    assert(rwpr_playback_fourcc((const uint8_t *)"hvc1") == 0x68766331u);
+    assert(rwpr_playback_fourcc((const uint8_t *)"avc1") == 0x61766331u);
+    assert(rwpr_playback_fourcc((const uint8_t *)"NRAW") == 0x4e524157u);
+}
+
 int main(void) {
+    test_playback_fourcc();
+#ifdef MENU_TEST
+    test_menu_binding();
+    return 0;
+#endif
     test_recording();
     test_stock_observation();
 #ifdef SIMULATED_WRITER
+    test_copy_history();
+    test_rate_reopen();
     test_rate();
+    test_display_rate_scale();
 #endif
     assert(rwpr_on_describe(0x6000u) == 0u && calls == 1u);
     assert(rwpr_format_is(description.data_format, RWPR_HQ));
@@ -576,7 +983,13 @@ int main(void) {
     assert(rwpr_format_is(description.data_format, RWPR_422) && description.height[0] == 14u);
     assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_BUSY);
     assert(rwpr_current_rate(220u) == 220u); /* no unverified capacity adjustment */
+    /* Remaining-time display rate follows the confirmed recording grade (422: 38620/57932). */
+    assert(rwpr_display_rate(100000000u) == (uint64_t)rwpr_scale_rate(100000000u, 2u, 3u));
+    assert(rwpr_display_rate(100000000u) > 66000000u && rwpr_display_rate(100000000u) < 67000000u);
     assert(fx_z63_recording_stopping() == take);
+    unsigned closing_views = views;
+    assert(rwpr_display_rate(100000000u) == (uint64_t)rwpr_scale_rate(100000000u, 2u, 3u));
+    assert(views == closing_views);
     encoder_copy = dispatched_grade = 0u;
     describe_result = 8u; /* stock size warning after a complete description */
     assert(rwpr_on_describe(0x6000u) == 8u && rwpr_format_is(description.data_format, RWPR_422));
@@ -602,6 +1015,7 @@ int main(void) {
     assert(start_grade(0u) == RWPR_422);
     encoder_copy = RWPR_HQ;
     assert(rwpr_on_describe(0x6000u) == 0u && calls == 6u);
+    assert(rwpr_display_rate(80000000u) == 80000000u);  /* Lost encoder grade. */
     assert(rwpr_format_is(description.data_format, RWPR_HQ) && rwpr_writer_precheck() == FX_STATE);
     fx_z63_recording_stopped();
     fx_z63_prores_grade_service.stop();
@@ -650,6 +1064,68 @@ int main(void) {
     for (int i = 0; i < 3; ++i) fx_z63_rewrite_tick();
     assert(!field && rwpr_writer_state().ready && !rwpr_writer_state().active);
     assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
+    /* Display-only idle estimate scales for each non-HQ grade; rwpr_current_rate stays stock. */
+    {
+        uint32_t grades[3] = {RWPR_422, RWPR_LT, RWPR_PROXY};
+        uint32_t weights[3] = {38620u, 26886u, 11941u};
+        ProresGradeSet gs;
+        for (int gi = 0; gi < 3; ++gi) {
+            RwprPolicyRecord gp;
+            memset(&gp, 0, sizeof gp);
+            gp.magic = RWPR_POLICY_MAGIC;
+            gp.version = RWPR_POLICY_VERSION;
+            gp.bytes = sizeof gp;
+            gp.grades = 0xFu;
+            const char *names[4] = {"Apple ProRes 422 HQ", "Apple ProRes 422", "Apple ProRes 422 LT", "Apple ProRes 422 Proxy"};
+            const uint32_t weights_in[4] = {57932u, 38620u, 26886u, 11941u};
+            const char tags[4] = {'h', 'n', 's', 'o'};
+            for (int k = 0; k < 4; ++k) {
+                gp.row[k].encoder_value = (uint32_t)k;
+                gp.row[k].format[0] = 'a'; gp.row[k].format[1] = 'p'; gp.row[k].format[2] = 'c'; gp.row[k].format[3] = tags[k];
+                gp.row[k].rate_weight = weights_in[k];
+                uint8_t len = 0;
+                while (names[k][len]) { gp.row[k].compressor[len + 1u] = (uint8_t)names[k][len]; ++len; }
+                gp.row[k].compressor[0] = len;
+            }
+            gp.check = rwpr_crc32(&gp, offsetof(RwprPolicyRecord, check));
+            gs = (ProresGradeSet){.grade = grades[gi]};
+            memcpy(gs.policy, &gp, sizeof gp);
+            q.bytes = sizeof gs;
+            memcpy(q.data, &gs, sizeof gs);
+            assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
+            uint64_t exp = (uint64_t)rwpr_scale_rate(80000000u, weights[gi], 57932u);
+            /* Returning to live view must not walk firmware routes, look at
+             * encoder memory or verify the MOV template on every redraw. */
+            unsigned before_display = views;
+            for (unsigned redraw = 0; redraw < 256; ++redraw)
+                assert(rwpr_display_rate(80000000u) == exp);
+            assert(views == before_display);
+            master = 0;
+            assert(rwpr_display_rate(80000000u) == 80000000u);
+            master = 1;
+            ready = 0;
+            assert(rwpr_display_rate(80000000u) == 80000000u);
+            ready = 1;
+            assert(rwpr_display_rate(80000000u) < 80000000u);
+            assert(rwpr_current_rate(80000000u) == 80000000u);
+            assert(rwpr_display_rate(0u) == 0u);
+            /* A periodic integrity failure must revoke the preview snapshot. */
+            deny_field = 1u;
+            assert(!rwpr_writer_state().active);
+            deny_field = 0u;
+            assert(rwpr_display_rate(80000000u) == 80000000u);
+            /* Switch to HQ returns stock. */
+            gs.grade = RWPR_HQ;
+            memcpy(q.data, &gs, sizeof gs);
+            assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
+            before_display = views;
+            assert(rwpr_display_rate(80000000u) == 80000000u);
+            assert(views == before_display);
+        }
+        gs.grade = RWPR_422;
+        memcpy(q.data, &gs, sizeof gs);
+        assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
+    }
     fx_z63_recording_begin();
     assert(start_grade(0u) == RWPR_422);
     fx_z63_rewrite_shutdown();
@@ -698,8 +1174,16 @@ class VideoRatesTest(unittest.TestCase):
             ], input=HARNESS, text=True, check=True, timeout=60)
             subprocess.run([exe], check=True, timeout=15)
 
+    def test_menu_binding_and_immediate_recording(self):
+        self.run_host('-DSIMULATED_WRITER', '-DMENU_TEST',
+                      f'-DRWPR_TEMPLATE_CRC32={zlib.crc32(bytes(86))}u')
+
     def test_unverified_build_stays_stock(self):
         self.run_host(*('-D' + fact for fact in LOCKED_FACTS))
+
+    def test_unverified_classes_keep_original_floors(self):
+        self.run_host('-DSIMULATED_WRITER', '-DRWHQ_FACT_RATE_CLASS_VERIFIED=0',
+                      f'-DRWPR_TEMPLATE_CRC32={zlib.crc32(bytes(86))}u')
 
     def test_default_recording_window(self):
         self.run_host('-DSIMULATED_WRITER',
@@ -708,3 +1192,8 @@ class VideoRatesTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+
+
+

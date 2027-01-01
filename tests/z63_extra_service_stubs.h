@@ -8,6 +8,7 @@ const FxZ63ModuleService fx_z63_ai_model_service = { .call = stub_ms_call, .stop
 const FxZ63ModuleService fx_z63_gyro_service = { .call = stub_ms_call, .stop = stub_ms_stop };
 const FxZ63ModuleService fx_z63_nlog_nr_service = { .call = stub_ms_call, .stop = stub_ms_stop };
 const FxZ63ModuleService fx_z63_desqueeze_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_blacklevel_service = { .call = stub_ms_call, .stop = stub_ms_stop };
 const FxZ63ModuleService fx_z63_raw_precapture_service = { .call = stub_ms_call, .stop = stub_ms_stop };
 const FxZ63ModuleService fx_z63_nraw_tier_service = { .call = stub_ms_call, .stop = stub_ms_stop };
 const FxZ63ModuleService fx_z63_r3d_ne_service = { .call = stub_ms_call, .stop = stub_ms_stop };

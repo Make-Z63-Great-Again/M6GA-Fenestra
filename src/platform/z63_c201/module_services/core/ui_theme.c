@@ -17,6 +17,7 @@ static uint32_t crc_table[256];
 static uint32_t tables_good;
 ThemeTx fx_th_tx;
 static struct { Look *_Atomic look; _Atomic uint32_t on, busy, wipe; } picture;
+static struct { Look *_Atomic look; _Atomic uint32_t busy; } motion;
 
 uint64_t fx_th_get64(uint64_t at) { const volatile uint8_t *p = fx_theme_memory(at, 8u); return p ? *(const volatile uint64_t *)(const volatile void *)p : 0u; }
 uint32_t fx_th_get32(uint64_t at) { const volatile uint8_t *p = fx_theme_memory(at, 4u); return p ? *(const volatile uint32_t *)(const volatile void *)p : 0u; }
@@ -64,6 +65,7 @@ static void free_all(Look **list)
 static void collect(void)
 {
     free_all(&trash);
+    if (atomic_load(&motion.busy)) return;  /* A tick may still hold a retired look. */
     const uint32_t done = atomic_load(&flush_done);
     for (Look **at = &old; *at;) {
         Look *l = *at;
@@ -76,6 +78,7 @@ static void collect(void)
 static void restarted(void)
 {
     if (!fx_th_shown || fx_theme_now(FX_THEME_ICONS) != fx_theme_stock(FX_THEME_ICONS)) return;
+    atomic_store(&motion.look, NULL);
     for (uint32_t i = 0u; i < changes; ++i)
         if (fx_theme_place_now(changed[i].place) == fx_th_here(changed[i].records)) fx_theme_place_use(changed[i].place, changed[i].screen);
     atomic_store(&picture.look, (Look *)0);
@@ -107,8 +110,11 @@ static void ask_flush(void) { barrier(); atomic_fetch_add(&flush_wanted, 2u); }
 static void retire(Look *l) { l->flush = atomic_load(&flush_wanted); l->before = old; old = l; }
 static void home_colours(void)
 {
-    if (!fx_th_shown || fx_theme_now(FX_THEME_COLOURS) != fx_th_here(fx_th_shown->colour)) return;
-    fx_theme_use(FX_THEME_COLOURS, fx_theme_stock(FX_THEME_COLOURS)); fx_theme_use(FX_THEME_GRADIENTS, fx_theme_stock(FX_THEME_GRADIENTS));
+    if (!fx_th_shown || !fx_th_shown->has_colours) return;
+    if (fx_theme_now(FX_THEME_COLOURS) == fx_th_here(fx_th_shown->colour))
+        fx_theme_use(FX_THEME_COLOURS, fx_theme_stock(FX_THEME_COLOURS));
+    if (fx_theme_now(FX_THEME_GRADIENTS) == fx_th_here(fx_th_shown->gradient))
+        fx_theme_use(FX_THEME_GRADIENTS, fx_theme_stock(FX_THEME_GRADIENTS));
 }
 static void home_fonts(void)
 {
@@ -132,6 +138,7 @@ static void picture_off(void)
 static void revert(void)
 {
     if (!fx_th_shown) return;
+    atomic_store(&motion.look, NULL);
     home_colours(); home_fonts(); home_places(0); changes = 0u;
     picture_off();
     if (fx_th_ours(fx_theme_now(FX_THEME_ICONS))) { barrier(); fx_theme_use(FX_THEME_ICONS, fx_theme_stock(FX_THEME_ICONS)); }
@@ -185,6 +192,62 @@ static void commit_places(Look *l)
         changed[changes++] = *c;
     }
 }
+static FxResult stage_motion(const PortThemeMotion *m, FxServiceReply *a)
+{
+    if (!(fx_theme_parts() & PORT_THEME_PART_MOTION)) return fx_th_refuse(a, FX_CAPABILITY, PORT_THEME_WHY_CODE);
+    if (m->reserved || !m->count || m->count > PORT_THEME_MOTION_MAX || fx_th_tx.look->motion.count)
+        return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE);
+    for (uint32_t i = 0u; i < m->count; ++i) {
+        const PortThemeMotionItem *v = &m->item[i];
+        if (v->slot >= COLOURS || !(fx_th_tx.colour_set[v->slot / 8u] & (1u << (v->slot % 8u))) ||
+            v->duration < 16u || v->duration > 3000u || (v->flags & ~3u))
+            return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE);
+        for (uint32_t j = 0u; j < i; ++j)
+            if (m->item[j].slot == v->slot) return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE);
+    }
+    fx_th_tx.look->motion = *m;
+    return FX_OK;
+}
+
+static uint32_t interpolate(const PortThemeMotionItem *v, uint32_t target, uint64_t elapsed)
+{
+    const uint64_t d = v->duration;
+    if (v->flags & PORT_THEME_MOTION_PULSE) {
+        elapsed %= 2u * d;
+        if (elapsed > d) elapsed = 2u * d - elapsed;
+    } else if (elapsed >= d) return target;
+    uint64_t t = elapsed, scale = d;
+    if (v->flags & PORT_THEME_MOTION_SMOOTH) {
+        t = elapsed * elapsed * (3u * d - 2u * elapsed);
+        scale = d * d * d;
+    }
+    uint32_t rgba = 0u;
+    for (uint32_t shift = 0u; shift < 32u; shift += 8u) {
+        const uint32_t from = (v->from >> shift) & 255u, to = (target >> shift) & 255u;
+        rgba |= (uint32_t)((from * (scale - t) + to * t + scale / 2u) / scale) << shift;
+    }
+    return rgba;
+}
+
+void fx_theme_tick(void)
+{
+    if (!atomic_load(&motion.look) || atomic_exchange(&motion.busy, 1u)) return;
+    Look *l = atomic_load(&motion.look);
+    /* Check the icon variable before dereferencing a possibly pre-restart heap address. */
+    if (l && fx_theme_now(FX_THEME_ICONS) == fx_th_here(l) + offsetof(Look, room) &&
+        fx_theme_now(FX_THEME_COLOURS) == fx_th_here(l->colour) && fx_theme_colours_usual()) {
+        const uint64_t elapsed = fx_theme_ms() - l->start_ms;
+        int done = 1;
+        for (uint32_t i = 0u; i < l->motion.count; ++i) {
+            const PortThemeMotionItem *v = &l->motion.item[i];
+            if ((v->flags & PORT_THEME_MOTION_PULSE) || elapsed < v->duration) done = 0;
+            __atomic_store_n(&l->colour[v->slot], interpolate(v, l->target[i], elapsed), __ATOMIC_RELAXED);
+        }
+        if (done) atomic_compare_exchange_strong(&motion.look, &l, NULL);
+    }
+    atomic_store(&motion.busy, 0u);
+}
+
 static FxResult commit(FxServiceReply *a)
 {
     Look *l = fx_th_tx.look;
@@ -192,12 +255,21 @@ static FxResult commit(FxServiceReply *a)
     if (l->png && !l->pixels) return fx_th_refuse(a, FX_STATE, PORT_THEME_WHY_PICTURE);
     const uint32_t why = fx_th_trouble(), can = fx_theme_parts();
     if (why) return fx_th_refuse(a, FX_STATE, why);
+    if (l->motion.count && !(can & PORT_THEME_PART_MOTION)) return fx_th_refuse(a, FX_CAPABILITY, PORT_THEME_WHY_CODE);
     if (l->has_colours) {
-        const uint64_t now = fx_theme_now(FX_THEME_COLOURS);
-        const int free = (now == fx_theme_stock(FX_THEME_COLOURS) && fx_theme_now(FX_THEME_GRADIENTS) == fx_theme_stock(FX_THEME_GRADIENTS)) || (fx_th_shown && now == fx_th_here(fx_th_shown->colour));
+        const uint64_t now = fx_theme_now(FX_THEME_COLOURS), gradients = fx_theme_now(FX_THEME_GRADIENTS);
+        const int free = (now == fx_theme_stock(FX_THEME_COLOURS) && gradients == fx_theme_stock(FX_THEME_GRADIENTS)) ||
+                         (fx_th_shown && now == fx_th_here(fx_th_shown->colour) && gradients == fx_th_here(fx_th_shown->gradient));
         if (!free || !(can & PORT_THEME_PART_COLOURS) || !fx_theme_colours_usual()) {
+            if (l->motion.count) return fx_th_refuse(a, FX_STATE, PORT_THEME_WHY_OTHER);
             fx_th_tx.left |= PORT_THEME_LEFT_COLOURS; l->has_colours = 0u;
         }
+    }
+    atomic_store(&motion.look, NULL);
+    for (uint32_t i = 0u; i < l->motion.count; ++i) {
+        const PortThemeMotionItem *v = &l->motion.item[i];
+        l->target[i] = l->colour[v->slot];
+        l->colour[v->slot] = v->from;
     }
     barrier();
     if (l->has_colours) { fx_theme_use(FX_THEME_COLOURS, fx_th_here(l->colour)); fx_theme_use(FX_THEME_GRADIENTS, fx_th_here(l->gradient)); }
@@ -212,6 +284,10 @@ static FxResult commit(FxServiceReply *a)
     ask_flush();
     if (fx_th_shown) retire(fx_th_shown);
     fx_th_shown = l;
+    if (l->motion.count) {
+        l->start_ms = fx_theme_ms();
+        atomic_store(&motion.look, l);
+    }
     a->value[0] = fx_th_tx.left;
     fx_th_tx.look = 0; fx_th_tx.number = 0u;
     return FX_OK;
@@ -238,13 +314,15 @@ FxResult fx_theme_call(FxPlatformOwner *owner, uint32_t op, const FxServiceReque
         return fx_th_begin(&m, a);
     }
     uint64_t number;
-    if (op < PORT_THEME_COLOURS || op > PORT_THEME_ABORT || q->bytes < sizeof number) return FX_ARGUMENT;
+    if (op < PORT_THEME_COLOURS || op > PORT_THEME_MOTION) return FX_ARGUMENT;
+    if (q->bytes < sizeof number) return op == PORT_THEME_MOTION ? fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE) : FX_ARGUMENT;
     memcpy(&number, q->data, sizeof number);
     if (!fx_th_tx.number || number != fx_th_tx.number) return FX_STALE;
     if (fx_th_tx.kind && op != PORT_THEME_DATA && op != PORT_THEME_ABORT) return fx_th_refuse(a, op == PORT_THEME_COMMIT ? FX_STATE : FX_ARGUMENT, PORT_THEME_WHY_NONE);
 #define MESSAGE(type) type m; if (q->bytes != sizeof m) return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE); memcpy(&m, q->data, sizeof m)
     switch (op) {
     case PORT_THEME_COLOURS: return fx_th_colours(q, a);
+    case PORT_THEME_MOTION: { MESSAGE(PortThemeMotion); return stage_motion(&m, a); }
     case PORT_THEME_FONTS: return fx_th_font_list(q, a);
     case PORT_THEME_ICON: { MESSAGE(PortThemeIcon); return fx_th_icon(owner, &m, a); }
     case PORT_THEME_LAYOUT: { MESSAGE(PortThemeLayout); return fx_th_layout(owner, &m, a); }

@@ -19,9 +19,8 @@
 #define Z63_PC_EXT_LO              PC_U64(0x840000000)
 #define Z63_PC_EXT_HI              PC_U64(0x900000000)
 #define Z63_PC_ALIAS               PC_U64(0x400000000)
-#define Z63_PC_SHADOW_ADDR         PC_U64(0xa03d57150)
 
-/* --- Call-site hooks (8 total, all BL replacements) --- */
+/* --- Capture call sites (independent of the UI-only quality selector) --- */
 #define Z63_PC_MARK_SITE           PC_U64(0x40f7f3e4)
 #define Z63_PC_MARK_STOCK          PC_U32(0x97ffc3fc)
 
@@ -34,37 +33,39 @@
 #define Z63_PC_FILL_SITE           PC_U64(0x40e91de0)
 #define Z63_PC_FILL_STOCK          PC_U32(0x94000019)
 
-#define Z63_PC_QMENU_ICON_SITE     PC_U64(0x404fe6d0)
-#define Z63_PC_QMENU_ICON_STOCK    PC_U32(0x97fc0580)
-
-#define Z63_PC_VIEW_Q_A_SITE       PC_U64(0x404edfcc)
-#define Z63_PC_VIEW_Q_A_STOCK      PC_U32(0x97fc4741)
-
-#define Z63_PC_VIEW_Q_B_SITE       PC_U64(0x404ee0bc)
-#define Z63_PC_VIEW_Q_B_STOCK      PC_U32(0x97fc4705)
-
-#define Z63_PC_UI_BATCH_GET_SITE   PC_U64(0x406e8978)
-#define Z63_PC_UI_BATCH_GET_STOCK  PC_U32(0x97ffc486)
-
-/* --- Entry-replacement sites (3 total) --- */
-#define Z63_PC_HSFC_SITE           PC_U64(0x403bdd94)
-#define Z63_PC_HSFC_STOCK          PC_U32(0xf81e0ffe)
-#define Z63_PC_HSFC_RESUME         PC_U64(0x403bdd98)
-
-#define Z63_PC_STAR_SITE           PC_U64(0x40ec2ed4)
-#define Z63_PC_STAR_STOCK          PC_U32(0x51000f89) /* sub w9, w28, #3 */
-#define Z63_PC_STAR_RESUME         PC_U64(0x40ec2ed8)
-
-#define Z63_PC_TIER_SITE           PC_U64(0x40ec13ac)
-#define Z63_PC_TIER_STOCK          PC_U32(0x51000faa) /* sub w10, w29, #3 */
-#define Z63_PC_TIER_RESUME         PC_U64(0x40ec13b0)
+#define Z63_PC_SHOT_SITE           PC_U64(0x40eab964)
+#define Z63_PC_SHOT_STOCK          PC_U32(0x9405610e)
+#define Z63_PC_SHOT_HS_SITE        PC_U64(0x40eabb98)
+#define Z63_PC_SHOT_HS_STOCK       PC_U32(0x94056081)
+#define Z63_PC_HS_JPEG_TIER        PC_U32(0x04000f64)
 
 /* --- Stock NOR function targets --- */
+#define Z63_PC_SELECTOR            PC_U64(0xa03d57150)
+#define Z63_PC_STOCK_FILES         PC_U64(0x40e818a0)
+#define Z63_PC_STOCK_SHOT_GET      PC_U64(0x41003d9c)
 #define Z63_PC_STOCK_MARK          PC_U64(0x40f703d4)
 #define Z63_PC_STOCK_FREE          PC_U64(0x41045c14)
 #define Z63_PC_STOCK_NOW           PC_U64(0x40c7a5f0)
 #define Z63_PC_STOCK_FILL          PC_U64(0x40e91e44)
+#define Z63_PC_STOCK_HSFC          PC_U64(0x403bdd94)
 #define Z63_PC_STOCK_SETTING_GET   PC_U64(0x403ffcd0)
-#define Z63_PC_STOCK_BATCH_GET     PC_U64(0x406d9b90)
+#define Z63_PC_STOCK_DISPLAY_GET   PC_U64(0x4040a8f8)
+
+/* C2.01 d3 after full press. These are read-only inputs to the stock calculators. */
+#define Z63_PC_POST_CHOICE         PC_U32(0x02001a07)
+#define Z63_PC_BURST_STATE         PC_U64(0xa03d84f5c)
+#define Z63_PC_BURST_DRIVE         PC_U64(0xa03d84f7c)
+#define Z63_PC_BURST_RELEASE       PC_U64(0xa03d84fd4)
+#define Z63_PC_STOCK_BURST_COUNT   PC_U64(0x40f82990)
+#define Z63_PC_STOCK_BURST_READ    PC_U64(0x41003d6c)
+
+/* Post-release selection, read-only snapshots from the stock producer. */
+#define Z63_PC_RUN_STATE          PC_U64(0xa03d80fe0)
+#define Z63_PC_RUN_SELECTED       PC_U64(0xa03d811c8)
+#define Z63_PC_RUN_REQUEST        PC_U64(0xa03d811c4)
+#define Z63_PC_RUN_FLIGHT         PC_U64(0xa03d849d8)
+#define Z63_PC_RUN_AVAILABLE      PC_U64(0xa0293d850)
+#define Z63_PC_RUN_POOL           PC_U64(0xa03d84fd8)
+#define Z63_PC_STOCK_STOP         PC_U64(0x40f831a8)
 
 #endif

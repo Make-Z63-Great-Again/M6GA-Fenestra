@@ -4,6 +4,10 @@
 #include "../common/port_state.h"
 #include "z63_ext_abi.h"
 #include "z63_boot_scan.h"
+#include "module_services/rewrite_port.h"
+
+/* The minimal native image has no module services. */
+extern uint32_t fx_z63_gyro_worker_poll(uint32_t owner, uint32_t generation, void *wait) __attribute__((weak));
 
 /* Page IDs in the free [0x7010..0x7019] gap inside [FX_NATIVE_FENESTRA_PAGE .. FX_NATIVE_MANAGER_PAGE_BASE). */
 #define Z63_PAGE_CAT_PHOTO  0x7010u
@@ -82,7 +86,8 @@
 #define Z63_TEXT_M3_BASE      (Z63_TEXT_BASE + Z63_TEXT_M3_OFFSET)
 #define Z63_TEXT_OG_OFFSET    (Z63_TEXT_M3_OFFSET + Z63_M3_RENDER_SLOTS * Z63_TEXT_M3_STRIDE)
 #define Z63_TEXT_OG_BASE      (Z63_TEXT_BASE + Z63_TEXT_OG_OFFSET)
-#define Z63_MENU_TEXT_SLOTS   (Z63_TEXT_OG_OFFSET + 6u)
+#define Z63_TEXT_SDR_ULTRA    (Z63_TEXT_OG_BASE + 6u)
+#define Z63_MENU_TEXT_SLOTS   (Z63_TEXT_OG_OFFSET + 7u)
 _Static_assert(Z63_TEXT_LIST_BASE <= UINT16_MAX, "Menu2 title IDs must fit own_title_id");
 _Static_assert(Z63_TEXT_BASE + Z63_MENU_TEXT_SLOTS <= UINT16_MAX, "Z63 feature text slot table overflow");
 _Static_assert(Z63_ROW_M3_BASE + Z63_M3_RENDER_SLOTS <= 0x7ff4u,
@@ -97,7 +102,7 @@ _Static_assert(Z63_ROW_LIST_BASE + FX_Z63_MENU2_LIST_MAX <= Z63_ROW_LIST_PREV,
 #define Z63_CALLBACK_SLOTS 8u
 #define Z63_FILE_SLOTS 4u
 #define Z63_GATE_EVENT_SLOTS 8u
-#define Z63_MAX_MERGED_BINDINGS 256u
+#define Z63_MAX_MERGED_BINDINGS 512u
 
 typedef struct {
     uint32_t in_use, gate_code, owner, generation;
@@ -110,9 +115,10 @@ typedef struct {
     uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
     uint16_t text_buf[64];
     struct { uint32_t event, value; } events[Z63_MENU2_EVENTS];
-    uint32_t list_total, list_selected;
+    uint32_t list_total, list_selected, list_confirmed;
     uint32_t preference_bit; /* Zero for rows without a restorable Menu2 toggle. */
     uint16_t (*list_labels)[FX_Z63_MENU2_LIST_LABEL_UTF16];
+    struct Z63LutUpload *lut_upload;
 } FxZ63Menu2Slot;
 
 typedef struct {
@@ -145,6 +151,15 @@ typedef struct {
     uint32_t value[Z63_GATE_EVENT_SLOTS];
 } FxZ63GateEventRing;
 
+/* Bits 54..63 are local to a validated directory. FXGT7 stores names only. */
+#define Z63_PORTABLE_FIRST 54u
+#define Z63_PORTABLE_COUNT (64u - Z63_PORTABLE_FIRST)
+#define Z63_PORTABLE_MASK (UINT64_MAX << Z63_PORTABLE_FIRST)
+#define Z63_PORTABLE_CAPS (FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING | FX_SDK_SIMD)
+#define Z63_PORTABLE_BINDINGS 25u
+typedef struct { char stem[9], id[23]; } FxZ63PortableKey;
+#define Z63_GATE_V7_BYTES (Z63_GATE_RECORD_BYTES + Z63_PORTABLE_COUNT * sizeof(FxZ63PortableKey))
+
 typedef struct {
     _Atomic uint32_t master_on, dev_mode, booted, dirty, save_error, last_save_rc;
     _Atomic uint64_t enabled_mask;
@@ -153,8 +168,13 @@ typedef struct {
     uint64_t armed_mask, failed_rollback_mask;
     _Atomic uint32_t saving;
     uint32_t retry_ticks;
-    uint8_t on_card[Z63_GATE_RECORD_BYTES];
-    uint32_t on_card_valid, master_only;
+    uint8_t on_card[Z63_GATE_V7_BYTES];
+    uint32_t on_card_bytes;
+    uint8_t master_only;
+    /* Keep the original gate state layout. The disk choice survives teardown separately. */
+    _Atomic uint8_t dev_checked, dev_disk, dev_choice;
+    FxZ63PortableKey saved[Z63_PORTABLE_COUNT];
+    _Atomic uint32_t saved_valid;
     int32_t last_result;
     FxZ63GateEventRing events;
 } FxZ63GateState;
@@ -177,14 +197,24 @@ typedef struct {
     uint64_t gate_used[2], gate_live[2];
     uint8_t by_place[Z63_MENU2_SLOTS], place_count, indexed;
     uint8_t boot_bits[FX_PORT_BOOT_ROWS];
-    uint64_t boot_mask;
+    FxZ63PortableKey portable[Z63_PORTABLE_COUNT];
+    _Atomic uint64_t boot_mask;
     _Atomic uint32_t catalog_count;
     _Atomic uint16_t own_title_id;
+    _Atomic uint8_t lut_unpainted;
+    uint8_t lut_retries;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     /* Navigation survives slot removal, which clears list_parent to reject stale selections. */
     uint32_t own_origin, list_origin, own_parent_row, list_m3_handle;
+    /* Last rendered child and list length, owned by the GUI thread. */
+    uint32_t bound_owner, bound_origin, bound_parent_row, list_m3_count;
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
+
+static inline int fx_z63_portable_owner(const FxZ63Menu2State *m, const FxPlatformOwner *owner) {
+    return owner && owner->owner && owner->owner <= atomic_load(&m->catalog_count) &&
+           m->boot_bits[owner->owner - 1u] >= Z63_PORTABLE_FIRST;
+}
 
 /* Only the category switch can change its owner's next-boot choice. */
 static inline uint32_t fx_z63_switch_index(const FxZ63Menu2State *m, uint32_t slot) {
@@ -204,7 +234,7 @@ static inline uint32_t fx_z63_switch_index(const FxZ63Menu2State *m, uint32_t sl
 #define Z63_DYNAMIC_PAGE_MAX 8u
 _Static_assert(Z63_NATIVE_PAGE_COUNT + Z63_DYNAMIC_PAGE_MAX <= 32u, "native binding mask");
 _Static_assert(Z63_MENU2_SLOTS <= UINT8_MAX, "menu2 place index");
-#define Z63_NATIVE_ROW_POOL (320u + Z63_SETUP_ROW_CAP)
+#define Z63_NATIVE_ROW_POOL (334u + Z63_SETUP_ROW_CAP)
 
 /* A published row can outlive the registration that supplied its text ID. */
 typedef struct {
@@ -248,6 +278,8 @@ typedef struct {
 typedef struct FxZ63FeatureState {
     FxPlatform platform;
     FxNamedBinding bindings[Z63_MAX_MERGED_BINDINGS];
+    FxPlatform portable_platform;
+    FxNamedBinding portable_bindings[Z63_PORTABLE_BINDINGS];
     FxZ63GateState gate;
     FxZ63FontState font;
     FxZ63Menu2State menu2;
@@ -262,7 +294,7 @@ typedef struct FxZ63FeatureState {
     uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced, fn3_edge_prev, usb_boot_armed;
     uint8_t menu_page[8];
     _Atomic uint32_t native_reset;
-    uint8_t native_ready;
+    uint8_t native_ready, lut_rows_bound;
     uint16_t native_ticks, menu_ticks;
     FxNativeRow donor_row;
     uint16_t status_buf[64];
@@ -281,12 +313,21 @@ typedef struct FxZ63FeatureState {
     uint64_t idle_since[2];
     uint32_t reclaimed_bytes, reclaim_count;
     _Atomic uint32_t update_status;
+    /* Slot masks. The GUI publishes intent, only the loader changes worker lifetime. */
+    _Atomic uint64_t switch_pending, switch_failed, switch_enable;
+    uint64_t switch_stopping, switch_since[FX_PORT_BOOT_ROWS];
+    uint64_t reload_slots, scan_wait;
+    uint32_t scan_result;
+    uint32_t catalog_pixel, catalog_debug;
+    uint64_t catalog_reclaim;
 } FxZ63FeatureState;
 
 enum { Z63_UPDATE_IDLE, Z63_UPDATE_REQUEST, Z63_UPDATE_WAIT, Z63_UPDATE_STAGED,
        Z63_UPDATE_LOADING, Z63_UPDATE_LOADED, Z63_UPDATE_SAME, Z63_UPDATE_MISSING,
        Z63_UPDATE_BUSY, Z63_UPDATE_RESTART, Z63_UPDATE_INVALID, Z63_UPDATE_FAILED };
 int fx_z63_demand_allowed(FxZ63FeatureState *fs, uint32_t slot);
+int fx_z63_plugins_ready(FxPortState *s, FxZ63FeatureState *fs, uint32_t epoch);
+void fx_z63_switch_tick(FxPortState *s, FxZ63FeatureState *fs);
 void fx_z63_update_tick(FxPortState *s, FxZ63FeatureState *fs);
 
 enum { PX_IDLE, PX_REQUEST, PX_STARTED, PX_FAILED };
@@ -303,10 +344,34 @@ void fx_z63_demand_tick(FxPortState *s, FxZ63DemandStart start);
 void fx_z63_demand_loader_tick(FxPortState *s, FxZ63FeatureState *fs);
 void fx_z63_demand_shutdown(FxPortState *s, FxZ63FeatureState *fs);
 void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs);
+#ifdef FX_CARD_PORT_INPUTS
+static inline void fx_z63_reports_tick(FxPortState *s, FxZ63FeatureState *fs, FxStartupService *startup)
+{
+    if (fx_startup_service_shutting_down(startup)) return;
+    if (fs->boot_log.written != 7u && fs->boot_log.retries < 3u) fx_z63_boot_log_tick(s, fs);
+#if defined(FX_FREESTANDING) && defined(__aarch64__)
+    else if (fs->boot_log.written == 7u && atomic_load(&fs->gate.master_on)) {
+        extern void fx_z63_hif_log_tick(FxPortState *);
+        extern void fx_z63_burst_log_tick(FxPortState *);
+        extern void fx_z63_color_report_tick(FxPortState *);
+        fx_z63_hif_log_tick(s);
+        fx_z63_burst_log_tick(s);
+        fx_z63_color_report_tick(s);
+    }
+#endif
+}
+#endif
 
 /* Accessor helper */
 static inline FxZ63FeatureState *fx_z63_fs(FxPortState *s) {
     return s ? (FxZ63FeatureState *)s->feature_state : 0;
+}
+
+/* Keep the first 50 passes fast, then check missing pages once per 100 ticks. */
+static inline uint32_t fx_z63_menu_retry_phase(uint16_t *ticks) {
+    uint32_t now = (*ticks)++;
+    if (*ticks >= 600u) *ticks = 500u;
+    return now < 500u ? now % 10u : now - 500u;
 }
 
 static inline void fx_z63_arm_usb_boot(FxPortState *s, FxZ63FeatureState *fs) {
@@ -381,6 +446,11 @@ int fx_z63_gate_save_to_card(FxPortState *s);
 int fx_z63_gate_safe_format(FxPortState *s, int toggle);
 int fx_z63_gate_set_master(FxPortState *s, int on);
 int fx_z63_gate_set_dev_mode(FxPortState *s, int on);
+enum { Z63_DEV_NONE = 0, Z63_DEV_OFF, Z63_DEV_ON, Z63_DEV_UNCERTAIN, Z63_DEV_PRESET };
+enum { Z63_DEV_UNREAD = 0, Z63_DEV_CHECKED, Z63_DEV_RETRY };
+#define Z63_GATE_DEBUG_MODULE (UINT64_C(1) << 41)
+void fx_z63_dev_profile_poll(FxPortState *s);
+int fx_z63_gate_dev_menu(FxPortState *s, int on);
 int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on);
 int fx_z63_gate_get_feature(FxZ63FeatureState *fs, uint32_t id_code);
 int fx_z63_gate_restore_factory(FxPortState *s);
@@ -410,8 +480,8 @@ uint32_t fx_z63_menu2_collect_locked(FxZ63Menu2State *m, uint32_t place, FxZ63Me
 void fx_z63_menu2_push_event(FxZ63Menu2Slot *slot, uint32_t event, uint32_t value);
 uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
                                   FxZ63Menu2Slot **out, uint32_t cap);
-uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
-                                FxZ63Menu2Slot **out, uint32_t cap);
+uint32_t fx_z63_menu2_own_slots_locked(FxZ63Menu2State *m, uint32_t owner,
+                                       FxZ63Menu2Slot **out, uint32_t cap);
 uint32_t fx_z63_menu2_gate_code(FxZ63FeatureState *fs, const char *id);
 int fx_z63_menu2_gate(FxZ63FeatureState *fs, uint32_t code, const int *set);
 int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs);
@@ -473,6 +543,7 @@ enum {
     FX_Z63_MS_GYRO,
     FX_Z63_MS_NLOG_NR,
     FX_Z63_MS_DESQUEEZE,
+    FX_Z63_MS_BLACKLEVEL,
     FX_Z63_MS_RAW_PRECAPTURE,
     FX_Z63_MS_NRAW_TIER,
     FX_Z63_MS_R3D_NE,
@@ -494,6 +565,10 @@ extern FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxN
                                                FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                                                const FxServiceRequest *q, FxServiceReply *a);
 extern void fx_z63_module_services_stop_all(void);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+extern void fx_card_port_cancel_shutdown(void);
+extern void fx_z63_set_loader_exited(uint32_t);
+#endif
 extern void fx_z63_module_services_tick(void);
 
 #endif

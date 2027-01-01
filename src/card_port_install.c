@@ -20,9 +20,11 @@ enum { FX_VENEER_WORDS = 6u, FX_VENEER_BYTES = 24u };
 #define FX_ROUTE_WRITE_PTR(alias_base, off) ((alias_base) + (off))
 #define FX_ACTIVE_ALIAS() fx_card_boot_active_alias()
 #define FX_ROUTE_ALIASES_BASE(alias) ((alias) + UINT32_C(0x10000))
+#include "internal/card_port_xip_bbm.h"
 #define ROUTE_COUNT (sizeof(fx_card_port_routes)/sizeof(fx_card_port_routes[0]))
 #else
 #include "card_port_install_test_defs.h"
+#define FX_MIGRATE_ROUTE_PAGE(va) fx_card_boot_ensure_ddr_copy((va), FX_BOOT_PAGE, 1u)
 #ifndef FX_ACTIVE_ALIAS
 #define FX_ACTIVE_ALIAS() ((uintptr_t)FX_BOOT_ALIAS_ADDRESS)
 #endif
@@ -91,7 +93,7 @@ static void install_begin(uintptr_t alias, const FxCardPayloadBoot *boot) {
 #define FX_CP_INSTALL_TIMING(start, before, after) ((void)0)
 #define FX_CP_ATTACH_TIMING(start) ((void)0)
 #define install_begin(alias,boot) ((void)(alias))
-#define FX_CP_CLAIM_PAGE(p) fx_card_boot_ensure_ddr_copy((p), FX_BOOT_PAGE, 1u)
+#define FX_CP_CLAIM_PAGE(p) FX_MIGRATE_ROUTE_PAGE(p)
 #define FX_CP_CLAIM_PAGES(p,n,res) do { \
     for (size_t _ci = 0u; _ci < (n) && (res) == FX_OK; ++_ci) \
         (res) = FX_CP_CLAIM_PAGE((p)[_ci]); \
@@ -127,8 +129,8 @@ static void flush_unique_lines(const uintptr_t *lines, size_t count) {
 }
 
 static void write_patched_routes(const uintptr_t *page_alias, const uint16_t *route_page,
-                                 const uint16_t *route_off, const uint32_t *branches) {
-    uintptr_t lines[ROUTE_COUNT];
+                                 const uint16_t *route_off, const uint32_t *branches,
+                                 uintptr_t *lines) {
     size_t line_count = 0u;
     for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
         uintptr_t dst = FX_ROUTE_WRITE_PTR(page_alias[route_page[i]], route_off[i]);
@@ -140,8 +142,7 @@ static void write_patched_routes(const uintptr_t *page_alias, const uint16_t *ro
 
 static void rollback_patched_routes(const uintptr_t *page_va, const uintptr_t *page_alias,
                                     uint8_t *page_open, const uint16_t *route_page,
-                                    const uint16_t *route_off) {
-    uintptr_t lines[ROUTE_COUNT];
+                                    const uint16_t *route_off, uintptr_t *lines) {
     size_t line_count = 0u;
     for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
         size_t pi = route_page[i];
@@ -163,6 +164,217 @@ static void rollback_patched_routes(const uintptr_t *page_va, const uintptr_t *p
         }
     }
     flush_unique_lines(lines, line_count);
+}
+
+typedef struct {
+    uintptr_t *page_va, *page_alias, *lines;
+    uint8_t *page_open;
+    uint16_t *route_page, *route_off;
+    uint32_t *branches;
+    size_t unique_pages, mapped;
+    uint64_t claim_start, claim_end;
+    uintptr_t veneer_base;
+} FxInstallPlan;
+
+static FxResult install_prepare(uintptr_t ctrl_alias, const FxCardPayloadBoot *boot, int use_veneers,
+                                uintptr_t veneer_base, void *raw, FxInstallPlan *p) {
+    (void)ctrl_alias;
+    p->veneer_base = veneer_base;
+    size_t off = 0u;
+    p->page_va = (uintptr_t *)raw;
+    off = (off + ROUTE_COUNT * sizeof(uintptr_t) + 7u) & ~(size_t)7u;
+    p->page_alias = (uintptr_t *)((uint8_t *)raw + off);
+    off = (off + ROUTE_COUNT * sizeof(uintptr_t) + 7u) & ~(size_t)7u;
+    p->lines = (uintptr_t *)((uint8_t *)raw + off);
+    off = (off + ROUTE_COUNT * sizeof(uintptr_t) + 7u) & ~(size_t)7u;
+    p->page_open = (uint8_t *)raw + off;
+    off = (off + ROUTE_COUNT + 7u) & ~(size_t)7u;
+    p->route_page = (uint16_t *)((uint8_t *)raw + off);
+    off = (off + ROUTE_COUNT * sizeof(uint16_t) + 7u) & ~(size_t)7u;
+    p->route_off = (uint16_t *)((uint8_t *)raw + off);
+    off = (off + ROUTE_COUNT * sizeof(uint16_t) + 7u) & ~(size_t)7u;
+    p->branches = (uint32_t *)((uint8_t *)raw + off);
+    off = (off + ROUTE_COUNT * sizeof(uint32_t) + 7u) & ~(size_t)7u;
+    p->unique_pages = 0u;
+    p->mapped = 0u;
+    if (use_veneers) {
+        const uint32_t veneer_bytes = (uint32_t)(ROUTE_COUNT * FX_VENEER_BYTES);
+        if (veneer_bytes > boot->capacity) return FX_BOUNDS;
+        uint32_t *veneers = (uint32_t *)((uint8_t *)raw + off);
+        for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+            uint64_t target = fx_card_port_routes[i].gate;
+            if (!target || (target & 3u)) return FX_INTEGRITY;
+            uint32_t *v = &veneers[i * FX_VENEER_WORDS];
+            v[0] = UINT32_C(0xa9bf47f0); /* stp x16, x17, [sp, #-16]! */
+            v[1] = UINT32_C(0x58000070); /* ldr x16, [pc, #12]        */
+            v[2] = UINT32_C(0xd61f0200); /* br  x16                   */
+            v[3] = UINT32_C(0xd503201f); /* nop                       */
+            v[4] = (uint32_t)(target & UINT32_C(0xffffffff));
+            v[5] = (uint32_t)(target >> 32);
+        }
+        FxResult copied = boot->copy(0u, veneers, veneer_bytes);
+        if (copied != FX_OK) return copied;
+    }
+    const uintptr_t route_aliases_base = FX_ROUTE_ALIASES_BASE(ctrl_alias);
+    /* Validate all preimages and gather unique route pages before any MMU mutation. */
+    for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+        const FxPortRoute *route = &fx_card_port_routes[i];
+        uintptr_t site_ptr = FX_ROUTE_SITE_PTR(route->site);
+        uintptr_t page = site_ptr & ~(uintptr_t)(FX_BOOT_PAGE - 1u);
+        int64_t dest = use_veneers ? (int64_t)(veneer_base + i * FX_VENEER_BYTES) : (int64_t)route->gate;
+        int64_t delta = dest - (int64_t)route->site;
+        if ((delta & 3) || delta < -(INT64_C(1) << 27) || delta >= (INT64_C(1) << 27) ||
+            *(const volatile uint32_t *)site_ptr != route->before) {
+            return FX_INTEGRITY;
+        }
+        size_t pi = p->unique_pages;
+        for (size_t k = 0u; k < p->unique_pages; ++k) {
+            if (p->page_va[k] == page) { pi = k; break; }
+        }
+        if (pi == p->unique_pages) {
+            /* Route aliases occupy [alias + 64 KiB, alias + 2 MiB). */
+            if (p->unique_pages >= 496u) return FX_BOUNDS;
+            p->page_va[pi] = page;
+            p->page_alias[pi] = FX_ROUTE_ALIAS_PTR(route_aliases_base, pi);
+            p->page_open[pi] = 0u;
+            ++p->unique_pages;
+        }
+        p->route_page[i] = (uint16_t)pi;
+        p->route_off[i] = (uint16_t)(site_ptr - page);
+        p->branches[i] = (route->link ? UINT32_C(0x94000000) : UINT32_C(0x14000000)) |
+                      ((uint32_t)(delta / 4) & UINT32_C(0x3ffffff));
+    }
+    return FX_OK;
+}
+
+static FxResult unmap_one(uintptr_t page, uintptr_t alias) {
+#ifndef FX_PORT_INSTALL_TEST
+    (void)page;
+    return fx_card_boot_unmap_alias_raw(alias);
+#else
+    (void)page;
+    return fx_card_boot_unmap_alias(alias);
+#endif
+}
+
+static FxResult install_unmap_and_rollback(uintptr_t ctrl_alias, FxInstallPlan *p,
+                                           int committing, uint32_t *finish_bits) {
+    (void)ctrl_alias;
+    uintptr_t *page_va = p->page_va, *page_alias = p->page_alias;
+    uint8_t *page_open = p->page_open;
+    const uint16_t *route_page = p->route_page, *route_off = p->route_off;
+    FxResult result = FX_OK;
+    int written = 0;
+    const uintptr_t veneer_base = p->veneer_base;
+    (void)veneer_base;
+    if (committing) {
+        write_patched_routes(page_alias, route_page, route_off, p->branches, p->lines);
+        written = 1;
+        /* Cancel BEFORE unmapping if ABORT arrived while COMMITTING was held. */
+        if (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT)
+            result = FX_INTERRUPTED;
+    }
+    if (result == FX_OK) {
+        int any_unmapped = 0;
+        for (size_t k = p->mapped; k > 0u; --k) {
+            size_t idx = k - 1u;
+            FxResult cleanup = unmap_one(page_va[idx], page_alias[idx]);
+            if (cleanup == FX_OK) {
+                page_open[idx] = 0u;
+                any_unmapped = 1;
+            } else {
+                page_open[idx] = 2u;
+                result = cleanup;
+                break;
+            }
+        }
+#ifndef FX_PORT_INSTALL_TEST
+        if (any_unmapped || result != FX_OK) fx_card_boot_invalidate_tlb();
+#else
+        (void)any_unmapped;
+#endif
+        if (result == FX_OK && (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT))
+            result = FX_INTERRUPTED;
+    }
+    if (result != FX_OK && written) {
+        rollback_patched_routes(page_va, page_alias, page_open, route_page, route_off, p->lines);
+        for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+            uintptr_t site_ptr = FX_ROUTE_SITE_PTR(fx_card_port_routes[i].site);
+            if (*(const volatile uint32_t *)site_ptr != fx_card_port_routes[i].before)
+                *finish_bits |= FX_BOOT_GATE_ROLLBACK_FAILED;
+        }
+    }
+    int any_cleanup = 0;
+    for (size_t k = p->mapped; k > 0u; --k) {
+        size_t idx = k - 1u;
+        if (page_open[idx]) {
+            (void)unmap_one(page_va[idx], page_alias[idx]);
+            page_open[idx] = 0u;
+            any_cleanup = 1;
+        }
+    }
+#ifndef FX_PORT_INSTALL_TEST
+    if (any_cleanup) fx_card_boot_invalidate_tlb();
+#else
+    (void)any_cleanup;
+#endif
+    if (result == FX_OK && committing) {
+        FX_CP_UNDO_ARM(FX_ROUTE_ALIASES_BASE(ctrl_alias), p->page_va, p->route_page, p->mapped);
+        atomic_store_explicit(&fx_card_port_phase, 1u, memory_order_release);
+        fx_card_boot_sync_instructions();
+        *finish_bits |= FX_BOOT_GATE_COMMITTED;
+    }
+    FX_CP_UNDO_FAIL(result);
+    return result;
+}
+
+static FxResult install_map_and_commit(uintptr_t ctrl_alias, FxInstallPlan *p) {
+    size_t unique_pages = p->unique_pages;
+    FxResult result = FX_OK;
+    FX_CP_TICK(claim_start);
+#ifdef FX_CP_USE_BATCH_CLAIM
+    if (unique_pages) FX_CP_CLAIM_PAGES(p->page_va, unique_pages, result);
+#endif
+    FX_CP_TICK(claim_end);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    p->claim_start = claim_start;
+    p->claim_end = claim_end;
+#endif
+    if (result == FX_OK) {
+        for (size_t k = 0u; k < unique_pages; ++k) {
+#ifndef FX_PORT_INSTALL_TEST
+            result = fx_card_boot_map_alias_raw(p->page_va[k], p->page_alias[k]);
+#else
+            result = fx_card_boot_map_alias(p->page_va[k], p->page_alias[k]);
+#endif
+            if (result != FX_OK) break;
+            p->page_open[k] = 1u;
+            ++p->mapped;
+        }
+    }
+#ifndef FX_PORT_INSTALL_TEST
+    if (p->mapped) fx_card_boot_invalidate_tlb();
+#endif
+    for (size_t i = 0u; result == FX_OK && i < ROUTE_COUNT; ++i) {
+        if (*(const volatile uint32_t *)FX_ROUTE_WRITE_PTR(p->page_alias[p->route_page[i]], p->route_off[i]) !=
+            fx_card_port_routes[i].before) result = FX_INTEGRITY;
+    }
+    int committing = 0;
+    uint32_t finish_bits = 0u;
+    if (result == FX_OK) {
+        uint32_t g = atomic_load_explicit(GATE_R, memory_order_acquire);
+        for (;;) {
+            if (g & FX_BOOT_GATE_ABORT) { result = FX_INTERRUPTED; break; }
+            if (atomic_compare_exchange_weak_explicit(GATE_W(ctrl_alias), &g,
+                    g | FX_BOOT_GATE_COMMITTING, memory_order_acq_rel, memory_order_acquire)) {
+                committing = 1;
+                break;
+            }
+        }
+    }
+    result = install_unmap_and_rollback(ctrl_alias, p, committing, &finish_bits);
+    if (committing) gate_finish_commit(ctrl_alias, finish_bits);
+    return result;
 }
 
 FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
@@ -187,190 +399,14 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
 #endif
     const uintptr_t veneer_base = (boot && boot->bytes >= FX_CARD_BOOT_V2_MIN_BYTES && boot->arena_address)
         ? (uintptr_t)boot->arena_address : (uintptr_t)FX_CARD_PAYLOAD_ADDRESS;
-    if (use_veneers) {
-        const uint32_t veneer_bytes = (uint32_t)(ROUTE_COUNT * FX_VENEER_BYTES);
-        if (veneer_bytes > boot->capacity) return FX_BOUNDS;
-        uint32_t veneers[ROUTE_COUNT * FX_VENEER_WORDS];
-        for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
-            uint64_t target = fx_card_port_routes[i].gate;
-            if (!target || (target & 3u)) return FX_INTEGRITY;
-            uint32_t *v = &veneers[i * FX_VENEER_WORDS];
-            v[0] = UINT32_C(0xa9bf47f0); /* stp x16, x17, [sp, #-16]! */
-            v[1] = UINT32_C(0x58000070); /* ldr x16, [pc, #12]        */
-            v[2] = UINT32_C(0xd61f0200); /* br  x16                   */
-            v[3] = UINT32_C(0xd503201f); /* nop                       */
-            v[4] = (uint32_t)(target & UINT32_C(0xffffffff));
-            v[5] = (uint32_t)(target >> 32);
-        }
-        result = boot->copy(0u, veneers, veneer_bytes);
-        if (result != FX_OK) return result;
-    }
-
-    uintptr_t page_va[ROUTE_COUNT], page_alias[ROUTE_COUNT];
-    uint8_t page_open[ROUTE_COUNT];
-    uint16_t route_page[ROUTE_COUNT], route_off[ROUTE_COUNT];
-    uint32_t branches[ROUTE_COUNT];
-    size_t unique_pages = 0u, mapped = 0u;
-    const uintptr_t route_aliases_base = FX_ROUTE_ALIASES_BASE(ctrl_alias);
-
-    /* Validate all preimages and gather unique route pages before any MMU mutation. */
-    for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
-        const FxPortRoute *route = &fx_card_port_routes[i];
-        uintptr_t site_ptr = FX_ROUTE_SITE_PTR(route->site);
-        uintptr_t page = site_ptr & ~(uintptr_t)(FX_BOOT_PAGE - 1u);
-        int64_t dest = use_veneers ? (int64_t)(veneer_base + i * FX_VENEER_BYTES) : (int64_t)route->gate;
-        int64_t delta = dest - (int64_t)route->site;
-        if ((delta & 3) || delta < -(INT64_C(1) << 27) || delta >= (INT64_C(1) << 27) ||
-            *(const volatile uint32_t *)site_ptr != route->before) {
-            result = FX_INTEGRITY;
-            break;
-        }
-        size_t pi = unique_pages;
-        for (size_t k = 0u; k < unique_pages; ++k) {
-            if (page_va[k] == page) { pi = k; break; }
-        }
-        if (pi == unique_pages) {
-            page_va[unique_pages] = page;
-            page_alias[unique_pages] = FX_ROUTE_ALIAS_PTR(route_aliases_base, unique_pages);
-            page_open[unique_pages] = 0u;
-            ++unique_pages;
-        }
-        route_page[i] = (uint16_t)pi;
-        route_off[i] = (uint16_t)(site_ptr - page);
-        branches[i] = (route->link ? UINT32_C(0x94000000) : UINT32_C(0x14000000)) |
-                      ((uint32_t)(delta / 4) & UINT32_C(0x3ffffff));
-    }
-
-    FX_CP_TICK(claim_start);
-#ifdef FX_CP_USE_BATCH_CLAIM
-    if (result == FX_OK && unique_pages)
-        FX_CP_CLAIM_PAGES(page_va, unique_pages, result);
-#endif
-    FX_CP_TICK(claim_end);
-    /* Batch raw alias mappings and perform ONE TLB invalidation before verifying preimages (P1-03). */
-    if (result == FX_OK) {
-        for (size_t k = 0u; k < unique_pages; ++k) {
-#ifndef FX_PORT_INSTALL_TEST
-            result = fx_card_boot_map_alias_raw(page_va[k], page_alias[k]);
-#else
-            result = fx_card_boot_map_alias(page_va[k], page_alias[k]);
-#endif
-            if (result != FX_OK) break;
-            page_open[k] = 1u;
-            ++mapped;
-        }
-    }
-
-#ifndef FX_PORT_INSTALL_TEST
-    if (mapped) fx_card_boot_invalidate_tlb();
-#endif
-    if (result == FX_OK) {
-        for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
-            if (*(const volatile uint32_t *)FX_ROUTE_WRITE_PTR(page_alias[route_page[i]], route_off[i]) !=
-                fx_card_port_routes[i].before) {
-                result = FX_INTEGRITY;
-                break;
-            }
-        }
-    }
-
-    int committing = 0;
-    if (result == FX_OK) {
-        /* Atomically enter COMMITTING only if ABORT has not been set. */
-        uint32_t g = atomic_load_explicit(GATE_R, memory_order_acquire);
-        for (;;) {
-            if (g & FX_BOOT_GATE_ABORT) {
-                result = FX_INTERRUPTED;
-                break;
-            }
-            if (atomic_compare_exchange_weak_explicit(
-                    GATE_W(ctrl_alias), &g, g | FX_BOOT_GATE_COMMITTING,
-                    memory_order_acq_rel, memory_order_acquire)) {
-                committing = 1;
-                break;
-            }
-        }
-    }
-
-    int written = 0;
-    if (result == FX_OK && committing) {
-        write_patched_routes(page_alias, route_page, route_off, branches);
-        written = 1;
-        /* Cancel BEFORE unmapping if ABORT arrived while COMMITTING was held. */
-        if (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT)
-            result = FX_INTERRUPTED;
-    }
-    if (result == FX_OK) {
-        int any_unmapped = 0;
-        for (size_t k = mapped; k > 0u; --k) {
-            size_t idx = k - 1u;
-#ifndef FX_PORT_INSTALL_TEST
-            FxResult cleanup = fx_card_boot_unmap_alias_raw(page_alias[idx]);
-#else
-            FxResult cleanup = fx_card_boot_unmap_alias(page_alias[idx]);
-#endif
-            if (cleanup == FX_OK) {
-                page_open[idx] = 0u;
-                any_unmapped = 1;
-            } else {
-                /* Mark uncertain (2) so rollback verifies/re-maps via ensure_alias before writing. */
-                page_open[idx] = 2u;
-                result = cleanup;
-                break;
-            }
-        }
-#ifndef FX_PORT_INSTALL_TEST
-        if (any_unmapped || result != FX_OK) fx_card_boot_invalidate_tlb();
-#else
-        (void)any_unmapped;
-#endif
-        /* Re-check ABORT after unmap before publishing fx_card_port_phase = 1 (R4-01). */
-        if (result == FX_OK &&
-            (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT)) {
-            result = FX_INTERRUPTED;
-        }
-    }
-
-    uint32_t finish_bits = 0u;
-    if (result != FX_OK && written) {
-        /* Revert every patched route back to route->before on post-write failure. */
-        rollback_patched_routes(page_va, page_alias, page_open, route_page, route_off);
-        for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
-            uintptr_t site_ptr = FX_ROUTE_SITE_PTR(fx_card_port_routes[i].site);
-            if (*(const volatile uint32_t *)site_ptr != fx_card_port_routes[i].before)
-                finish_bits |= FX_BOOT_GATE_ROLLBACK_FAILED;
-        }
-    }
-
-    int any_cleanup = 0;
-    for (size_t k = mapped; k > 0u; --k) {
-        size_t idx = k - 1u;
-        if (page_open[idx]) {
-#ifndef FX_PORT_INSTALL_TEST
-            (void)fx_card_boot_unmap_alias_raw(page_alias[idx]);
-#else
-            (void)fx_card_boot_unmap_alias(page_alias[idx]);
-#endif
-            page_open[idx] = 0u;
-            any_cleanup = 1;
-        }
-    }
-#ifndef FX_PORT_INSTALL_TEST
-    if (any_cleanup) fx_card_boot_invalidate_tlb();
-#else
-    (void)any_cleanup;
-#endif
-
-    if (result == FX_OK && committing) {
-        FX_CP_UNDO_ARM(route_aliases_base, page_va, route_page, mapped);
-        atomic_store_explicit(&fx_card_port_phase, 1u, memory_order_release);
-        fx_card_boot_sync_instructions();
-        FX_CP_INSTALL_TIMING(install_start, claim_start, claim_end);
-        finish_bits |= FX_BOOT_GATE_COMMITTED;
-    }
-    FX_CP_UNDO_FAIL(result);
-    if (committing)
-        gate_finish_commit(ctrl_alias, finish_bits);
+    const uint32_t scratch_bytes = (uint32_t)(ROUTE_COUNT * 64u + ROUTE_COUNT * FX_VENEER_BYTES + 64u);
+    void *raw = fx_card_boot_allocate(0, scratch_bytes);
+    if (!raw) return FX_BUDGET;
+    FxInstallPlan plan;
+    result = install_prepare(ctrl_alias, boot, use_veneers, veneer_base, raw, &plan);
+    if (result == FX_OK) result = install_map_and_commit(ctrl_alias, &plan);
+    if (result == FX_OK) FX_CP_INSTALL_TIMING(install_start, plan.claim_start, plan.claim_end);
+    fx_card_boot_release(0, raw);
     return result;
 }
 

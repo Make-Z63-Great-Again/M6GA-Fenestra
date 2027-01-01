@@ -77,6 +77,7 @@ static uint32_t g_r115_ret = 2u;
 static uint32_t g_stock_level = 3u;
 static uint32_t g_menu_level = 3u;
 static uint32_t g_file_type = 3u, g_tone = 2u, g_curve;
+static uint32_t g_fail_tone_read, g_last_tone_read;
 uint32_t fx_z63_log_pipeline_active_type(void) { return g_curve; }
 static uint32_t g_last_set_key = 0u, g_last_set_val = 0u, g_set_calls = 0u;
 
@@ -86,6 +87,8 @@ uint32_t fx_z63_nlog_nr_video_get(uint32_t key, uint32_t *value) {
     if (key == 0x40000301u && value && g_menu_level < 4u) { *value = g_menu_level; return 1u; }
     if (key == 0x06000f06u && value) { *value = g_file_type; return 1u; }
     if ((key == Z63_NLOG_NR_TONE_H265 || key == Z63_NLOG_NR_TONE_PRORES) && value) {
+        g_last_tone_read = key;
+        if (g_fail_tone_read) return 0u;
         *value = g_tone;
         return 1u;
     }
@@ -136,19 +139,42 @@ void *fx_z63_desq_stock_lit(uint64_t bits, uint64_t record, uint64_t count, uint
     (void)bits; (void)record; (void)count; (void)out; (void)a4; (void)a5; (void)a6; (void)a7;
     return (void *)(uintptr_t)1u;
 }
+static int16_t pb_get16(const uint8_t *p) {
+    return (int16_t)(uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
 static void pb_put16(uint8_t *p, int16_t v) {
     p[0] = (uint8_t)v;
     p[1] = (uint8_t)((uint16_t)v >> 8);
 }
 void *fx_z63_desq_stock_pb_fit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    (void)a0; (void)a1; (void)a2; (void)a3; (void)a5; (void)a6; (void)a7;
+    (void)a0; (void)a1; (void)a2; (void)a5; (void)a6; (void)a7;
     uint8_t *buf = (uint8_t *)(uintptr_t)a4;
-    if (++g_pb_call_count == 2) {
-        /* stock own-fit limit: 1024x682 -> 1024*682*3/2 = 1047552 */
-        pb_put16(buf + 6, 0); pb_put16(buf + 8, 0);
-        pb_put16(buf + 10, 1024); pb_put16(buf + 12, 682);
+    const uint8_t *in = (const uint8_t *)(uintptr_t)a3;
+    ++g_pb_call_count;
+    if (in) {
+        memcpy(buf, in, 0x1c);
+        int x0 = pb_get16(in + 6), y0 = pb_get16(in + 8);
+        int x1 = pb_get16(in + 10), y1 = pb_get16(in + 12);
+        int bw = x1 - x0, bh = y1 - y0;
+        if (in[0] && bw > 0 && bh > 0) {
+            /* 16:9 video fit inside input box, matching stock behavior. */
+            int h = (bw * 9) / 16;
+            int w = (h * 16) / 9;
+            if (h > bh) { h = bh & ~7; w = (h * 16) / 9; }
+            w &= ~15;
+            int cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            pb_put16(buf + 2, (int16_t)((w + 63) & ~63));
+            pb_put16(buf + 4, (int16_t)(h & ~7));
+            pb_put16(buf + 6, (int16_t)(cx - w / 2));
+            pb_put16(buf + 8, (int16_t)((cy - h / 2) & ~1));
+            pb_put16(buf + 10, (int16_t)(cx - w / 2 + w));
+            pb_put16(buf + 12, (int16_t)(((cy - h / 2) & ~1) + (h & ~7)));
+            return buf;
+        }
     }
+    pb_put16(buf + 6, 0); pb_put16(buf + 8, 0);
+    pb_put16(buf + 10, 1024); pb_put16(buf + 12, 682);
     return buf;
 }
 uint64_t fx_z63_desq_stock_mode(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -294,6 +320,46 @@ static void test_nlog_nr(void) {
     assert(frame[0x5bcu] == 1u);
     g_curve = 0u;
 
+    /* A committed tone and older frame snapshot may differ in either direction.
+     * Match the current format's independently read tone; preserve stock fields
+     * on transitions, unsupported formats, and inaccessible tone settings. */
+    for (uint32_t file_type = 1u; file_type <= 6u; ++file_type) {
+        g_file_type = file_type;
+        for (uint32_t current = 0u; current <= 2u; ++current) {
+            g_tone = current;
+            for (uint32_t snapshot = 0u; snapshot <= 2u; ++snapshot) {
+                memcpy(snap + 0x70u, &snapshot, 4u);
+                for (uint32_t level = 0u; level < 4u; ++level) {
+                    g_stock_level = level;
+                    for (uint32_t failed = 0; failed <= 1u; ++failed) {
+                        g_fail_tone_read = failed;
+                        g_last_tone_read = 0u;
+                        memset(frame, 0xa5, sizeof(frame));
+                        fx_z63_nlog_nr_frame_c((uintptr_t)frame, (uintptr_t)snap, 0x40000100u);
+                        memcpy(&got_lvl, frame + 0x5c0u, 4u);
+                        const int supported = file_type == 3u || file_type == 4u;
+                        const int apply = supported && current == 2u && snapshot == 2u && !failed;
+                        assert(got_lvl == (apply ? level : 0xa5a5a5a5u));
+                        assert(frame[0x5bcu] == (apply ? (level != 0u) : 0xa5u));
+                        const uint32_t key = file_type == 4u ?
+                            Z63_NLOG_NR_TONE_PRORES : Z63_NLOG_NR_TONE_H265;
+                        assert(g_last_tone_read == (supported && snapshot == 2u ? key : 0u));
+                    }
+                }
+            }
+        }
+    }
+    g_fail_tone_read = 0u;
+    g_file_type = 3u; g_tone = 2u; g_stock_level = 3u;
+    tone = 2u;
+    memcpy(snap + 0x70u, &tone, 4u);
+
+    /* Do not add a setting read for a different frame parameter table. */
+    g_last_tone_read = 0u;
+    memset(frame, 0xa5, sizeof(frame));
+    fx_z63_nlog_nr_frame_c((uintptr_t)frame, (uintptr_t)snap, 0x40000200u);
+    assert(!g_last_tone_read && frame[0x5bcu] == 0xa5u);
+
     /* master off passes through */
     g_master_on = 0;
     assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_H265) == 2u);
@@ -433,16 +499,55 @@ static void test_nlog_nr(void) {
     g_route_word = 0x14000000u;
 }
 
+static void pb_run(uint64_t mode, int out_flag, uint16_t max_w, uint16_t max_h,
+                   uint8_t out_box[0x1c]) {
+    uint8_t in[0x1c] = {0};
+    in[0] = 1u;
+    pb_put16(in + 2, (int16_t)max_w); pb_put16(in + 4, (int16_t)max_h);
+    pb_put16(in + 6, 0); pb_put16(in + 8, 0);
+    pb_put16(in + 10, (int16_t)max_w); pb_put16(in + 12, (int16_t)max_h);
+    pb_put16(in + 14, 1); pb_put16(in + 16, 1);
+    pb_put16(out_box + 14, 1); pb_put16(out_box + 16, 1);
+    fx_z63_desq_pb_fit(1920u, 1080u, mode, (uint64_t)(uintptr_t)in,
+                       (uint64_t)(uintptr_t)out_box, 0u, 0u, 0u);
+    if (out_flag == 0) out_box[0] = 0u;
+}
+
 static void check_stock_playback(void) {
-    /* Neither a live LCD mapping nor a large playback rectangle proves the destination. */
-    for (uint64_t first = 0u; first <= 2u; ++first) {
-        uint8_t pb[0x1c] = {0}, expected[sizeof(pb)];
-        pb_put16(pb + 10, 2048); pb_put16(pb + 12, 1360);
-        memcpy(expected, pb, sizeof(pb));
-        g_pb_call_count = 0;
-        assert(fx_z63_desq_pb_fit(first, 1u, 3u, 4u, (uint64_t)(uintptr_t)pb, 0u, 0u, 0u) == pb);
-        assert(g_pb_call_count == 1 && !memcmp(pb, expected, sizeof(pb)));
-    }
+    uint8_t out[0x1c] = {0};
+    g_pb_call_count = 0;
+    pb_run(0u, 1, 1024u, 682u, out);
+    assert(g_pb_call_count == 1);
+    assert(pb_get16(out + 2) == 1024 && pb_get16(out + 4) == 576);
+    assert(pb_get16(out + 6) == 0 && pb_get16(out + 8) == 52 &&
+           pb_get16(out + 10) == 1024 && pb_get16(out + 12) == 628);
+}
+
+static void check_playback_fit_active(uint16_t sy0, uint16_t sy1) {
+    uint8_t out[0x1c] = {0}, expected[0x1c] = {0};
+    g_master_on = 0;
+    pb_run(0u, 1, 1024u, 682u, expected);
+    g_master_on = 1;
+    pb_run(0u, 1, 1024u, 682u, out);
+    int32_t h = pb_get16(expected + 12) - pb_get16(expected + 8);
+    int32_t nh = (((h * (sy1 - sy0) + 288) / 576) & ~1);
+    int32_t ny0 = (((pb_get16(expected + 8) + pb_get16(expected + 12)) / 2) - nh / 2) & ~1;
+    assert(nh > 0 && nh < h && ny0 >= 0);
+    assert(pb_get16(out + 2) == 1024 && pb_get16(out + 4) == 576);
+    assert(pb_get16(out + 6) == 0 && pb_get16(out + 8) == ny0 &&
+           pb_get16(out + 10) == 1024 && pb_get16(out + 12) == ny0 + nh);
+    /* EVF slot 1600x1200 and non-zero modes stay stock. */
+    uint8_t evf[0x1c] = {0}, evf_stock[0x1c] = {0};
+    pb_run(0u, 1, 1600u, 1200u, evf_stock);
+    pb_run(0u, 1, 1600u, 1200u, evf);
+    assert(!memcmp(evf, evf_stock, sizeof(evf)));
+    uint8_t m3[0x1c] = {0}, m3_stock[0x1c] = {0};
+    /* mode 3 passes through stock_pb_fit without modification in real FW too. */
+    pb_run(3u, 1, 1024u, 682u, m3_stock);
+    g_master_on = 0;
+    pb_run(3u, 1, 1024u, 682u, m3);
+    assert(!memcmp(m3, m3_stock, sizeof(m3)));
+    g_master_on = 1;
 }
 
 static void test_desqueeze(void) {
@@ -452,6 +557,9 @@ static void test_desqueeze(void) {
     assert(fx_z63_desq_routes_check(&detail) == 0u && detail == 0);
     check_stock_playback();
 
+    /* No desqueeze owner has ever published a window. Preserve the first stock mask. */
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+    assert(fx_z63_desq_mask_bits(2u) == 0u);
     /* Reject bad reserved / invalid rows */
     FxDesqueezeSet req = {0};
     req.reserved[0] = 1u;
@@ -474,7 +582,7 @@ static void test_desqueeze(void) {
     FxDesqueezeStatus st;
     memcpy(&st, a.data, sizeof(st));
     assert(st.active == 1u && st.packed_rows == packed && st.route_status == 0u);
-    check_stock_playback();
+    check_playback_fit_active(150u, 534u);
     for (uint64_t output = 1u; output <= 2u; ++output) {
         FxZ63DesqRect other = {0u, 54u, 1024u, 630u};
         (void)fx_z63_desq_window(output, 1u, 0u, (uint64_t)(uintptr_t)&other, 0u, 0u, 0u, 0u);
@@ -490,10 +598,18 @@ static void test_desqueeze(void) {
     FxZ63DesqRect rect = {0u, 54u, 1024u, 630u};
     assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u, 0u, 0u, 0u) == &rect);
     assert(rect.y0 == 150u && rect.y1 == 534u);
-    check_stock_playback();
+    check_playback_fit_active(150u, 534u);
     g_master_on = 0;
     check_stock_playback();
     g_master_on = 1;
+    /* Inactive flag / non-LCD max slot / wrong mode pass through stock fit. */
+    {
+        uint8_t a[0x1c] = {0}, b[0x1c] = {0};
+        pb_run(0u, 0, 1024u, 682u, a); pb_run(0u, 0, 1024u, 682u, b);
+        assert(a[0] == 0u && !memcmp(a + 2, b + 2, 16));
+        pb_run(3u, 1, 1024u, 682u, a); pb_run(3u, 1, 1024u, 682u, b);
+        assert(!memcmp(a, b, sizeof(a)));
+    }
 
     /* AF remap */
     uint16_t af_c[4] = {512u, 342u, 0u, 0u};
@@ -534,7 +650,7 @@ static void test_desqueeze(void) {
     assert(g_lv_window == (((uint64_t)150u << 16) | ((uint64_t)1024u << 32) | ((uint64_t)534u << 48)));
     assert(fx_z63_desq_mask_bits(0u) == 0u); /* h265_view 2 -> 0 */
 
-    check_stock_playback();
+    check_playback_fit_active(150u, 534u);
 
     /* stop() resets and fails closed */
     fx_z63_desqueeze_service.stop();

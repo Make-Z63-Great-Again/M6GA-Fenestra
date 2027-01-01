@@ -3,22 +3,60 @@
 `debug_bridge.wlm` is a portable EL0 menu module. The C2.01 Port owns the
 USB/PTP endpoint and the privileged probes; the module only presents an
 explicit `Enable USB debug` / `Disable USB debug` switch and polls the bound
-`z63.debug.bridge` provider. Default state after every boot is **disabled**.
-The FDBG v2 protocol also exposes the controlled card IO devtools described in
-[卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md); the debug bridge (feature
-id 24) and card write permission (feature id 31) share one default-**OFF**
-menu switch, `Extensions (扩展功能) -> 系统与调试 -> 开发者模式` (Developer Mode). Turning it
-on enables both; turning it off revokes both. Developer Mode bits are strictly
-session-only: they are never persisted to `GATE.CFG` or `BOOTPKG.BIN` and are
-always stripped on boot so every power cycle starts with both OFF.
+`z63.debug.bridge` provider. On ordinary cards Developer Mode
+starts disabled. The debug bridge (feature 24) and card write permission
+(feature 31) share one switch under `扩展功能 → 系统与调试 → 开发者模式`.
+Switching it off revokes both. See [Card IO](fenestra-dev/CARD-IO-DEVTOOLS.md).
+
+### Optional test-card preference
+
+The plugin selection at bit 41 does not grant access. The two volatile permission
+bits are still stripped from `GATE.CFG`. A provisioned card can store the local
+menu choice separately in `FENESTRA/S_236BBD.DEV`. Its 16 bytes are the 8-byte
+magic `FXDEV01` with a trailing NUL, a little-endian 32-bit choice (0 or 1), and
+the little-endian CRC-32 of the first 12 bytes. The checksum detects damage.
+The temporary name `S_236BBD.DTP` is never loaded. Both names are protected
+against remote writes. Removing the preference from an ordinary build restores
+the session-only behavior.
+
+After APP_READY, normal startup completion and debug module admission, the
+loader checks the preference once. A transient read error gets one retry. A
+bad record leaves access off. Master off, a local off, or factory reset
+takes precedence. The existing settings writer saves menu changes. Check the
+save error before removing power. Closing a PTP session or unloading the
+module revokes current access without silently rewriting the menu choice.
+
+### Personal development builds
+
+To select the initial preference in a local C2.01 test build, pass
+`--z63-developer-card <copy-of-GATE.CFG>` to `card-port`. The build
+accepts an active, CRC-checked, 24-byte FXGT6 record with the bridge module
+selected and no volatile access bits. The build receipt records the selected
+mask. Omitting the option retains the ordinary disabled default.
+
+After startup, an exact matching configuration and confirmed absence of both
+the preference and its temporary file allow first-time initialization. The
+normal settings writer saves the initial choice on the card. An existing OFF
+record wins. Incorrect length, bad checksum, a pending temporary file without
+a final record, unavailable media and failed reads do not authorize the
+default. Closing the master switch or resetting the settings also revokes
+access. Control requests cannot change this preference remotely.
+
+The match is by configuration, not by unique camera or card identity. Keep
+this test build private. Other cards with identical settings could also
+initialize Developer Mode if given this build. Only install the two normal
+startup files through the authorized card interface, preserving camera
+settings and media. Retain verified local copies before an update.
 
 ## Safety boundary
 
 - No operation writes memory, Flash, NOR, NAND, NVM, firmware or native code.
-- Card writes are restricted to `A:\FENESTRA\` and require the on-camera menu
-  toggle. `GATE_GET` accepts the debug bridge id 24 and Card write id 31 for
-  diagnostics, while `GATE_SET` rejects feature ids `>= 24`, so the host cannot enable
-  card write remotely. Path traversal, absolute paths, wildcards, `BACKUP/`
+- Card writes are restricted to `A:\FENESTRA\` and require active Developer
+  Mode. `GATE_GET` accepts the debug bridge id 24 and Card write id 31 for
+  diagnostics, while `GATE_SET` rejects feature ids `24`, `31`, and `32` (plus
+  non-catalog hole IDs), so the host cannot enable card write or change developer
+  mode and format protection remotely. Other valid catalog IDs `1..40` and
+  `master` are allowed. Path traversal, absolute paths, wildcards, `BACKUP/`
   and `AUDIT.LOG` are rejected; per-file 16 MiB and managed total 64 MiB.
 - No arbitrary native-call, shell, binary loader or Flash install path exists
   through this protocol. `WRITE_MEMORY` is a deliberately rejected wire opcode
@@ -36,6 +74,28 @@ always stripped on boot so every power cycle starts with both OFF.
   or call firmware functions by address.
 - Closing the module binding, disabling the menu switch, a module panic,
   PTP session change or shutdown revokes the endpoint.
+
+## USB menu screenshots
+
+The C2.01 screenshot extension to FDBG v2 is available with a matching
+`debug_bridge.wlm`. It requires Developer Mode, the installed menu and one
+supported 1024 × 682 rear LCD menu layer. It samples display-controller
+state and reads only translated DDR planes. The Port checks the UI and
+display configuration before and after copying pixels. It retains one
+bounded RAM frame until the next capture, bulk timeout, or session cleanup.
+No display registers or card files are written.
+
+After bulk negotiation, FDBG operation 38 accepts an empty capture request
+with zero arguments and returns six little-endian words for frame token,
+width, height, total bytes, page and row. A read request passes the token
+in the 64-bit address field and byte offset and length in the two arguments.
+The reply is the usual offset, length, total and CRC-32 header followed by
+the data. The frame contains packed Y0/Y1/U/V samples, then the alpha plane.
+The host composites the menu layer over black. Its transparent areas omit
+the live-view video plane. The scope is the menu image before panel processing.
+Multiple menu slots and incompatible geometry are refused. Request the menu
+only when idle. Recording or insufficient memory headroom cancels capture.
+The guard covers the retained buffer as well as allocation and copying.
 
 ## C2.01 stock preimages
 
@@ -81,6 +141,29 @@ Core operations: `STATUS(1)`, `REGISTERS(2)`, `READ_MEMORY(3)`, `MODULES(4)`,
 the preimage check to pass; mutations additionally require `write_enabled`.
 Logs are the bridge's 16-record in-memory lifecycle/trigger ring, not a full
 firmware log export. Module records describe active C2.01 workers.
+
+## H2 read-only media browser
+
+Developer Mode, an authorized debug connection and a mounted active card
+are required. FDBG v2 operation 39 (MEDIA_LIST) accepts an ASCII directory
+relative to the active card. Empty selects the root. Use arg0 zero to start,
+then send back the returned raw cursor with exactly the same directory.
+A reply is two little-endian u32 values (next cursor and count) plus up to
+eight FS_LIST records. UINT32_MAX means end. Empty intermediate pages are
+possible. One walk per session remains open for up to ten idle seconds.
+Each call inspects at most 64 raw records, including skipped names.
+The 64-bit directory size field is preserved. Paged traversal is not a snapshot.
+
+Operation 40 (MEDIA_READ_CHUNK) uses the FS_READ_CHUNK framing, offset,
+32-bit total and chunk CRC. It accepts a file up to UINT32_MAX bytes.
+Both operations use the existing 47-byte ASCII path budget, with up to
+eight components of at most 31 bytes each. Use slash separators without a
+drive or leading slash. In the internal control ABI only, the module adds a
+leading slash for FS_DIR and read-only FS_OPEN. The Port checks Developer
+Mode again on handle reads, including bulk reads. Media handles cannot write.
+The debug state grows by 64 bytes to 216 bytes on C2.01. Existing card reads,
+write transactions, deletion and rollback retain their FENESTRA scope.
+No module-level card.files authority is added.
 
 ## Build and test
 

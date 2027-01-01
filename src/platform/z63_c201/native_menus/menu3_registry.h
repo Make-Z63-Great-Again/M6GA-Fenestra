@@ -8,13 +8,21 @@
 #include "fenestra_services.h"
 #include "../z63_menu3_abi.h"
 
+#define M3_COND_BIT(kind) (1u << (kind))
+#define M3_CONDS_SUPPORTED (((1u << FX_Z63_M3_COND_KIND_COUNT) - 1u) & ~M3_COND_BIT(FX_Z63_M3_COND_PLAYBACK_MODE))
+#define M3_CONTEXTS ((1u << FX_Z63_M3_CTX_ANY) | (1u << FX_Z63_M3_CTX_PHOTO) | (1u << FX_Z63_M3_CTX_VIDEO))
+#define M3_KEYS ((1u << FX_Z63_M3_KEY_RIGHT) | (1u << FX_Z63_M3_KEY_FN3))
+#define M3_IMENU_PAGES (1u << FX_Z63_M3_IMENU_VIDEO)
+
 typedef struct {
     uint32_t master_on, recording_active, playback_mode, locale;
-    uint32_t parent_row_id, video_file_type, video_tone;
+    uint32_t video_file_type, video_tone;
     uint32_t photo_area, photo_quality, af_mode, af_subject;
+    uint32_t valid_mask; /* Per predicate. A successful reading of zero is valid. */
 } FxZ63Menu3Facts;
 
-typedef int (*FxZ63Menu3FactsFn)(FxZ63Menu3Facts *out);
+typedef int (*FxZ63Menu3FactsFn)(FxZ63Menu3Facts *out, uint32_t requested);
+/* Gate providers return -1 for an unknown code or an unavailable reading. */
 typedef int (*FxZ63Menu3GateFn)(uint32_t code);
 
 void fx_z63_menu3_reset(void);
@@ -25,7 +33,7 @@ FxResult fx_z63_menu3_call(FxPlatformOwner *owner, uint64_t token, uint32_t op,
                            const FxServiceRequest *q, FxServiceReply *a);
 
 /* Remove every v3 binding owned by token (called on DETACH / PANIC / STOP). */
-void fx_z63_menu3_detach_token(uint64_t token);
+FxResult fx_z63_menu3_detach_token(uint64_t token);
 
 /* Evaluate declarative condition array against live camera facts & row values. */
 int fx_z63_menu3_eval_conds(const FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX]);
@@ -43,6 +51,15 @@ int fx_z63_menu3_lookup_badge(uint32_t group, uint32_t page_id, uint32_t row_id,
                               uint16_t out[FX_Z63_MENU3_LIST_LABEL_UTF16]);
 int fx_z63_menu3_dispatch_mutex_pick(uint32_t group, uint32_t page_id, uint32_t group_key,
                                      uint32_t option_id, int is_stock);
+/* Synchronous only. The registry passes the same object back to its creator. */
+typedef struct {
+    int (*commit)(uint32_t owner, uint32_t generation, uint32_t grade, const void *ticket);
+    uint32_t owner, generation, grade;
+    uint32_t before_registration; /* No Menu3 option to notify yet. */
+} FxZ63Menu3GradePick;
+/* Negative on contention or invalid selection, zero only for unregistered HQ. */
+int fx_z63_menu3_prepare_grade(uint32_t grade, FxZ63Menu3GradePick *ticket);
+int fx_z63_menu3_dispatch_grade(uint32_t option_id, int is_stock, const FxZ63Menu3GradePick *ticket);
 int fx_z63_menu3_dispatch_shortcut(uint32_t context, uint32_t key_role);
 int fx_z63_menu3_dispatch_list_pick(uint32_t target_kind, uint32_t group, uint32_t page_id,
                                     uint32_t stock_row_id, uint32_t value);
@@ -84,13 +101,19 @@ uint32_t fx_z63_menu3_collect_for_parent(uint32_t group, uint32_t page_id,
                                          FxZ63Menu3RenderRow *out, uint32_t cap);
 uint32_t fx_z63_menu3_collect_mutex(uint32_t group, uint32_t page_id, uint32_t group_key,
                                     FxZ63Menu3RenderRow *out, uint32_t cap);
+typedef struct {
+    uint64_t token;
+    uint32_t handle;
+    uint8_t ready, has_help;
+} FxZ63Menu3MutexLabel;
 int fx_z63_menu3_lookup_mutex_by_option(uint32_t group, uint32_t page_id,
                                         uint32_t group_key, uint32_t option_id,
-                                        FxZ63Menu3RenderRow *out);
+                                        FxZ63Menu3MutexLabel *out);
 int fx_z63_menu3_handle_retired(uint32_t handle);
 int fx_z63_menu3_get_row(uint32_t handle, FxZ63Menu3RenderRow *out);
 int fx_z63_menu3_is_row_active(uint32_t handle, int *visible, int *enabled);
 int fx_z63_menu3_dispatch_row_action(uint32_t handle);
+int fx_z63_menu3_dispatch_own_action(uint32_t handle);
 int fx_z63_menu3_has_page_content(uint32_t group, uint32_t page_id);
 uint32_t fx_z63_menu3_has_child_for_row(uint32_t group, uint32_t page_id,
                                         uint32_t stock_row_id);
@@ -102,8 +125,10 @@ void fx_z63_menu3_set_parent_row(uint32_t row_id);
 uint32_t fx_z63_menu3_get_parent_row(void);
 uint32_t fx_z63_menu3_take_dirty(void);
 int fx_z63_menu3_has_mutex_on_page(uint32_t group, uint32_t page_id);
+/* Negative means the codec rejected this transaction. Zero means no event. */
 int fx_z63_menu3_notify_stock_pick(uint32_t group, uint32_t page_id, uint32_t stock_row_id);
 int fx_z63_menu3_has_parent_cond(uint32_t group, uint32_t page_id);
+int fx_z63_menu3_row_targets_own_page(uint32_t handle, const uint32_t *page_row_ids, uint32_t count);
 int fx_z63_menu3_get_list_meta(uint32_t handle, uint32_t *total, uint32_t *selected);
 const uint16_t *fx_z63_menu3_list_label_at(uint32_t handle, uint32_t idx);
 int fx_z63_menu3_pick_list_item(uint32_t handle, uint32_t idx);

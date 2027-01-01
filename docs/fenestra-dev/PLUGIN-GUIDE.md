@@ -1,5 +1,8 @@
 # Z63 Fenestra 插件开发指南（C2.01）
 
+> [!NOTE]
+> 本文档为早期单仓阶段的历史开发笔记（部分路径与命令已随三仓拆分演进）。当前 **`M6GA-Fenestra` + `M6GA-Plugins` + `M6GA-Loader`** 三仓架构下的最新开发与协同规范，请优先阅读 [docs/PLUGIN-PORT-COLLABORATION.md](../PLUGIN-PORT-COLLABORATION.md) 以及独立插件仓 `M6GA-Plugins/docs/DEVELOPMENT_GUIDE.md`。
+
 开发前先读 [ARCHITECTURE.md](ARCHITECTURE.md) 和 [C201-ADDRESS-TABLE.md](C201-ADDRESS-TABLE.md)。本指南的目标是交付可复现的 `.wlm` 包、原生菜单入口、默认中文交付和可审计的验证记录。
 
 ## 三条硬规则

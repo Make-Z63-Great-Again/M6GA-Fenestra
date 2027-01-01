@@ -235,6 +235,11 @@ static uint32_t og_be32(const uint8_t *p) {
            ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
+static uint32_t og_le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
 static uint16_t og_le16(const uint8_t *p) {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
 }
@@ -245,11 +250,8 @@ static void og_put_le16(uint8_t *p, uint16_t value) {
 }
 
 static uint32_t og_ifd_type_size(uint16_t type) {
-    if (type == 1u || type == 2u || type == 6u || type == 7u) return 1u;
-    if (type == 3u || type == 8u) return 2u;
-    if (type == 4u || type == 9u || type == 11u) return 4u;
-    if (type == 5u || type == 10u || type == 12u) return 8u;
-    return 0u;
+    static const uint8_t widths[] = {0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8};
+    return type < sizeof widths ? widths[type] : 0u;
 }
 
 static int og_nraw_ifd(uint8_t *value, uint32_t bytes, uint32_t kind, uint8_t **out) {
@@ -262,7 +264,7 @@ static int og_nraw_ifd(uint8_t *value, uint32_t bytes, uint32_t kind, uint8_t **
             return 0;
         uint16_t tag = og_le16(value + pos);
         uint16_t type = og_le16(value + pos + 2u);
-        uint32_t count = og_be32(value + pos + 4u);
+        uint32_t count = og_le32(value + pos + 4u);
         uint32_t unit = og_ifd_type_size(type);
         if (!unit || !count || count > OG_NRAW_BUFFER_SIZE ||
             unit > (bytes - pos - 8u) / count)
@@ -290,15 +292,17 @@ static int og_nraw_ifd(uint8_t *value, uint32_t bytes, uint32_t kind, uint8_t **
     return 1;
 }
 
-static int og_nraw_check_preamble(const uint8_t *buf, uint32_t *end_out) {
-    if (og_be32(buf) != OG_NRAW_BUFFER_SIZE ||
+static int og_nraw_check_preamble(const uint8_t *buf, uint32_t bytes, uint32_t *end_out) {
+    uint32_t box = og_be32(buf);
+    if (box < OG_NRAW_BUFFER_SIZE ||
         og_be32(buf + 4u) != OG_FOURCC('N', 'R', 'A', 'W') ||
         og_be32(buf + 8u) != 12u ||
         og_be32(buf + 12u) != OG_FOURCC('N', 'R', 'F', 'M'))
         return 0;
     uint32_t fh = og_be32(buf + 0x14u);
     if (og_be32(buf + 0x18u) != OG_FOURCC('N', 'R', 'F', 'H') ||
-        fh < 8u || fh > OG_NRAW_BUFFER_SIZE - 0x14u)
+        fh < 8u || fh > bytes - 0x14u || fh > box - 0x14u ||
+        fh > OG_NRAW_BUFFER_SIZE - 0x14u)
         return 0;
     *end_out = 0x14u + fh;
     return 1;
@@ -348,12 +352,16 @@ static int og_nraw_apply_patch(const OgNrawAtoms *atoms, uint32_t kind) {
 }
 
 int fx_z63_opengate_fix_nraw_header(uintptr_t address, uint32_t kind) {
-    if (!address || !og_i_policy_ready() ||
+    return fx_z63_opengate_fix_nraw_header_bytes(address, OG_NRAW_BUFFER_SIZE, kind);
+}
+
+int fx_z63_opengate_fix_nraw_header_bytes(uintptr_t address, uint32_t bytes, uint32_t kind) {
+    if (!address || bytes < OG_NRAW_BUFFER_SIZE || !og_i_policy_ready() ||
         (kind != FX_Z63_OG_KIND_4K && kind != FX_Z63_OG_KIND_6K))
         return 0;
     uint8_t *buf = (uint8_t *)og_i_addr(address);
     uint32_t end = 0u, pos = 0x1cu, seen = 0u;
-    if (!og_nraw_check_preamble(buf, &end))
+    if (!og_nraw_check_preamble(buf, bytes, &end))
         return 0;
     OgNrawAtoms atoms = {0, 0, 0};
     while (pos < end) {

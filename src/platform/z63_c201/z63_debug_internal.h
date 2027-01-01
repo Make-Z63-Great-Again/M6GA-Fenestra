@@ -14,6 +14,9 @@
  * 32 KiB 512-aligned DMA buffer, and 512 B trailing cache-line pad. */
 #define DBG_BULK_HEADROOM 512u
 #define DBG_BULK_TAIL_PAD 512u
+#define DBG_SCREEN_WIDTH 1024u
+#define DBG_SCREEN_HEIGHT 682u
+#define DBG_SCREEN_BYTES (DBG_SCREEN_WIDTH * DBG_SCREEN_HEIGHT * 3u)
 #define DBG_BULK_SCRATCH_CAP (512u + DBG_BULK_HEADROOM + FX_Z63_DEBUG_FS_BULK_CHUNK_MAX + DBG_BULK_TAIL_PAD)
 
 static inline uint8_t *dbg_bulk_data_ptr(const FxZ63DebugControlState *d) {
@@ -71,9 +74,19 @@ int fx_z63_dbg_power_ok(void);
 int fx_z63_dbg_io_active(FxPortState *s);
 uint32_t fx_z63_dbg_mutation_gate(FxPortState *s);
 void fx_z63_dbg_raw_close_one(FxZ63DebugControlState *d, uint32_t slot);
+void fx_z63_dbg_close_dir(FxZ63DebugControlState *d);
 void fx_z63_dbg_raw_close_all(FxZ63DebugControlState *d);
 void fx_z63_dbg_release_bulk(FxPortState *s, FxZ63DebugControlState *d);
 int fx_z63_dbg_ensure_bulk(FxPortState *s, FxZ63DebugControlState *d, uint32_t want_chunk);
+uint32_t fx_z63_dbg_screen_idle(void);
+uint32_t fx_z63_dbg_screen_budget(uint32_t bytes);
+void fx_z63_dbg_release_screen(FxZ63DebugControlState *d);
+uint32_t fx_z63_dbg_commit_read(FxPortState *s, FxPtp *ptp, const FxZ63DebugBulkFd *b,
+                                uint8_t *data, uint32_t count, uint32_t total,
+                                uint32_t status, uint32_t *ptp_rc_out);
+uint32_t fx_z63_dbg_screen_pixels(uint8_t *dst);
+uint32_t fx_z63_dbg_screen_read(FxPortState *s, FxZ63DebugControlState *d,
+                                const FxZ63DebugBulkFd *b, uint32_t *ptp_rc);
 
 /* z63_debug_fs_io.c */
 void fx_z63_dbg_os_raw_close(int32_t fd);

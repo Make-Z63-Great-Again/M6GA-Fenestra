@@ -42,6 +42,15 @@ picture a filled box `0x403310ec`, erasing `0x40336590`, tab tiles `0x4032c7a0`,
 Another camera needs its own platform file with the functions declared in `src/services/ui_theme.h` and its own
 theme files: a theme names icons, palette entries and screens of one firmware, and the service refuses the others.
 
+The optional `PORT_THEME_PART_MOTION` bit enables `PORT_THEME_MOTION` (13). Send one 144-byte
+`PortThemeMotion` after COLOURS and before COMMIT. Each of up to eight entries names a distinct
+ordinary palette slot already set in this transaction. The Port interpolates from the specified
+RGBA value to that slot's target over 16–3000 ms. Bit 0 selects smoothstep, bit 1 repeats a round
+trip. Existing service ticks update the active RAM palette. Visibility depends on native redraws.
+Revert, stop and replacement disarm the previous timeline. No new drawing route is installed.
+Menu text remains under `z63.menu` v3. Dedicated projected pages retain native event pointers
+while accepting title and help overrides on copied rows.
+
 `camera.exposure.highlight` v1 (`include/port_highlight_metering.h`; common part `src/services/highlight_metering.c`,
 Z6III part `module_services/highlight_metering.c`) uses three places, where the camera rescales the fine-tuning value of
 highlight-weighted metering: `0x40d82ddc` for the live metering, `0x40d88578` for the same table when a shot is released,
@@ -72,9 +81,44 @@ a preset or clear it. Preparation, recording and final drain reject edits. A los
 selection, even if the route later recovers. H.265 advances its revision on revocation and permits an idle CLEAR
 with SET locked. Detaching cannot carry a setting into another take.
 
-* H.265 changes only the encoder caller's copy during preparation or recording. A reduction stops at the
-  original class floor of 240 or 288 Mbit/s when applicable. Queries, buffer sizing, playback and the
-  original table stay unchanged. STATUS reports the requested percentage and the resulting target separately.
+* H.265 changes only the encoder caller's copy during preparation or recording. On C2.01 the frame
+  accounting path chooses a divisor based on the submitted channel rate (target / 1200). The separate
+  240 Mbit/s comparison uses the buffer caller's original rate (stock / 1000). Leave both stock
+  calculations in place. Verified C2.01 high-rate profiles can cross the boundaries down to 20%,
+  while unknown profiles and builds without class verification keep the previous conservative limits.
+  Both paths check the consumer instructions. Queries, buffer sizing, playback and the original
+  table stay unchanged. STATUS reports the requested percentage and the resulting target separately.
+  This verifies the submitted parameters only. Sustained recording and output quality need a camera.
+  On beta.9 a successful, available STATUS keeps the 84-byte v2 payload and announces
+  `RWHQ_COPIES_VERSION` (1) and the newest ordinal in `value[0]` and `value[1]`. A zero
+  version means the optional operation is unavailable. COPIES (3) takes a four-byte
+  last-consumed ordinal, initially zero. It returns the 400-byte `RwhqCopies` record.
+  Read at most eight observations, oldest first. A batch holds the original take,
+  phase, percentage, table index, result, geometry, bit depth, frame rate and both
+  rates. Advance only after validating the entire reply. A stale cursor or busy
+  snapshot never changes the setting. `skipped` counts overwritten observations.
+  COPIES `value[2]` separately counts publication contention since attachment.
+  These are parameter copies. Multiple copies can occur during the same take,
+  including a preparation that never results in a file. Current STATUS still
+  clears at drain. Reattaching resets history. Stop-all revokes the old lease,
+  and a master-on or successful warm resume permits a fresh attachment after drain.
+
+  In addition, the remaining-recording-time byte-rate call at `0x40d07664` is wrapped to scale
+  the displayed estimate by the active H.265 percentage for the matching format row. Only
+  this display estimate call site is wrapped: reverse time-to-capacity math (`0x40d076f8`),
+  timed estimates (`0x40d077fc`), buffer sizing and the hard-stop path (`0x40d245e0` ->
+  `0x40d25034`) are unchanged, so displayed remaining time and the actual hard-stop limit
+  can differ while a reduced rate is selected.
+* ProRes standby and REC admission share the duration computed by `0x40d20bc4`.
+  A zero value at `0x407597d4` sets reason bit `0x10`. The Port leaves the original rate
+  queries at `0x40d20c20` and `0x40d20cd0` intact. At `0x40d20c48`, the stock calculation
+  returns zero below the reserved space plus two seconds of combined HQ video and audio.
+  `rwpr_standby_time_gate` preserves that threshold and passes both RAW families through.
+  With sufficient space, `rwpr_display_rate` scales only the video component for 422,
+  LT and Proxy. The selected grade applies at idle and the confirmed grade while recording
+  or finishing, unless the encoder verdict was lost. Required bytes for a fixed duration,
+  hard-stop duration and `rwpr_current_rate` stay at stock capacity. The displayed estimate
+  can therefore exceed the hard-stop duration for a single clip.
 * ProRes 422 checks both the encoder's start copy and the grade used for frame dispatch before changing a MOV
   description. The first verdict belongs to that encoder start. A confirmed grade survives the same take's drain.
   Only a complete stock description can be relabelled. The Port cleans the modified cache lines and restores
@@ -140,3 +184,22 @@ that needs megabytes for minutes borrows them instead (`include/port_module_memo
 - When the module stops, faults, closes the binding or the camera is switched off, the Port takes everything back.
   A piece whose pages cannot be taken out of the module's view is not given back to the camera.
 - At most 48 pieces per module and 64 in all.
+
+## Z6III C2.01 RAW 预拍摄高速 DX 帧（R8）
+
+插件负责读出选择、提交有效计划并检查状态。Port 仍使用 `z63.raw.precapture` v1 的原有四个拍摄调用点。C120 从画质选择器的排除列表移除。准入时需同时匹配计划、当前释放档及帧内保存的释放档，并核对图幅、格式、序号与载荷地址。已接收的帧按自己的记录完成，切档或关闭开关不能丢失在途缓冲区。
+
+| 原厂高速帧 | RAW 宽 × 高 | 有效区域 | 编码字节数 |
+| --- | --- | --- | --- |
+| DX，含 C120 | 4000 × 2664 | 3984 × 2656 | 3,995,648 |
+| FX，限非 C120 | 6064 × 4040 | 6048 × 4032 | 9,186,816 |
+
+HE 与 HE★ 在这条高速路径下使用同一档编码长度，按宽 × 高 × 30 / 80 向下对齐至 512 字节。DX 需额外核对原厂分配记录，扣掉基址到 512 字节边界的偏移后仍须容纳编码数据。池容量和可能为零的长度字段均不能直接用作 TIFF 的 StripByteCounts。普通 DX 的 4000 × 2672 不适用于高速帧。原厂从 RAW 描述读取 TIFF 尺寸，光圈分子、分母必须保留。仅在原裁切矩形为空时补齐，DX 遇到冲突矩形则拒绝接收。
+
+验证覆盖两套原厂 i 菜单、取景控件重绘、原有 EL0 插件与打包 Port 的快照、配置及状态交互，以及原厂文件类型选择、标识生成、缓冲区保留与归还和输出描述。QEMU 使用模拟帧和存储服务，连续 120 帧测试只检查资源归还。实机还需核对 NEF 内容与解码、RAW+JPEG 配对、预拍时间、连拍速度和关机。
+
+## Z6III C2.01 RAW 预拍摄取景显示（R7）
+
+`z63.raw.precapture` v1 的照片 i 菜单和取景控件使用独立的数据源。控件 0x36 比较前后两帧的画质和星标，再决定是否重绘。只处理 i 菜单时，退出菜单后原厂仍会用高速 JPEG 值绘制 FINE。取景数据在专属批读成功后、原厂比较前同步。441 个键中第 4、5 项（索引从 0 开始）是有效画质与星标，第 313、314、285 项是同帧选择的类型、JPEG 档位与星标。保留尺寸键，原厂按类型选择 RAW 或 JPEG 尺寸。i 菜单也读取所选星标。
+
+只允许经过前像匹配的界面调用点。原厂批读包装成功返回 1，读取失败、键表不符、无效组合、开关关闭和插件卸载均保留原值。不要替换公共批读、全局 HSFC、设置写入或原厂载入检查。回归同时检查原厂菜单光标、右上角主图标与轮廓、加号与后缀、尺寸和星标单独切换，确认没有变化时不重绘。

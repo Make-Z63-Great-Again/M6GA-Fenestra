@@ -2,6 +2,7 @@
  * Ported from origin/dev-all-features-20261224 sdk_services/z63_log_curve.c
  * and assets/log_preload.c. */
 #include "video_color_internal.h"
+#include "color_observe.h"
 
 /* ------------------------------------------------------------------ */
 /* Built-in 229-point Q15 curves (EXPEED 7 linear input grid)          */
@@ -90,10 +91,23 @@ typedef struct {
     uint32_t type;
     uint16_t rgb[FX_Z63_VIDEO_COLOR_POINTS], nlg[FX_Z63_VIDEO_COLOR_POINTS];
 } LogRows;
-static _Atomic(const LogRows *) s_live_rows;
+static _Atomic(const LogRows *) s_live_rows, s_rgb_selected;
+
+/* A staged curve is not proof that the ISP has requested it. Do not
+ * switch M1 to a new gamut while stock RGB is still being used. */
+int vc_i_rgb_pending(uint32_t type)
+{
+    const LogRows *row = atomic_load_explicit(&s_live_rows, memory_order_acquire);
+    /* During hook teardown the old M1 type can briefly outlive its RGB rows. */
+    if (!row) return !vc_i_log_io_valid();
+    return row->type != type || atomic_load_explicit(&s_rgb_selected, memory_order_acquire) != row;
+}
 
 void vc_i_live_log_publish(const FxZ63VideoColorCurve *curve)
 {
+    vc_i_arm_rows(curve ? curve->type : 0u);
+    CO_SET(CO_GAMUT, 0u);
+    CO_SET(CO_ROW_GATE, 0u);
     static LogRows buffers[2];
     static unsigned next;
     LogRows *rows = 0;
@@ -101,12 +115,11 @@ void vc_i_live_log_publish(const FxZ63VideoColorCurve *curve)
         rows = &buffers[next];
         next ^= 1u;
         rows->type = curve->type;
-        const void *src = curve->curve_kind == FX_Z63_VIDEO_COLOR_CURVE_STOCK
-            ? (const void *)fx_z63_log_curve_base(curve->type) : (const void *)curve->curve;
-        memcpy(rows->rgb, src, sizeof(rows->rgb));
+        memcpy(rows->rgb, fx_z63_log_curve_base(curve->type), sizeof(rows->rgb));
         for (unsigned i = 0; i < FX_Z63_VIDEO_COLOR_POINTS; ++i)
             rows->nlg[i] = rows->rgb[i] >> 3;
     }
+    atomic_store_explicit(&s_rgb_selected, 0, memory_order_release);
     atomic_store_explicit(&s_live_rows, rows, memory_order_release);
 }
 
@@ -119,10 +132,9 @@ uint32_t vc_i_live_log_type(void)
 const uint16_t *vc_i_log_copy_row(uint64_t src, uint64_t bytes, uint32_t nlg)
 {
     const LogRows *rows = atomic_load_explicit(&s_live_rows, memory_order_acquire);
-    if (!rows || bytes != sizeof(rows->rgb) ||
-        src != (nlg ? Z63_VC_LOG_NLG_ROW1 : Z63_VC_LOG_NLOG_ROW0) ||
-        !vc_i_log_format_active(FX_Z63_VIDEO_COLOR_FILE_H265_10))
-        return 0;
+    if (!vc_i_accept_row(rows ? rows->type : 0u, src, bytes, nlg) || !rows) return 0;
+    if (!nlg) atomic_store_explicit(&s_rgb_selected, rows, memory_order_release);
+    CO_HIT(nlg ? CO_NLG : CO_RGB);
     return nlg ? rows->nlg : rows->rgb;
 }
 

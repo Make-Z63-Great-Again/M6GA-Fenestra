@@ -271,6 +271,7 @@ FxResult fx_z63_module_service_resource(void *c, uint32_t op, const FxNamedBindi
     (void)c; (void)op; (void)b; (void)o; (void)t; (void)k; (void)q; (void)a; return FX_CAPABILITY;
 }
 void fx_z63_module_services_stop_all(void) {}
+void fx_z63_rewrite_resume(void) {}
 void fx_z63_module_services_tick(void) {}
 void fx_z63_r3d_ne_tick(void) {}
 void fx_z63_nlog_nr_tick(void) {}
@@ -288,6 +289,7 @@ int fx_z63_photo_native_init(const FxZ63PhotoNativeConfig *cfg, const FxZ63Photo
 }
 int fx_z63_monitor_native_init(const FxZ63MonitorNativeCallbacks *cb) { (void)cb; return 0; }
 int fx_z63_monitor_page_active(uint64_t window) { (void)window; return 0; }
+void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t)) { (void)cb; }
 int fx_z63_video_native_init(void) { return 0; }
 int fx_z63_imenu_init(void) { return 0; }
 int fx_z63_ai_native_init(void) { return 0; }

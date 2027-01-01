@@ -190,10 +190,10 @@ FxResult check_video_titles(void) {
     FxNativePage *p116 = fx_z63_project_menu_page(&port, 2u, 0x116u);
     if (!p116 || p116 == fx_port_stock_page(2u, 0x116u)) return FX_CAPABILITY;
     FxNativeRow *r116 = (FxNativeRow *)((const FxNativeDescriptor *)p116->descriptor)->rows;
-    if (r116[13].word[0] == r116[3].word[0]) return FX_INTEGRITY;
-    if (!fx_z63_m3_proj_resolve_text(r116[13].word[0] - Z63_TEXT_BASE, 0u, &t, &nb) ||
+    if (r116[Z63_VN_FILE_PROJ_COUNT - 1u].word[0] == r116[3].word[0]) return FX_INTEGRITY;
+    if (!fx_z63_m3_proj_resolve_text(r116[Z63_VN_FILE_PROJ_COUNT - 1u].word[0] - Z63_TEXT_BASE, 0u, &t, &nb) ||
         !eq_u16_ascii(t, nb, "R3D NE")) return FX_INTEGRITY;
-    if (!fx_z63_m3_proj_resolve_text(r116[13].word[1] - Z63_TEXT_BASE, 0u, &t, &nb) ||
+    if (!fx_z63_m3_proj_resolve_text(r116[Z63_VN_FILE_PROJ_COUNT - 1u].word[1] - Z63_TEXT_BASE, 0u, &t, &nb) ||
         !eq_u16_ascii(t, nb, "R3D help")) return FX_INTEGRITY;
     return FX_OK;
 }

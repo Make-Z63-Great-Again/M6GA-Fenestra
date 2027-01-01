@@ -39,7 +39,12 @@
 typedef struct {
     char id[FX_MODULE_ID_BYTES];
     FxResult result;
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    FxDiscoveredModule loose;
+    uint8_t *staged;
+#endif
 } FxPortBootRow;
+_Static_assert(sizeof(FxPortBootRow) * FX_PORT_BOOT_ROWS <= 16385u, "boot rows share discovery scratch");
 
 struct FxPortState {
     /* Must remain at offset 0: Nikon Setup page->descriptor points to (uintptr_t)s. */
@@ -95,6 +100,8 @@ struct FxPortState {
         uint64_t loader_enter, loader_card_ready, nvm_scan_ticks;
         uint64_t slot_ticks[2], slot_open[2];
         uint64_t package_open, nvm_open;
+        uint64_t preload_seek, preload_read, preload_close;
+        uint32_t preload_bytes;
         uint32_t slot_reads[2];
         FxBootParent parent;
     } boot_timing;
@@ -136,6 +143,17 @@ void *fx_port_map_allocate(void *context, uint32_t bytes);
 void fx_port_map_release(void *context, void *memory);
 uint32_t fx_port_noop(void *p);
 FxPortState *fx_port_ensure_early_state(void);
+void fx_port_release_unanchored_state(FxPortState *s, int created_unanchored);
+
+#if defined(__aarch64__)
+static inline void port_dmb_ish(void) { __asm__ volatile("dmb ish" ::: "memory"); }
+static inline uint64_t port_cntpct(void) { uint64_t t = 1u; __asm__ volatile("mrs %0,cntpct_el0" : "=r"(t)); return t; }
+static inline void port_cnt_now(uint64_t *t, uint64_t *f) { __asm__ volatile("isb; mrs %0, cntpct_el0; mrs %1, cntfrq_el0" : "=&r"(*t), "=r"(*f)); }
+#else
+static inline void port_dmb_ish(void) { __asm__ volatile("" ::: "memory"); }
+static inline uint64_t port_cntpct(void) { return 1u; }
+static inline void port_cnt_now(uint64_t *t, uint64_t *f) { *t = 0u; *f = 0u; }
+#endif
 
 /* --- Core<->Port v3 immutable services bundle (port_state.c) --- */
 extern const FxPortServicesV3 fx_port_services;
@@ -275,6 +293,11 @@ static inline void fx_port_feature_menu_attached(const FxPortHal *hal, FxPortSta
 static inline uint32_t fx_port_setup_extra_rows(void) {
     return fx_port_hal()->menu.setup_row_id_wonder ? 2u : 1u;
 }
+#ifdef FX_PORT_SETUP_TEMPLATE_ROW_INDEX
+static inline const FxNativeRow *fx_port_setup_template_row(const FxPortState *s) {
+    return &s->rows[FX_PORT_SETUP_TEMPLATE_ROW_INDEX + fx_port_setup_extra_rows()];
+}
+#endif
 
 /* Helper macro defining immutable PTP identity strictly from platform_port_profile.h. */
 #define FX_PORT_DEFINE_PTP_IDENTITY(var_name, caps, app_sha, mod_sha, bld_sha) \
@@ -345,5 +368,24 @@ static inline uint32_t fx_port_setup_extra_rows(void) {
         (uint32_t)offsetof(FxPlatformOwner, native_ui) \
     }; \
     FX_PORT_DEFINE_CORE_METADATA(prefix, startup_magic, ptp_magic)
+
+static inline FxResult fx_port_init_worker_services(FxPortState *s, FxPortServices *services,
+                                                     uint32_t i, uint32_t gen, uint32_t caps,
+                                                     const FxPlatform *view, uint64_t bytes) {
+    FxIndexMemory mem = {0, fx_port_map_allocate, fx_port_map_release};
+    FxResult mod_r = fx_runtime_accounts_init(&services->accounting, i + 1u, gen, mem);
+    if (mod_r == FX_OK) services->accounting.state.shared = &fx_port_core_accounts(s)->state;
+    if (mod_r == FX_OK) mod_r = view ? fx_platform_init(&services->platform, view, i + 1u, gen, caps)
+                                    : fx_port_services_init(services, i + 1u, gen, caps);
+    if (mod_r == FX_OK) (void)fx_account_acquire(&services->accounting.allocation, bytes + sizeof(*services), 3u, 1u);
+    /* A filtered view omits the RTOS allocator bindings. Keep lease growth private to the host. */
+    if (mod_r == FX_OK && view && !services->platform.bindings.memory.allocate)
+        services->platform.bindings.memory = mem;
+    if (mod_r == FX_OK) services->platform.accounting = &services->accounting.state;
+    if (mod_r == FX_OK) services->platform.capacity = fx_port_core_capacity(s);
+    if (mod_r == FX_OK) fx_account_owner_bind(&services->platform);
+    if (mod_r == FX_OK) mod_r = fx_ui_dispatch_register(fx_port_core_ui_dispatch(s), &services->platform);
+    return mod_r;
+}
 
 #endif

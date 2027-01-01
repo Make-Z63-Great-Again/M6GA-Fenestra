@@ -20,6 +20,10 @@ typedef struct {
     RwprFieldState field;  /* who owns the value in the encoder grade field */
 } RwprWriterState;
 
+/* Read only. The native menu must not publish a linked setting if the
+ * encoder field already belongs to somebody else. */
+RwprFieldState rwpr_writer_field_state(void);
+
 /* The four capabilities for the lease layer. Callers are serialized (service
  * layer). All can be called again at any time.
  *
@@ -42,6 +46,10 @@ RwprWriterState rwpr_writer_state(void);
  * together (remaining time, start check, longest time): the rate that matches what
  * is being recorded, or what the next recording will use. Any task, never waits. */
 uint64_t rwpr_current_rate(uint64_t stock);
+
+/* Estimate byte/s from the idle selection or the confirmed recording.
+ * The standby caller must preserve the stock zero-duration threshold. */
+uint64_t rwpr_display_rate(uint64_t stock);
 
 /* ---- entered from patched stock code ---- */
 void rwpr_on_encoder_start(RwRegs *regs);

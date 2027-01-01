@@ -15,26 +15,33 @@ static __attribute__((used)) uintptr_t refresh_target(FxNativePage *page, unsign
                              X(10) X(11) X(12) X(13) X(14) X(15) X(16) X(17) X(18) X(19)
 _Static_assert(REFRESH_SLOTS == 20, "provide one refresh entry per projection slot");
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
-/* Keep the stock integer arguments and incoming stack intact across lookup. */
-static __attribute__((naked, used)) void refresh_dispatch(void) {
-    __asm__("stp x0, x1, [sp, #-80]!\n"
-            "stp x2, x3, [sp, #16]\n"
-            "stp x4, x5, [sp, #32]\n"
-            "stp x6, x7, [sp, #48]\n"
-            "stp x8, x30, [sp, #64]\n"
-            "mov w1, w16\n"
-            "bl refresh_target\n"
-            "mov x17, x0\n"
-            "ldp x8, x30, [sp, #64]\n"
-            "ldp x6, x7, [sp, #48]\n"
-            "ldp x4, x5, [sp, #32]\n"
-            "ldp x2, x3, [sp, #16]\n"
-            "ldp x0, x1, [sp], #80\n"
-            "cbz x17, 1f\n"
-            "br x17\n"
-            "1: mov x0, xzr\n"
-            "ret");
+/* The caller can supply register and stack arguments even on a borrowed
+ * page. Keep the frame record immediately below the incoming stack, and
+ * describe the argument spill area once for both sides of the lookup. */
+#define REFRESH_ARGS(pair, single) \
+    pair " x0, x1, [sp]\n"       \
+    pair " x2, x3, [sp, #16]\n"  \
+    pair " x4, x5, [sp, #32]\n"  \
+    pair " x6, x7, [sp, #48]\n"  \
+    single " x8, [sp, #64]\n"
+static __attribute__((naked, used)) uint64_t refresh_dispatch(FxNativePage *page) {
+    __asm__(
+        "sub sp, sp, #96\n"
+        "stp x29, x30, [sp, #80]\n"
+        "add x29, sp, #80\n"
+        REFRESH_ARGS("stp", "str")
+        "mov w1, w16\n"
+        "bl refresh_target\n"
+        "mov x16, x0\n"
+        REFRESH_ARGS("ldp", "ldr")
+        "ldp x29, x30, [sp, #80]\n"
+        "add sp, sp, #96\n"
+        "cbz x16, 1f\n"
+        "br x16\n"
+        "1: mov x0, xzr\n"
+        "ret");
 }
+#undef REFRESH_ARGS
 #define REFRESH_ENTRY(n) \
     static __attribute__((naked)) uint64_t refresh_##n(FxNativePage *page) { \
         __asm__("mov w16, #" #n "\nb refresh_dispatch"); \

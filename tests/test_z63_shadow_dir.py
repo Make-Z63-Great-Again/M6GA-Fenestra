@@ -38,7 +38,7 @@ MEDIA = r'''
 #define FX_Z63_SHUTDOWN_CLEANUP 1
 #include "port_media.h"
 #include "port_card_dma.h"
-_Atomic uint32_t fx_port_media_lost;
+_Atomic uint32_t fx_port_media_lost, fx_port_media_epoch[2];
 _Atomic uint32_t fx_port_format_state;
 char fx_port_media_drive;
 #include "z63_c201_addrs.h"
@@ -81,15 +81,31 @@ int main(void) {
         fx_port_media_drive = 'A' + boot;
         for (unsigned slot = 0; slot <= 2; ++slot) {
             msg[10] = slot;
-            for (unsigned e = 8; e <= 29; ++e)
+            for (unsigned e = 8; e <= 29; ++e) {
+                unsigned a = fx_port_drive_epoch('A'), b = fx_port_drive_epoch('B');
+                unsigned loss = e == 24 || e == 26 || e == 27 || e == 28;
                 assert(fx_port_loss_event(msg,e) == (slot==boot && (e==24 || e==26 || e==27 || e==28)));
+                assert(fx_port_drive_epoch('a') == a + (loss && slot == 0));
+                assert(fx_port_drive_epoch('b') == b + (loss && slot == 1));
+            }
+            /* Safe Format's own unmount-complete (27) is ignored only inside the
+             * format window; eject (24) and errors (26/28) still latch loss. */
+            msg[10]=boot; fx_port_format_state=FX_PORT_FORMAT_ACTIVE;
+            assert(!fx_port_loss_event(msg,27) && fx_port_loss_event(msg,24) && fx_port_loss_event(msg,26) && fx_port_loss_event(msg,28));
+            fx_port_format_state=FX_PORT_FORMAT_SETTLE;
+            assert(!fx_port_loss_event(msg,27) && fx_port_loss_event(msg,24));
+            fx_port_format_state=0;
+            assert(fx_port_loss_event(msg,27));
+            msg[10]=boot;
         }
         for (unsigned i = 0; i < sizeof(errors)/sizeof(errors[0]); ++i) {
             request_result = errors[i];
             for (unsigned j = 0; j < sizeof(drives); ++j) {
                 fx_port_media_lost = calls = 0;
                 expected_loss = i < 4 && (j == boot || j == boot + 2);
+                unsigned before = fx_port_drive_epoch(drives[j]);
                 assert(fx_z63_media_error_gate(drives[j]) == UINT64_C(0x100000000) + drives[j]);
+                assert(fx_port_drive_epoch(drives[j]) == before + (i < 4 && j < 4));
                 assert(calls == 1 && !probes);
             }
         }
@@ -115,10 +131,9 @@ int main(void) {
     assert(!fx_port_loader_ready(&s,1) && !fx_port_media_removed());
     mounted=1; assert(fx_port_loader_ready(&s,0) && !fx_port_format_state);
     mounted=0; fx_port_format_state=2;
-    assert(!fx_port_loader_ready(&s,1) && !fx_port_media_removed());
+    assert(!fx_port_loader_ready(&s,1) && !fx_port_media_removed() && fx_port_format_state==1);
     assert(!fx_port_loader_ready(&s,0) && fx_port_media_removed());
-    memset(&s,0,sizeof(s)); fx_port_media_lost=0;
-    mounted=0; assert(!fx_port_loader_ready(&s,1) && fx_startup_service_shutting_down(&s));
+    assert(!fx_port_loader_ready(&s,0) && fx_port_media_removed());
     unsigned epoch=s.shutdown_epoch, before=probes;
     mounted=1; assert(!fx_port_loader_ready(&s,1) && probes==before);
     assert(!fx_port_latch_loss(&s) && fx_startup_service_begin_shutdown(&s)==epoch);

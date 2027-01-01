@@ -20,7 +20,7 @@ typedef union {
 
 typedef struct {
     _Atomic uint32_t phase, token, owner, generation, bound;
-    _Atomic uint32_t tier;
+    _Atomic uint64_t choice;
     _Atomic uint64_t lease;
     _Atomic uint32_t last_type, last_dims, last_index, last_bytes;
     _Atomic uint32_t last_result, capped, source_index;

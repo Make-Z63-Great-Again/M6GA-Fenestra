@@ -2,6 +2,7 @@
  * for Nikon Z6III C2.01.
  * Ported from origin/dev-all-features-20261224 (sdk_services/z63_tone.c). */
 #include "services.h"
+#include "color_observe.h"
 #include "video_color_addrs.h"
 #include "port_video_color.h"
 #include "fenestra_memory.h"
@@ -82,6 +83,13 @@ FxResult fx_z63_tone_state(uint32_t key, uint32_t *value, uint32_t *generation)
     uint32_t observed = 0u;
     if (vc_native_get(key, &observed) != 1u)
         return FX_IO;
+    /* The display hook can stop firing once native View Assist is off.
+     * Keep the report current using the verified native setting as well. */
+    if (key == FX_Z63_TONE_KEY_VIEW_ASSIST) {
+        CO_SET(CO_VA_NATIVE, 512u | (observed & 255u));
+        if (observed != 1u)
+            CO_SET(CO_VA_HASH, 0u);
+    }
     *value = observed;
     if (generation)
         *generation = tone_gen_get((uint32_t)index);

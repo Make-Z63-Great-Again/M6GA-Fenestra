@@ -88,7 +88,7 @@ static bool image_as_expected(void) {
 
 /* ---- encoder grade field ---- */
 
-static RwprFieldState field_state(void) {
+RwprFieldState rwpr_writer_field_state(void) {
     if (!RWPR_WRITER_FACTS_VERIFIED) return RWPR_FIELD_STOCK;
     if (!fw_view(RWPR_ENCODER_GRADE_FIELD, sizeof(uint32_t))) return RWPR_FIELD_FOREIGN;
     uint32_t now = rw_read32(RWPR_ENCODER_GRADE_FIELD);
@@ -145,7 +145,7 @@ FxResult rwpr_writer_precheck(void) {
         return FX_CAPABILITY;
     if (!image_as_expected() || !fw_writable(RWPR_ENCODER_GRADE_FIELD, sizeof(uint32_t)) ||
         !fw_view(RWPR_DISPATCH_GRADE, 1u) ||
-        !fw_view(RWPR_ENCODER_GRADE_COPY, sizeof(uint32_t)) || field_state() == RWPR_FIELD_FOREIGN)
+        !fw_view(RWPR_ENCODER_GRADE_COPY, sizeof(uint32_t)) || rwpr_writer_field_state() == RWPR_FIELD_FOREIGN)
         return FX_INTEGRITY;
     return atomic_load(&failed) ? FX_STATE : FX_OK;
 }
@@ -174,7 +174,7 @@ FxResult rwpr_writer_disable(void) {
     put_field_back();
     if (atomic_load(&field_value)) return FX_BUSY;
     atomic_store(&failed, 0u);
-    return field_state() == RWPR_FIELD_STOCK ? FX_OK : FX_INTEGRITY;
+    return rwpr_writer_field_state() == RWPR_FIELD_STOCK ? FX_OK : FX_INTEGRITY;
 }
 
 RwprWriterState rwpr_writer_state(void) {
@@ -187,7 +187,7 @@ RwprWriterState rwpr_writer_state(void) {
         publish(&selection, &selected);
     }
     return (RwprWriterState){.ready = ready, .active = ready && selected.grade != RWPR_HQ,
-                             .grade = selected.grade, .field = field_state()};
+                             .grade = selected.grade, .field = rwpr_writer_field_state()};
 }
 
 /* ---- stock paths ---- */
@@ -263,4 +263,40 @@ uint64_t rwpr_current_rate(uint64_t stock) {
         snapshot(&selection, &choice);
     }
     return choice.grade == RWPR_HQ ? stock : rwpr_scale_rate(stock, choice.row.rate_weight, choice.hq_weight);
+}
+
+static inline uint32_t choice_word(const _Atomic uint32_t *words, size_t offset) {
+    return atomic_load_explicit(&words[offset / sizeof(uint32_t)], memory_order_relaxed);
+}
+
+/* This runs on the camera's capacity/preview path, up to four times for
+ * one refresh. Only consume the policy already checked by enable, the
+ * service tick and encoder start. No probing encoder pages or hashing MOV
+ * templates here. Read just the published rate fields and reject a race. */
+uint64_t rwpr_display_rate(uint64_t stock) {
+    if (!stock || !RWPR_WRITER_FACTS_VERIFIED || atomic_load_explicit(&failed, memory_order_acquire))
+        return stock;
+    const FxZ63RecordingSnapshot take = fx_z63_recording_snapshot();
+    const bool live = take.phase == FX_Z63_RECORDING_ACTIVE || take.phase == FX_Z63_RECORDING_FINISHING;
+    const ChoiceCell *cell = live ? &recording : &selection;
+    const uint32_t serial = atomic_load_explicit(&cell->serial, memory_order_acquire);
+    if (!serial) return stock;
+    const _Atomic uint32_t *words = cell->slot[serial % RW_PUBLISH_SLOTS];
+    const uint32_t grade = choice_word(words, offsetof(RwprChoice, grade));
+    if (!grade || grade >= RWPR_GRADES) return stock;
+    const uint32_t weight = choice_word(words, offsetof(RwprChoice, row.rate_weight));
+    const uint32_t hq = choice_word(words, offsetof(RwprChoice, hq_weight));
+    if (live) {
+        const uint32_t start = choice_word(words, offsetof(RwprChoice, start));
+        if (!start || choice_word(words, offsetof(RwprChoice, session)) != take.session ||
+            atomic_load_explicit(&verdict[start % VERDICT_SLOTS], memory_order_acquire) == tag(start, VERDICT_LOST))
+            return stock;
+    }
+    atomic_thread_fence(memory_order_acquire);
+    if (serial != atomic_load_explicit(&cell->serial, memory_order_relaxed) ||
+        !fx_z63_app_ready() || !fx_z63_service_master_allowed()) return stock;
+    const FxZ63RecordingSnapshot now = fx_z63_recording_snapshot();
+    if (now.session != take.session || now.phase != take.phase ||
+        atomic_load_explicit(&failed, memory_order_acquire)) return stock;
+    return rwpr_scale_rate(stock, weight, hq);
 }

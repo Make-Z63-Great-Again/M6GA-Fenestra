@@ -54,6 +54,11 @@ typedef struct FxPortFeatureHooks {
     int (*skip_font_fallback)(FxPortState *s, const void *request);
     FxResult (*install_switches)(FxPortState *s, const uint8_t *rows, uint32_t count, uint64_t *launch);
     void (*on_shutdown_begin)(FxPortState *s, uint32_t epoch);
+    /* A static directory can restrict individual workers before any resource is opened. */
+    const FxPlatform *(*worker_platform)(FxPortState *s, uint32_t index, uint64_t caps);
+    /* A nonzero result requests an interruptible one-tick wait. The
+     * native wait object is Loader-owned and survives session reload. */
+    uint32_t (*worker_poll)(uint32_t owner, uint32_t generation, void *wait);
 } FxPortFeatureHooks;
 
 /* Grouped immutable display/UI HAL bundle (v3-ready). */

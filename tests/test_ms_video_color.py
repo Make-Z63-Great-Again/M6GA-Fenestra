@@ -67,10 +67,21 @@ extern const FxZ63ModuleService fx_z63_log_curve_query_service, fx_z63_video_pho
 /* --- Test stubs for firmware.h & services.h --- */
 static int g_master_on = 1;
 static int g_ready = 1, g_color_gate = 1;
-static uint8_t g_va_index;
+static uint8_t g_va_index, g_va_cache;
+static int g_va_mapped = 1;
 static uint32_t g_va_variant;
 static uint64_t g_index_slot;
+static uint32_t rebuilds, rebuilt_id;
+static uint64_t refresh_slot = Z63_VC_HUD_REFRESH_FN;
+static uint32_t refresh_first = Z63_VC_HUD_REFRESH_FIRST, refresh_tail = Z63_VC_HUD_REFRESH_TAIL;
+void fx_test_hud_rebuild(void) {
+    ++rebuilds;
+    fx_z63_log_hud_poll(); /* nested poll cannot issue a second rebuild */
+    rebuilt_id = fx_log_hud_fill();
+}
 static uint32_t g_stock_id;
+static unsigned g_disp_menu_changes;
+void fx_z63_log_display_menu_changed(void) { ++g_disp_menu_changes; }
 void fx_log_stock_index(const uint32_t *id, VcLogIndex *out) {
     (void)out;
     g_stock_id = *id;
@@ -81,16 +92,33 @@ int fx_z63_gate_get_feature(struct FxZ63FeatureState *fs, uint32_t id) {
     return fs && id == 14u && g_color_gate;
 }
 static int g_live;
+static uint8_t screen, movie;
+#include "desqueeze_addrs.h"
+static uint32_t pipe_state, lv_mode, movie_ready, pipe_class;
 static uint32_t g_veneer[6] = {0xa9bf47f0u, 0x58000070u, 0xd61f0200u, 0xd503201fu, 0, 0};
 static uint32_t g_route_word = 0x14000000u; /* synthetic B = FW_ROUTE_READY */
 static uint64_t g_fail_site = 0u;
 
 int fx_z63_port_master_on(void) { return g_master_on; }
-uint64_t fx_test_ticks(void) { return 24000000u; }
+static uint64_t now_ticks = 24000000u;
+uint64_t fx_test_ticks(void) { return now_ticks; }
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     (void)bytes;
     static const uint32_t k_ready = 0x14000000u;
+    if (at == Z63_DS_SHOOTING_SCREEN) return &screen;
+    if (at == Z63_DS_PIPE_STATE) return (const uint8_t *)&pipe_state;
+    if (at == Z63_DESQ_LV_MODE) return (const uint8_t *)&lv_mode;
+    if (at == Z63_DESQ_MOVIE_READY) return (const uint8_t *)&movie_ready;
+    if (at == Z63_DESQ_PIPE_CLASS) return (const uint8_t *)&pipe_class;
+    if (at == Z63_GRID_MODE_ADDR) return &movie;
+    if (at == Z63_VC_VA_CACHE_BYTE) {
+        assert(bytes == 1u);
+        return g_va_mapped ? &g_va_cache : NULL;
+    }
     if (at == Z63_VC_VA_INDEX_BYTE) return &g_va_index;
+    if (at == Z63_VC_HUD_REFRESH_SLOT) return (const volatile uint8_t *)&refresh_slot;
+    if (at == Z63_VC_HUD_REFRESH_FN) return (const volatile uint8_t *)&refresh_first;
+    if (at == Z63_VC_HUD_REFRESH_LAST) return (const volatile uint8_t *)&refresh_tail;
     if (at == Z63_VC_HUD_INDEX_SLOT) return (const volatile uint8_t *)&g_index_slot;
     if (at == Z63_VC_VA_VARIANT_WORD) return (const volatile uint8_t *)&g_va_variant;
     if (g_fail_site && at == g_fail_site)
@@ -141,10 +169,18 @@ uint32_t fx_z63_vc_native_get(uint32_t key, uint32_t *value) {
     }
     return 0u;
 }
+static unsigned g_sync_copy, g_sync_type;
 uint32_t fx_z63_vc_native_set(uint32_t key, uint32_t value) {
     if (g_force_set_mismatch) return 1u; /* pretend write ok without updating */
     for (int i = 0; i < 8; ++i) {
-        if (g_kv_keys[i] == key) { g_kv_vals[i] = value; return 1u; }
+        if (g_kv_keys[i] == key) {
+            g_kv_vals[i] = value;
+            if (g_sync_copy && i == 2u && value == 2u) {
+                const uint16_t *row = vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u);
+                g_sync_type = row ? vc_i_live_log_type() : 0u;
+            }
+            return 1u;
+        }
     }
     return 0u;
 }
@@ -313,8 +349,9 @@ static void test_log_display(void) {
     assert(fx_z63_video_log_display_service.call(&own, FX_Z63_VIDEO_LOG_DISPLAY_CONFIG, &q, &a) == FX_OK);
 
     memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    unsigned ch_before = g_disp_menu_changes;
     assert(fx_z63_video_log_display_service.call(&own, FX_Z63_VIDEO_LOG_DISPLAY_COMMIT, &q, &a) == FX_OK);
-    assert(a.value[0] == 2u);
+    assert(a.value[0] == 2u && g_disp_menu_changes == ch_before + 1u);
 
     assert(fx_z63_log_display_label("N-Log", 2u, 70u) == 0x1234u);
     assert(strcmp(g_last_disp_label, "S-Log3") == 0 && g_last_disp_slot == 2u && g_last_disp_group == 70u);
@@ -342,6 +379,30 @@ static void test_log_display(void) {
         curve.type = type;
         vc_i_live_log_publish(&curve);
         uint32_t fill = type == 1u ? 0x7015u : 0x7017u;
+        const uint32_t before = rebuilds;
+        fx_z63_log_hud_poll();
+        now_ticks += 7000000u;
+        fx_z63_log_hud_poll();
+        screen = 1u; pipe_state = 2u; movie = 0u;
+        g_index_slot = Z63_VC_HUD_INDEX_READY;
+        fx_z63_log_hud_poll();
+        movie = 1u; refresh_slot = 0;
+        fx_z63_log_hud_poll();
+        refresh_slot = Z63_VC_HUD_REFRESH_FN;
+        fx_z63_recording_begin();
+        fx_z63_log_hud_poll();
+        fx_z63_recording_stopped();
+        assert(rebuilds == before);
+        fx_z63_log_hud_poll();
+        assert(rebuilds == before + 1 && rebuilt_id == fill);
+        fx_z63_log_hud_poll();
+        assert(rebuilds == before + 1);
+        now_ticks += 48000000u;
+        fx_z63_log_hud_poll();
+        now_ticks += 48000000u;
+        fx_z63_log_hud_poll();
+        assert(rebuilds == before + 2 && rebuilt_id == fill);
+        screen = movie = pipe_state = 0;
         for (uint32_t i = 0; i < 2; ++i) {
             g_kv_vals[3] = i;
             assert(fx_log_fill() == fill);
@@ -359,8 +420,44 @@ static void test_log_display(void) {
             g_index_slot = Z63_VC_HUD_INDEX_READY;
             fx_log_value(obj, 0xe700, &val);
             assert(val.data == idx.data && val.bytes == idx.bytes);
+            /* Native ID cached before the asynchronous display commit, or
+             * a custom ID retained across a switch between two Log curves. */
+            const uint32_t cached[] = {0xa7cu+i, (type == 1u ? 0x7017u : 0x7015u)+i};
+            for (unsigned k = 0; k < 2; ++k) {
+                VcLogIndex redraw = {0};
+                fx_log_index(&cached[k], &redraw);
+                assert(redraw.data == idx.data && redraw.bytes == idx.bytes);
+                for (unsigned j = 0; j < 3; ++j) {
+                    obj[37+3*j] = 1u;
+                    obj[38+3*j] = cached[k];
+                    VcLogValue refreshed = {0};
+                    fx_log_value(obj, 0xe700u+j, &refreshed);
+                    assert(refreshed.data == idx.data && refreshed.bytes == idx.bytes);
+                }
+            }
+            g_kv_vals[6] = 0u;
+            VcLogIndex still = {0};
+            fx_log_index(&cached[0], &still);
+            assert(!still.data && g_stock_id == cached[0]);
+            fx_log_index(&cached[1], &still);
+            assert(!still.data && g_stock_id == cached[0]);
+            VcLogValue fallback = {idx.data, idx.bytes};
+            obj[38] = cached[0];
+            fx_log_value(obj, 0xe700, &fallback);
+            assert(fallback.data == idx.data && fallback.bytes == idx.bytes);
+            obj[38] = cached[1];
+            fx_log_value(obj, 0xe700, &fallback);
+            assert(!fallback.data && !fallback.bytes && g_stock_id == cached[0]);
+            g_kv_vals[6] = 1u;
+            uint32_t hlg = 0xa7au+i;
+            fx_log_index(&hlg, &still);
+            assert(!still.data && g_stock_id == hlg);
         }
-        g_kv_vals[6] = 0u; assert(!fx_log_fill()); g_kv_vals[6] = 1u;
+        g_kv_vals[6] = 0u; assert(!fx_log_fill());
+        screen = movie = 1; pipe_state = 2;
+        assert(fx_log_fill() == 0x7013u + 2u * fx_z63_log_pipeline_active_type());
+        movie = 0; g_kv_vals[6] = 1u; assert(!fx_log_fill());
+        screen = pipe_state = 0;
         g_color_gate = 0; assert(!fx_log_fill()); g_color_gate = 1;
         g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_PRORES; assert(!fx_log_fill());
         g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_H265_10;
@@ -458,9 +555,12 @@ static void test_video_color(void) {
     g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_H265_10;
     assert(fx_z63_log_curve_detect(0) == 0 && g_kv_vals[2] == 0u);
 
+    assert(g_va_cache == 0u);
     /* Commit succeeds: arms 3 BL slots in S-Log3 cave, sets tone=2, publishes VA & pipeline */
     assert(fx_z63_video_color_service.call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_OK);
     assert(a.value[0] == 2u && a.value[1] == FX_Z63_LOG_CURVE_SLOG3);
+    assert(g_va_cache == 0xffu);
+    g_va_cache = g_va_index;
     assert(fx_z63_log_curve_detect(0) == (int)FX_Z63_LOG_CURVE_SLOG3);
     assert(g_kv_vals[2] == FX_Z63_VIDEO_COLOR_TONE_LOG);
     assert(fx_z63_video_color_pure_log_type() == FX_Z63_LOG_CURVE_SLOG3);
@@ -480,6 +580,24 @@ static void test_video_color(void) {
     assert(rec[0] == 1u && rec[1] == 1u && rec[2] == 0x5au);
     assert(*(const uintptr_t *)fx_z63_view_assist_table(1u) == (uintptr_t)(rec + 0x18));
     assert(*(const uintptr_t *)fx_z63_view_assist_table(2u) == (uintptr_t)(rec + 0x98));
+    /* A disabled plugin LUT must also disable the native display transform.
+     * Exercise the same verified video.tone operation used by the plugin. */
+    for (unsigned enabled = 0; enabled <= 1u; ++enabled) {
+        FxServiceRequest change = {0};
+        FxServiceReply observed = {0};
+        uint32_t kv[2] = {FX_Z63_TONE_KEY_VIEW_ASSIST, enabled};
+        change.bytes = sizeof(kv);
+        memcpy(change.data, kv, sizeof(kv));
+        assert(fx_z63_video_tone_service.call(&own, FX_Z63_VIDEO_TONE_SET,
+                                              &change, &observed) == FX_OK);
+        FxZ63VideoToneState state;
+        assert(observed.bytes == sizeof(state));
+        memcpy(&state, observed.data, sizeof(state));
+        assert(state.value == enabled && g_kv_vals[3] == enabled);
+        for (unsigned table = 0; table < 3; ++table)
+            assert(!!fx_z63_view_assist_table(table) == enabled);
+        assert(fx_z63_video_color_pure_log_type() == FX_Z63_LOG_CURVE_SLOG3);
+    }
     g_va_index = 2u;
     assert(!fx_z63_view_assist_table(0u));
     g_va_index = 0u;
@@ -554,6 +672,45 @@ static void test_video_color(void) {
     assert(fx_z63_log_pipeline_active_type() == 0u);
     assert(fx_z63_view_assist_table(0u) == 0u);
 
+    assert(g_va_cache == 0xffu);
+    g_va_cache = g_va_index;
+    vc_i_va_clear_active();
+    assert(g_va_cache == g_va_index);
+
+    /* Same native selection, different record. Do not touch a stills or invalid display. */
+    uint8_t sample[FX_Z63_VIDEO_COLOR_VA_BYTES] = {1u, 1u};
+    g_kv_vals[6] = 0u;
+    vc_i_va_publish_staged(FX_Z63_VIDEO_COLOR_FILE_H265_10, sample);
+    vc_i_va_clear_active();
+    g_kv_vals[6] = 1u;
+    movie = 1; lv_mode = Z63_DESQ_LV_MODE_REC; g_kv_vals[6] = 0;
+    vc_i_va_publish_staged(FX_Z63_VIDEO_COLOR_FILE_H265_10, sample);
+    assert(g_va_cache == 0xffu);
+    vc_i_va_clear_active(); g_va_cache = g_va_index;
+    movie = lv_mode = 0; g_kv_vals[6] = 1;
+    g_va_variant = 2u;
+    vc_i_va_publish_staged(FX_Z63_VIDEO_COLOR_FILE_H265_10, sample);
+    g_va_variant = 0u;
+    g_va_mapped = 0;
+    vc_i_va_clear_active();
+    g_va_mapped = 1;
+    g_kv_vals[3] = 0u;
+    vc_i_va_publish_staged(FX_Z63_VIDEO_COLOR_FILE_H265_10, sample);
+    g_kv_vals[3] = 1u;
+    g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_PRORES;
+    vc_i_va_clear_active();
+    g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_H265_10;
+    assert(g_va_cache == g_va_index);
+    vc_i_va_publish_staged(FX_Z63_VIDEO_COLOR_FILE_H265_10, sample);
+    assert(g_va_cache == 0xffu);
+    g_va_cache = g_va_index;
+    sample[2] = 42u;
+    vc_i_va_publish_staged(FX_Z63_VIDEO_COLOR_FILE_H265_10, sample);
+    assert(g_va_cache == 0xffu);
+    g_va_cache = g_va_index;
+    vc_i_va_clear_active();
+    assert(g_va_cache == 0xffu);
+
     /* Route check detects the missing View Assist matrix hook. */
     g_fail_site = Z63_VC_VA_MATRIX_SITE;
     g_route_word = Z63_VC_VA_MATRIX_STOCK;
@@ -573,7 +730,18 @@ static void test_video_color(void) {
     assert(g_captured_vn_cbs.is_master_on(NULL) == 1);
     assert(g_captured_vn_cbs.logs_mask(NULL) == 0);
     g_color_gate = 1;
+    /* videocol stopped (ui_seq == 0): must hide custom Log rows to avoid ghost choices */
+    assert(g_captured_vn_cbs.logs_mask(NULL) == 0);
+    FxZ63VideoColorView pub = {.flags = FX_Z63_VIDEO_COLOR_VIEW_ACTIVE, .log_type = 0u};
+    q.bytes = sizeof(pub); memcpy(q.data, &pub, sizeof(pub));
+    assert(fx_z63_video_color_service.call(&own, FX_Z63_VIDEO_COLOR_UI_VIEW, &q, &a) == FX_OK);
     assert(g_captured_vn_cbs.logs_mask(NULL) == 0x6);
+    {
+        unsigned ch0 = g_disp_menu_changes;
+        q.bytes = 0u;
+        assert(fx_z63_video_log_display_service.call(&own, FX_Z63_VIDEO_LOG_DISPLAY_CLEAR, &q, &a) == FX_OK);
+        assert(g_disp_menu_changes == ch0 + 1u);
+    }
     g_master_on = 0;
     assert(g_captured_vn_cbs.is_master_on(NULL) == 0);
     g_master_on = 1;
@@ -592,7 +760,11 @@ static void test_copy_hooks(void) {
     curve.curve[228] = 0x8000u;
     q.bytes = sizeof(curve); memcpy(q.data, &curve, sizeof(curve));
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_STAGE_CURVE, &q, &a) == FX_ARGUMENT);
-    for (unsigned i = 0; i < 229u; ++i) curve.curve[i] = (uint16_t)(i * 127u);
+    memcpy(curve.curve, fx_z63_log_curve_base(curve.type), sizeof(curve.curve));
+    curve.curve[14] ^= 1u;
+    memcpy(q.data, &curve, sizeof(curve));
+    assert(color->call(&own, FX_Z63_VIDEO_COLOR_STAGE_CURVE, &q, &a) == FX_ARGUMENT);
+    curve.curve[14] ^= 1u;
     memcpy(q.data, &curve, sizeof(curve));
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_STAGE_CURVE, &q, &a) == FX_OK);
     FxZ63VideoColorCommit cm = {3u, 2u, 2u, 0u, 1u, 0u};
@@ -610,8 +782,15 @@ static void test_copy_hooks(void) {
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_CAPABILITY);
     g_fail_site = 0u;
     g_route_word = 0x14000000u;
+    g_sync_copy = 1u;
+    g_force_set_mismatch = 1;
+    assert(color->call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_INTEGRITY);
+    assert(!vc_i_live_log_type() && !fx_z63_log_pipeline_active_type());
+    g_force_set_mismatch = 0;
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_OK);
 
+    assert(g_sync_type == cm.log_type);
+    g_sync_copy = 0u;
     const int16_t stock_m1[9] = {512, 0, 0, 0, 512, 0, 0, 0, 512};
     int16_t m1_expected[9];
     int16_t m1_out[18] = {0};
@@ -622,7 +801,23 @@ static void test_copy_hooks(void) {
     m1_cfg[0xb8u / sizeof(uint32_t)] = 1u;
     memcpy(m1_expected, stock_m1, sizeof(stock_m1));
     fx_z63_log_m1_transform_3x3(m1_expected, FX_Z63_LOG_CURVE_LOG3G10);
-    assert(memcmp(m1_expected, stock_m1, sizeof(stock_m1)) != 0);
+    const int16_t red[9] = {437,41,34,15,414,83,26,107,379};
+    const int16_t sony[9] = {532,-49,29,25,406,81,15,21,476};
+    assert(memcmp(m1_expected, red, sizeof(red)) == 0);
+    int16_t check[9];
+    memcpy(check, stock_m1, sizeof(check));
+    fx_z63_log_m1_transform_3x3(check, FX_Z63_LOG_CURVE_NLOG);
+    assert(!memcmp(check, stock_m1, sizeof(check)));
+    fx_z63_log_m1_transform_3x3(check, FX_Z63_LOG_CURVE_SLOG3);
+    assert(!memcmp(check, sony, sizeof(check)));
+    vc_i_live_log_publish(&curve);
+    memcpy(m1_out + 9, stock_m1, sizeof(stock_m1));
+    fx_z63_log_m1_post(m1_ctx);
+    assert(!memcmp(m1_out + 9, stock_m1, sizeof(stock_m1)));
+    assert(vc_i_log_copy_row(Z63_VC_LOG_NLG_ROW1, 458u, 1u));
+    assert(vc_i_rgb_pending(cm.log_type));
+    assert(vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    assert(!vc_i_rgb_pending(cm.log_type));
     memcpy(m1_out + 9, stock_m1, sizeof(stock_m1));
     fx_z63_log_m1_post(m1_ctx);
     assert(memcmp(m1_out + 9, m1_expected, sizeof(m1_expected)) == 0);
@@ -658,6 +853,63 @@ static void test_copy_hooks(void) {
     assert(nctg[0xb0u / sizeof(uint32_t)] == 2u);
     assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
     assert(!vc_i_log_copy_row(Z63_VC_LOG_NLG_ROW1, 458u, 1u));
+    fx_z63_recording_begin();
+    assert(vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    assert(vc_i_log_copy_row(Z63_VC_LOG_NLG_ROW1, 458u, 1u));
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 456u, 0u));
+    g_kv_vals[2] = 0;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    g_kv_vals[2] = FX_Z63_VIDEO_COLOR_TONE_LOG;
+    fx_z63_recording_stopped();
+    /* Rebuild occurs before the viewfinder and recorder are marked active. */
+    movie = 1;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    /* A just-armed movie curve is available even before its first live frame. */
+    vc_i_live_log_publish(&curve);
+    assert(vc_i_row_decision() == 5u);
+    assert(vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    assert(vc_i_log_copy_row(Z63_VC_LOG_NLG_ROW1, 458u, 1u));
+    movie = 0;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    movie = 1;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    /* H22.5 saw a valid movie frame, then lost both live flags before PREPARE. */
+    screen = 1; pipe_state = 2;
+    assert(vc_i_log_format_active(3u));
+    screen = 0; pipe_state = 0; now_ticks += 12000000u;
+    assert(!fx_z63_recording_session());
+    assert(vc_i_row_decision() == 4u);
+    assert(vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    assert(vc_i_log_copy_row(Z63_VC_LOG_NLG_ROW1, 458u, 1u));
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 456u, 0u));
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 1u));
+    g_kv_vals[0] = 4u;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    g_kv_vals[0] = 3u; g_kv_vals[2] = 1u;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    g_kv_vals[2] = 2u;
+    fx_z63_recording_begin();
+    memcpy(m1_out + 9, stock_m1, sizeof(stock_m1));
+    fx_z63_log_m1_post(m1_ctx);
+    assert(!memcmp(m1_out + 9, red, sizeof(red)));
+    memcpy(m1_out + 9, stock_m1, sizeof(stock_m1));
+    fx_z63_recording_stopped();
+    now_ticks += 48000001u;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    lv_mode = Z63_DESQ_LV_MODE_REC;
+    assert(vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    assert(vc_i_log_copy_row(Z63_VC_LOG_NLG_ROW1, 458u, 1u));
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLG_ROW1, 458u, 0u));
+    movie = 0;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    movie = 1; lv_mode = 0; pipe_state = 2; pipe_class = 6; movie_ready = 1;
+    assert(vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    pipe_class = 12;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    pipe_class = 6; g_kv_vals[2] = 0;
+    assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
+    g_kv_vals[2] = FX_Z63_VIDEO_COLOR_TONE_LOG;
+    movie = pipe_state = movie_ready = pipe_class = 0;
     g_kv_vals[6] = 2u;
     assert(!vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u));
     g_kv_vals[6] = 1u;
@@ -688,10 +940,21 @@ static void test_copy_hooks(void) {
     fx_z63_log_m1_post(m1_ctx);
     assert(memcmp(m1_out + 9, stock_m1, sizeof(stock_m1)) == 0);
 
-    /* The shipped plugin sends N-Log VA with an S-Log3 carrier for a burn LUT. */
+    /* Neither legacy burn routes nor a relabelled carrier can affect recording. */
+    for (unsigned route = 2; route <= 3; ++route) {
+        FxZ63VideoColorView view = {.lut_route = route};
+        q.bytes = sizeof(view); memcpy(q.data, &view, sizeof(view));
+        assert(color->call(&own, FX_Z63_VIDEO_COLOR_UI_VIEW, &q, &a) == FX_ARGUMENT);
+        assert(!fx_z63_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_ROUTE, route));
+    }
     curve.type = 1u;
     curve.name_kind = FX_Z63_VIDEO_COLOR_NAME_LUT;
+    memcpy(curve.curve, fx_z63_log_curve_base(curve.type), sizeof(curve.curve));
     memcpy(curve.name, "3D LUT", 7u);
+    q.bytes = sizeof(curve); memcpy(q.data, &curve, sizeof(curve));
+    assert(color->call(&own, FX_Z63_VIDEO_COLOR_STAGE_CURVE, &q, &a) == FX_ARGUMENT);
+    curve.name_kind = FX_Z63_VIDEO_COLOR_NAME_STOCK;
+    memset(curve.name, 0, sizeof(curve.name));
     q.bytes = sizeof(curve); memcpy(q.data, &curve, sizeof(curve));
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_STAGE_CURVE, &q, &a) == FX_OK);
     FxZ63VideoColorViewAssist va = {.record = {1u, 1u}};
@@ -699,17 +962,23 @@ static void test_copy_hooks(void) {
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_STAGE_VIEW_ASSIST, &q, &a) == FX_OK);
     cm.log_type = 1u; cm.expected_generation = 3u;
     q.bytes = sizeof(cm); memcpy(q.data, &cm, sizeof(cm));
+    assert(color->call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_ARGUMENT);
+    va.log_type = cm.log_type;
+    q.bytes = sizeof(va); memcpy(q.data, &va, sizeof(va));
+    assert(color->call(&own, FX_Z63_VIDEO_COLOR_STAGE_VIEW_ASSIST, &q, &a) == FX_OK);
+    q.bytes = sizeof(cm); memcpy(q.data, &cm, sizeof(cm));
     assert(color->call(&own, FX_Z63_VIDEO_COLOR_COMMIT, &q, &a) == FX_OK);
-    assert(fx_z63_view_assist_table(0u) && fx_z63_video_color_pure_log_type() == 0u);
-    assert(strcmp(fx_z63_log_label_filter("N-Log"), "N-Log") == 0);
+    assert(fx_z63_view_assist_table(0u) && fx_z63_video_color_pure_log_type() == 1u);
+    assert(vc_i_rgb_pending(1u));
+    rgb = vc_i_log_copy_row(Z63_VC_LOG_NLOG_ROW0, 458u, 0u);
+    assert(rgb && !memcmp(rgb, curve.curve, sizeof(curve.curve)));
+    memcpy(m1_out + 9, stock_m1, sizeof(stock_m1));
     fx_z63_log_m1_post(m1_ctx);
-    assert(memcmp(m1_out + 9, stock_m1, sizeof(stock_m1)) == 0);
-    fx_z63_log_nctg_tone_tag(NULL, nctg);
-    assert(nctg[0xb0u / sizeof(uint32_t)] == 2u);
-    fx_z63_recording_begin();
-    fx_z63_log_colr_copy_gate(colr, stock_nclc, sizeof(stock_nclc));
-    assert(memcmp(colr, stock_nclc, sizeof(stock_nclc)) == 0);
-    fx_z63_recording_stopped();
+    assert(!memcmp(m1_out + 9, sony, sizeof(sony)));
+    vc_i_live_log_publish(0);
+    memcpy(m1_out + 9, stock_m1, sizeof(stock_m1));
+    fx_z63_log_m1_post(m1_ctx);
+    assert(!memcmp(m1_out + 9, stock_m1, sizeof(stock_m1)));
     color->stop();
     assert(!fx_z63_view_assist_table(0u) && fx_z63_log_curve_detect(0) == 0);
 

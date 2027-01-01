@@ -21,6 +21,8 @@ _Static_assert(sizeof(RwprVideoDescription) == 86u, "description without extensi
 
 typedef enum { RWPR_RELABEL_DONE, RWPR_RELABEL_UNEXPECTED } RwprRelabel;
 
+uint32_t rwpr_playback_fourcc(const uint8_t *format);
+
 /* Turns the stock HQ description at `d` into the one of another grade. Changes
  * the data format and the compressor name only; changes nothing at all if the
  * bytes are not a stock HQ description. */

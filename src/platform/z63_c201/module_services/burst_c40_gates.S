@@ -4,7 +4,7 @@
  *
  * Route sites (both link=true BL replacements):
  *   Z63_C40_CALL0_SITE -> fx_z63_burst_c40_skip_gate
- *   Z63_C40_CALL1_SITE -> fx_z63_burst_c40_skip_gate */
+ *   Z63_C40_CALL1_SITE -> fx_z63_pc_cadence -> fx_z63_burst_c40_skip */
 #include "burst_c40_addrs.h"
 .text
 

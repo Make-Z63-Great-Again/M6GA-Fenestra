@@ -1,6 +1,7 @@
 /* Query & runtime dispatch helpers for z63.menu v3 native page renderers.
  * PIE-safe, zero heap allocation, zero raw firmware addresses, lock-protected. */
 #include "menu3_internal.h"
+#include "nraw_menu_commit.h"
 
 static void fill_render_row(const M3Slot *s, FxZ63Menu3RenderRow *out) {
     memset(out, 0, sizeof(*out));
@@ -141,7 +142,8 @@ uint32_t fx_z63_menu3_collect_page_slots(uint32_t g, uint32_t p,
 
 uint32_t fx_z63_menu3_collect_for_parent(uint32_t g, uint32_t p, uint32_t parent_row_id,
                                          FxZ63Menu3RenderRow *out, uint32_t cap) {
-    if (!out || !cap || !parent_row_id || !fxi_m3_lock()) return 0u;
+    if (!out || !cap || !parent_row_id) return 0u;
+    if (!fxi_m3_lock()) return UINT32_MAX; /* Retry, do not replace retained rows. */
     uint32_t saved = fxi_m3_tab.parent_row_id;
     fxi_m3_tab.parent_row_id = parent_row_id;
     uint32_t n = 0u;
@@ -174,11 +176,12 @@ uint32_t fx_z63_menu3_collect_mutex(uint32_t g, uint32_t p, uint32_t group_key,
 }
 
 int fx_z63_menu3_lookup_mutex_by_option(uint32_t g, uint32_t p, uint32_t group_key,
-                                        uint32_t option_id, FxZ63Menu3RenderRow *out) {
+                                        uint32_t option_id, FxZ63Menu3MutexLabel *out) {
     if (!fxi_m3_lock()) return 0;
     M3Slot *s = fxi_m3_find_excl(FX_Z63_MENU3_MUTEX_OPTION, g, p, group_key, option_id);
     int ok = (s && fxi_m3_eval_conds_locked(s->cond)) ? 1 : 0;
-    if (ok && out) fill_render_row(s, out);
+    if (ok && out) *out = (FxZ63Menu3MutexLabel){s->token, s->handle,
+        s->visible && s->enabled && s->title[0][0], s->help[0][0] != 0u};
     fxi_m3_unlock();
     return ok;
 }
@@ -240,7 +243,7 @@ int fx_z63_menu3_is_row_active(uint32_t handle, int *visible, int *enabled) {
     return active;
 }
 
-int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
+static int dispatch_row_action(uint32_t handle, int defer_refresh) {
     if (!handle || !fxi_m3_lock()) return 0;
     int sent = 0;
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
@@ -248,16 +251,19 @@ int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
         if (!s->in_use || s->handle != handle) continue;
         if (!fxi_m3_eval_conds_locked(s->cond) || !s->enabled || !s->visible) break;
         if (s->kind == FX_Z63_MENU3_MUTEX_OPTION) {
+            int committed = nraw_confirm_option(s);
+            if (!committed) break;
             for (uint32_t j = 0u; j < M3_MAX_BINDINGS; ++j) {
                 M3Slot *sib = &fxi_m3_tab.slots[j];
                 if (sib->in_use && sib->kind == FX_Z63_MENU3_MUTEX_OPTION &&
-                    sib->group == s->group && sib->page_id == s->page_id && sib->key0 == s->key0)
+                    sib->group == s->group && sib->page_id == s->page_id && sib->key0 == s->key0) {
                     sib->active = 0u;
+                    if (committed == FX_VIDEO_MENU_COMMITTED) sib->native_confirmed = 1u;
+                }
             }
             s->active = 1u;
             fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_MUTEX_SELECT,
                            s->group, s->page_id, s->key1, 1u);
-            fxi_m3_tab.dirty = 1u;
             sent = 1;
             break;
         }
@@ -267,7 +273,6 @@ int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
             s->value = next;
             fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_SLIDER_CHANGE,
                            s->group, s->page_id, 0u, (uint32_t)next);
-            fxi_m3_tab.dirty = 1u;
             sent = 1;
             break;
         }
@@ -289,12 +294,20 @@ int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
             fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_ROW_CLICK,
                            s->group, s->page_id, s->key0, (uint32_t)s->value);
         }
-        fxi_m3_tab.dirty = 1u;
         sent = 1;
         break;
     }
+    if (sent && defer_refresh) fxi_m3_tab.dirty = 1u;
     fxi_m3_unlock();
     return sent;
+}
+
+int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
+    return dispatch_row_action(handle, 1);
+}
+
+int fx_z63_menu3_dispatch_own_action(uint32_t handle) {
+    return dispatch_row_action(handle, 0);
 }
 
 int fx_z63_menu3_has_page_content(uint32_t g, uint32_t p) {
@@ -400,11 +413,15 @@ int fx_z63_menu3_has_mutex_on_page(uint32_t g, uint32_t p) {
 
 int fx_z63_menu3_notify_stock_pick(uint32_t g, uint32_t p, uint32_t stock_row_id) {
     if (!fxi_m3_lock()) return 0;
+    int committed = nraw_confirm_stock(g, p, stock_row_id);
+    if (!committed) { fxi_m3_unlock(); return -1; }
     int sent = 0;
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         M3Slot *s = &fxi_m3_tab.slots[i];
         if (!s->in_use || s->kind != FX_Z63_MENU3_MUTEX_OPTION || s->group != g || s->page_id != p)
             continue;
+        if (committed == FX_VIDEO_MENU_COMMITTED && s->key0 == Z63_NRAW_MENU_KEY)
+            s->native_confirmed = 1u;
         if (s->active) {
             s->active = 0u;
             fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_STOCK_SELECT, g, p, stock_row_id,
@@ -430,8 +447,33 @@ int fx_z63_menu3_has_parent_cond(uint32_t g, uint32_t p) {
     return hit;
 }
 
+int fx_z63_menu3_row_targets_own_page(uint32_t handle, const uint32_t *page_row_ids, uint32_t count) {
+    if (!handle || !page_row_ids || !count || !fxi_m3_lock()) return 0;
+    int own = 0;
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *s = &fxi_m3_tab.slots[i];
+        if (!s->in_use || s->handle != handle) continue;
+        if (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER) break;
+        int saw = 0, all_local = 1;
+        for (uint32_t k = 0u; k < FX_Z63_MENU3_COND_MAX; ++k) {
+            if (s->cond[k].kind != FX_Z63_M3_COND_PARENT_ROW_EQ ||
+                (s->cond[k].flags & FX_Z63_M3_COND_NOT)) continue;
+            saw = 1;
+            int found = 0;
+            for (uint32_t r = 0u; r < count; ++r)
+                if (page_row_ids[r] == s->cond[k].value) { found = 1; break; }
+            if (!found) { all_local = 0; break; }
+        }
+        own = saw && all_local;
+        break;
+    }
+    fxi_m3_unlock();
+    return own;
+}
+
 int fx_z63_menu3_get_list_meta(uint32_t handle, uint32_t *total, uint32_t *selected) {
-    if (!handle || !fxi_m3_lock()) return 0;
+    if (!handle) return 0;
+    if (!fxi_m3_lock()) { if (total) *total = UINT32_MAX; return 0; }
     int ok = 0;
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         const M3Slot *s = &fxi_m3_tab.slots[i];
@@ -473,7 +515,7 @@ int fx_z63_menu3_pick_list_item(uint32_t handle, uint32_t idx) {
         s->value = (int32_t)idx;
         fxi_m3_push_ev(s->token, s->handle, FX_Z63_M3_EV_LIST_PICK,
                        s->group, s->page_id, s->key0, L->values[idx]);
-        fxi_m3_tab.dirty = 1u;
+        /* The list callback repaints synchronously. Preserve unrelated notifications. */
         sent = 1; break;
     }
     fxi_m3_unlock();

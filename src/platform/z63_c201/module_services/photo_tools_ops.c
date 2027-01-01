@@ -76,6 +76,20 @@ static void pt_arm_reset_locked(void)
     pt_xmp_clear();
 }
 
+void pt_i_revoke_wide(void)
+{
+    atomic_store_explicit(&fx_z63_pt_state.selected_custom, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_stage, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_x, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_y, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_w, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_h, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_rollback, 1u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.report_valid, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.routeb_valid, 0u, memory_order_release);
+    pt_xmp_clear();
+}
+
 /* The selected area can still be FX when a DX lens overrides it. */
 int pt_i_full_fx(void)
 {
@@ -172,7 +186,7 @@ static FxResult pt_op_status(FxServiceReply *reply)
 {
     if (!fx_z63_app_ready()) return FX_BUSY;
     FxZ63PhotoToolsStatus st;
-    uint32_t flags = FX_Z63_PT_F_BOOTED;
+    uint32_t flags = FX_Z63_PT_F_BOOTED | FX_Z63_PT_F_SDR_ULTRA | FX_Z63_PT_F_SDR_BURST;
     if (fx_z63_photo_tools_admitted()) flags |= FX_Z63_PT_F_ADMITTED;
     if (fx_z63_photo_tools_menu_preimage_ok()) flags |= FX_Z63_PT_F_PREIMAGE;
     if (fx_z63_photo_tools_sdr_wired()) {
@@ -210,6 +224,58 @@ static FxResult pt_op_status(FxServiceReply *reply)
     return FX_OK;
 }
 
+int pt_i_sdr_ultra(void)
+{
+    uint64_t arm = fx_z63_pt_state.sdr_arm;
+    return arm != PT_SDR_FAILED && (arm & PT_SDR_ULTRA) &&
+           !fx_z63_pt_state.stop_pending && fx_z63_photo_tools_sdr_shown() == 1 &&
+           fx_z63_pt_state.sdr_arm == arm;
+}
+
+static FxResult pt_publish_sdr(uint32_t flags)
+{
+    fx_z63_pt_state.sdr_paused = (flags & (FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_SDR_READY)) ==
+                                 FX_Z63_PT_R_SDR_HEIF;
+    if (flags & FX_Z63_PT_R_SDR_READY) {
+        /* Preserve an in-flight sequence on refresh. Change quality and
+         * authorization together, never replace a synchronous failure. */
+        uint64_t options = (flags & FX_Z63_PT_R_SDR_ULTRA) ? PT_SDR_ULTRA : 0u;
+        if (flags & FX_Z63_PT_R_SDR_BURST) options |= PT_SDR_BURST;
+        uint64_t arm = atomic_load(&fx_z63_pt_state.sdr_arm);
+        if (arm != PT_SDR_FAILED && (!arm || (arm & PT_SDR_OPTIONS) != options) &&
+            !atomic_compare_exchange_strong(&fx_z63_pt_state.sdr_arm, &arm, PT_SDR_ARMED | options))
+            return FX_INTERRUPTED;
+    } else {
+        fx_z63_pt_state.sdr_arm = 0u;
+    }
+    return FX_OK;
+}
+
+static FxResult pt_validate_sdr(uint32_t flags)
+{
+    if ((flags & (FX_Z63_PT_R_SDR_READY | FX_Z63_PT_R_SDR_ULTRA)) &&
+        (!(flags & FX_Z63_PT_R_SDR_HEIF) || (flags & FX_Z63_PT_R_RAW_UNCROPPED))) return FX_ARGUMENT;
+    if ((flags & FX_Z63_PT_R_SDR_HEIF) &&
+        (fx_z63_pt_state.sdr_arm == PT_SDR_FAILED || !fx_z63_photo_tools_sdr_wired() ||
+         !fx_z63_photo_tools_menu_preimage_ok() ||
+         !fx_z63_photo_tools_sdr_preimage_ok() || !pt_i_sdr_compressed() ||
+         pt_i_setting_get(Z63_PT_KEY_TONE_MODE) != 0u)) return FX_CAPABILITY;
+    /* A C-mode report must explicitly opt in. A release-mode change
+     * between STATUS and REPORT asks the worker for a fresh snapshot. */
+    if ((flags & FX_Z63_PT_R_SDR_BURST) && !(flags & FX_Z63_PT_R_SDR_READY))
+        return FX_ARGUMENT;
+    if (flags & FX_Z63_PT_R_SDR_READY) {
+        uint32_t release = fx_z63_photo_tools_release_mode();
+        if ((flags & FX_Z63_PT_R_SDR_BURST) ? (release - 3u >= 4u) : (release > 2u))
+            return FX_BUSY;
+    }
+    /* A later click may already be waiting while the worker finishes the
+     * previous selection. Never commit that obsolete HEIF report. */
+    if ((flags & FX_Z63_PT_R_SDR_HEIF) && (fx_z63_pt_state.sdr_queued || fx_z63_pt_state.sdr_revoked))
+        return FX_INTERRUPTED;
+    return FX_OK;
+}
+
 static FxResult pt_op_report(const FxServiceRequest *q)
 {
     if (q->bytes != sizeof(FxZ63PhotoToolsReport))
@@ -220,7 +286,7 @@ static FxResult pt_op_report(const FxServiceRequest *q)
         return FX_ARGUMENT;
     const uint32_t allowed_flags = FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_RAW_UNCROPPED |
                                    FX_Z63_PT_R_ROUTEB_ACTIVE | FX_Z63_PT_R_WIDE_DIRTY |
-                                   FX_Z63_PT_R_SDR_READY;
+                                   FX_Z63_PT_R_SDR_READY | FX_Z63_PT_R_SDR_ULTRA | FX_Z63_PT_R_SDR_BURST;
     if (r.flags & ~allowed_flags)
         return FX_ARGUMENT;
     if (r.selected_custom != 0u && !pt_i_routeb_area_valid(r.selected_custom))
@@ -239,29 +305,13 @@ static FxResult pt_op_report(const FxServiceRequest *q)
                 !cfg || cfg->selector != r.selected_custom) return FX_CAPABILITY;
         }
     }
-    if ((r.flags & FX_Z63_PT_R_SDR_READY) &&
-        (!(r.flags & FX_Z63_PT_R_SDR_HEIF) || (r.flags & FX_Z63_PT_R_RAW_UNCROPPED))) return FX_ARGUMENT;
-    if ((r.flags & FX_Z63_PT_R_SDR_HEIF) &&
-        (fx_z63_pt_state.sdr_arm == PT_SDR_FAILED || !fx_z63_photo_tools_sdr_wired() ||
-         !fx_z63_photo_tools_menu_preimage_ok() ||
-         !fx_z63_photo_tools_sdr_preimage_ok() || !pt_i_sdr_compressed() ||
-         pt_i_setting_get(Z63_PT_KEY_TONE_MODE) != 0u)) return FX_CAPABILITY;
-    /* A later click may already be waiting while the worker finishes the
-     * previous selection. Never commit that obsolete HEIF report. */
-    if ((r.flags & FX_Z63_PT_R_SDR_HEIF) && (fx_z63_pt_state.sdr_queued || fx_z63_pt_state.sdr_revoked))
-        return FX_INTERRUPTED;
+    FxResult validated = pt_validate_sdr(r.flags);
+    if (validated != FX_OK) return validated;
     fx_z63_pt_state.report = r;
     atomic_store_explicit(&fx_z63_pt_state.report_valid, 1u, memory_order_release);
     atomic_store_explicit(&fx_z63_pt_state.raw_uncropped, (r.flags & FX_Z63_PT_R_RAW_UNCROPPED) ? 1u : 0u, memory_order_release);
-    fx_z63_pt_state.sdr_paused = (r.flags & (FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_SDR_READY)) ==
-                                 FX_Z63_PT_R_SDR_HEIF;
-    if (r.flags & FX_Z63_PT_R_SDR_READY) {
-        /* Refreshing geometry must not erase a pending shot or its error. */
-        uint64_t off = 0u;
-        (void)atomic_compare_exchange_strong(&fx_z63_pt_state.sdr_arm, &off, PT_SDR_ARMED);
-    } else {
-        fx_z63_pt_state.sdr_arm = 0u;
-    }
+    FxResult authorized = pt_publish_sdr(r.flags);
+    if (authorized != FX_OK) return authorized;
     atomic_store_explicit(&fx_z63_pt_state.image_area, r.image_area, memory_order_release);
     atomic_store_explicit(&fx_z63_pt_state.selected_custom, r.selected_custom, memory_order_release);
     atomic_store_explicit(&fx_z63_pt_state.wide_stage, r.wide_stage, memory_order_release);

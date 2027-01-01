@@ -1,5 +1,5 @@
 /* camera.video.codec_nraw v2 route checks and live hook operations. */
-#include "nraw_tier_internal.h"
+#include "nraw_tier_menu.h"
 #include "port_opengate.h"
 
 static const struct { uint64_t at; uint32_t stock; } k_nraw_sites[] = {
@@ -134,7 +134,7 @@ uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     const uint32_t type = nraw_ld32(request);
     if (type != policy.type)
         return stock_budget(a0, a1, a2, a3, a4, a5, a6, a7);
-    const uint32_t tier = atomic_load_explicit(&st->tier, memory_order_acquire);
+    const uint32_t tier = nraw_use_tier(st);
     if (!atomic_load_explicit(&st->bound, memory_order_acquire) ||
         tier >= FX_Z63_NRAW_TIER_COUNT)
         return stock_budget(a0, a1, a2, a3, a4, a5, a6, a7);
@@ -204,7 +204,7 @@ uint64_t fx_z63_r3d_nraw_row_bps(uint32_t row_index, uint64_t stock_bps)
     if (stock_video_get(Z63_NRAW_FILE_TYPE_KEY, &file_type) != 1u ||
         file_type != Z63_NRAW_FILE_TYPE)
         return stock_bps;
-    const uint32_t tier = atomic_load_explicit(&st->tier, memory_order_acquire);
+    const uint32_t tier = nraw_use_tier(st);
     if (!atomic_load_explicit(&st->bound, memory_order_acquire) ||
         tier >= FX_Z63_NRAW_TIER_COUNT)
         return stock_bps;

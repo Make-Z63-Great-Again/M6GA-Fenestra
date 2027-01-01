@@ -20,8 +20,13 @@ static const volatile uint8_t *entry(uint32_t i) {
 
 static int newest(uint32_t *i) {
     const volatile uint8_t *r = fw_view(Z63_AF_RING_ADDR, 8u);
-    if (!r || !af_word(r, 0u) || af_word(r, 4u) >= ENTRIES) return 0;
-    *i = (af_word(r, 4u) + ENTRIES - 2u) % ENTRIES;
+    /* The stock writer (0x40fdde60, 0x40fddf30..0x40fddf6c) writes entry `cursor`,
+     * then stores cursor = (cursor + 1) % 6 and count = min(count + 1, 6). Stock
+     * readers (0x40fddf98..0x40fddfbc) start at (cursor + ENTRIES - 1) % ENTRIES. */
+    if (!r) return 0;
+    const uint32_t count = af_word(r, 0u), cursor = af_word(r, 4u);
+    if (!count || count > ENTRIES || cursor >= ENTRIES) return 0;
+    *i = (cursor + ENTRIES - 1u) % ENTRIES;
     return 1;
 }
 
@@ -37,9 +42,10 @@ static uint64_t seen(uint64_t at) {
 static int image_info(uint32_t frame, FxSubjectsImage *o, int pixels) {
     uint32_t i;
     if (!newest(&i)) return 0;
+    const uint32_t count = af_word(fw_view(Z63_AF_RING_ADDR, 8u), 0u);
     const volatile uint8_t *e = entry(i);
-    for (uint32_t n = 0u; frame && n < ENTRIES && (!e || af_word(e, FRAME) != frame); ++n)
-        e = entry(i = (i + 1u) % ENTRIES);
+    for (uint32_t n = 1u; frame && n < count && (!e || af_word(e, FRAME) != frame); ++n)
+        e = entry(i = (i + ENTRIES - 1u) % ENTRIES);
     if (!e || !af_word(e, FRAME) || (frame && af_word(e, FRAME) != frame)) return 0;
     const volatile uint8_t *d = e + IMAGE;
     *o = (FxSubjectsImage){

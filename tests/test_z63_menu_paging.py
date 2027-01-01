@@ -58,6 +58,8 @@ class Z63MenuPagingHostTests(unittest.TestCase):
                 str(ROOT / 'src/platform/z63_c201/native_menus/native_page_override.c'),
                 str(ROOT / 'src/platform/z63_c201/native_menus/menu2_projection.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_ui.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_menu_text.c'),
+                str(ROOT / 'src/platform/z63_c201/native_menus/photo_native_pages_layout.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_plugin_catalog.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_ext_gate.c'),

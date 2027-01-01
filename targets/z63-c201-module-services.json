@@ -486,6 +486,18 @@
       "symbol": "rwhq_copy_row"
     },
     {
+      "site": "0x40d07664",
+      "before": "0x9400057b",
+      "link": true,
+      "symbol": "rwhq_display_rate_gate"
+    },
+    {
+      "site": "0x40d20c48",
+      "before": "0x97fe08a0",
+      "link": true,
+      "symbol": "rwpr_standby_time_gate"
+    },
+    {
       "site": "0x40d22ae4",
       "before": "0xb9000128",
       "link": false,
@@ -496,6 +508,12 @@
       "before": "0x97ff514b",
       "link": true,
       "symbol": "rwpr_on_describe"
+    },
+    {
+      "site": "0x40ceb2c0",
+      "before": "0x97ffead1",
+      "link": true,
+      "symbol": "rwpr_playback_fourcc"
     },
     {
       "site": "0x40c814c8",
@@ -513,7 +531,61 @@
       "site": "0x40f6b244",
       "before": "0x9400099e",
       "link": true,
-      "symbol": "fx_z63_burst_c40_skip_gate"
+      "symbol": "fx_z63_pc_cadence"
+    },
+    {
+      "site": "0x40f67560",
+      "before": "0x94087ee7",
+      "link": true,
+      "symbol": "fx_z63_gyro_standard_gate"
+    },
+    {
+      "site": "0x40f67550",
+      "before": "0x94087ef3",
+      "link": true,
+      "symbol": "fx_z63_gyro_alternate_gate"
+    },
+    {
+      "site": "0x40f675d8",
+      "before": "0x97f44c0d",
+      "link": true,
+      "symbol": "fx_z63_gyro_elapsed_gate"
+    },
+    {
+      "site": "0x40f591ec",
+      "before": "0x9403565a",
+      "link": true,
+      "symbol": "fx_z63_gyro_reject_gate"
+    },
+    {
+      "site": "0x40f67570",
+      "before": "0x94087f6b",
+      "link": true,
+      "symbol": "fx_z63_gyro_pair_gate"
+    },
+    {
+      "site": "0x40f591e0",
+      "before": "0x940038bc",
+      "link": true,
+      "symbol": "fx_z63_gyro_evaluate_gate"
+    },
+    {
+      "site": "0x410821a4",
+      "before": "0x94000867",
+      "link": true,
+      "symbol": "fx_z63_gyro_command_gate"
+    },
+    {
+      "site": "0x40f59238",
+      "before": "0x94042040",
+      "link": true,
+      "symbol": "fx_z63_gyro_request_gate"
+    },
+    {
+      "site": "0x40ea1fec",
+      "before": "0x14000042",
+      "link": false,
+      "symbol": "fx_z63_gyro_packet_gate"
     },
     {
       "site": "0x41025464",
@@ -678,10 +750,76 @@
       "symbol": "fx_z63_desq_pb_fit"
     },
     {
+      "site": "0x4116d294",
+      "before": "0x14000092",
+      "link": false,
+      "symbol": "fx_z63_blacklevel_gain"
+    },
+    {
+      "site": "0x4116a0d4",
+      "before": "0x97fffe7b",
+      "link": true,
+      "symbol": "fx_z63_blacklevel_publish"
+    },
+    {
+      "site": "0x40f3f858",
+      "before": "0x9408ab22",
+      "link": true,
+      "symbol": "fx_z63_blacklevel_pass"
+    },
+    {
+      "site": "0x41167bcc",
+      "before": "0x9400153b",
+      "link": true,
+      "symbol": "fx_z63_blacklevel_start"
+    },
+    {
+      "site": "0x41168780",
+      "before": "0x9400124e",
+      "link": true,
+      "symbol": "fx_z63_blacklevel_start"
+    },
+    {
+      "site": "0x4116b2ac",
+      "before": "0x94000783",
+      "link": true,
+      "symbol": "fx_z63_blacklevel_capture"
+    },
+    {
+      "site": "0x4053b150",
+      "before": "0x97fa1f8a",
+      "link": true,
+      "symbol": "fx_z63_bl_menu_row_show"
+    },
+    {
+      "site": "0x4053d68c",
+      "before": "0x97ffbc9d",
+      "link": true,
+      "symbol": "fx_z63_bl_menu_row_value"
+    },
+    {
       "site": "0x4053b368",
       "before": "0x97fb0e77",
       "link": true,
       "symbol": "fx_z63_monitor_group_lookup"
+    },
+    {
+      "site": "0x4053b420",
+      "before": "0x97ffcd5a",
+      "link": true,
+      "symbol": "fx_z63_bl_menu_offset"
+    },
+    {
+      "site": "0x405a7d2c",
+      "before": "0x9400012b",
+      "link": true,
+      "symbol": "fx_z63_bl_menu_addable"
+    },
+    {
+      "site": "0x405a8bac",
+      "before": "0x97fffd8b",
+      "link": true,
+      "symbol": "fx_z63_bl_menu_addable"
     },
     {
       "site": "0x40f7f3e4",
@@ -708,46 +846,154 @@
       "symbol": "fx_z63_pc_fill"
     },
     {
+      "site": "0x40eab964",
+      "before": "0x9405610e",
+      "link": true,
+      "symbol": "fx_z63_pc_shot_read"
+    },
+    {
+      "site": "0x40eabb98",
+      "before": "0x94056081",
+      "link": true,
+      "symbol": "fx_z63_pc_shot_read"
+    },
+    {
+      "site": "0x40f83c9c",
+      "before": "0x97fbf701",
+      "link": true,
+      "symbol": "fx_z63_pc_capacity_files"
+    },
+    {
+      "site": "0x4043e614",
+      "before": "0x97ff30b9",
+      "link": true,
+      "symbol": "fx_z63_pc_preview_read"
+    },
+    {
+      "site": "0x404690c4",
+      "before": "0x97fd5334",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x40469188",
+      "before": "0x97fd5303",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x4046cd8c",
+      "before": "0x97fd4402",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x40475900",
+      "before": "0x97fd2125",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404795fc",
+      "before": "0x97fd11e6",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404aa664",
+      "before": "0x97fc4dcc",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404ad31c",
+      "before": "0x97fc429e",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404b8f48",
+      "before": "0x97fc1393",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404bbb70",
+      "before": "0x97fc0889",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404bbbc4",
+      "before": "0x97fc0874",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404bbc64",
+      "before": "0x97fc084c",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404be044",
+      "before": "0x97fbff54",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404bf758",
+      "before": "0x97fbf98f",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404bfb30",
+      "before": "0x97fbf899",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404c026c",
+      "before": "0x97fbf6ca",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404f4e30",
+      "before": "0x97fb23d9",
+      "link": true,
+      "symbol": "fx_z63_pc_ui_hsfc"
+    },
+    {
+      "site": "0x404fe6c4",
+      "before": "0x97fc0583",
+      "link": true,
+      "symbol": "fx_z63_pc_icon_read"
+    },
+    {
       "site": "0x404fe6d0",
       "before": "0x97fc0580",
       "link": true,
-      "symbol": "fx_z63_pc_quality_read"
+      "symbol": "fx_z63_pc_icon_read"
     },
     {
-      "site": "0x404edfcc",
-      "before": "0x97fc4741",
+      "site": "0x404fe6dc",
+      "before": "0x97fafdae",
       "link": true,
-      "symbol": "fx_z63_pc_quality_read"
+      "symbol": "fx_z63_pc_ui_hsfc"
     },
     {
-      "site": "0x404ee0bc",
-      "before": "0x97fc4705",
+      "site": "0x40500ec8",
+      "before": "0x97faf3b3",
       "link": true,
-      "symbol": "fx_z63_pc_quality_read"
+      "symbol": "fx_z63_pc_ui_hsfc"
     },
     {
-      "site": "0x406e8978",
-      "before": "0x97ffc486",
+      "site": "0x405057f0",
+      "before": "0x97fae169",
       "link": true,
-      "symbol": "fx_z63_pc_quality_batch"
-    },
-    {
-      "site": "0x403bdd94",
-      "before": "0xf81e0ffe",
-      "link": false,
-      "symbol": "fx_z63_pc_hsfc"
-    },
-    {
-      "site": "0x40ec2ed4",
-      "before": "0x51000f89",
-      "link": false,
-      "symbol": "fx_z63_pc_star_gate"
-    },
-    {
-      "site": "0x40ec13ac",
-      "before": "0x51000faa",
-      "link": false,
-      "symbol": "fx_z63_pc_tier_gate"
+      "symbol": "fx_z63_pc_ui_hsfc"
     },
     {
       "site": "0x40e678c4",
@@ -816,6 +1062,72 @@
       "symbol": "fx_z63_photo_routeb_af_gate"
     },
     {
+      "site": "0x4081f1b8",
+      "before": "0x97fb4237",
+      "link": true,
+      "symbol": "fx_z63_hif_size_list"
+    },
+    {
+      "site": "0x4082116c",
+      "before": "0x97fb3a4a",
+      "link": true,
+      "symbol": "fx_z63_hif_size_one"
+    },
+    {
+      "site": "0x40823d64",
+      "before": "0x97fb2f4c",
+      "link": true,
+      "symbol": "fx_z63_hif_buffer_live"
+    },
+    {
+      "site": "0x40823e08",
+      "before": "0x97fb2f23",
+      "link": true,
+      "symbol": "fx_z63_hif_buffer_still"
+    },
+    {
+      "site": "0x40824d30",
+      "before": "0x52800028",
+      "link": false,
+      "symbol": "fx_z63_hif_reject"
+    },
+    {
+      "site": "0x40808d58",
+      "before": "0x97fb9b4f",
+      "link": true,
+      "symbol": "fx_z63_hif_ui"
+    },
+    {
+      "site": "0x406fb660",
+      "before": "0x97ffd10d",
+      "link": true,
+      "symbol": "fx_z63_nef_preview"
+    },
+    {
+      "site": "0x40823b34",
+      "before": "0xb9400828",
+      "link": false,
+      "symbol": "fx_z63_hif_select"
+    },
+    {
+      "site": "0x40c96c50",
+      "before": "0x2a1903e0",
+      "link": false,
+      "symbol": "fx_z63_hif_decode"
+    },
+    {
+      "site": "0x408250c8",
+      "before": "0xd107c3ff",
+      "link": false,
+      "symbol": "fx_z63_hif_display"
+    },
+    {
+      "site": "0x4081e00c",
+      "before": "0x39406282",
+      "link": false,
+      "symbol": "fx_z63_hif_finish"
+    },
+    {
       "site": "0x41051cdc",
       "before": "0x940000f5",
       "link": true,
@@ -838,6 +1150,192 @@
       "before": "0x97ff2f35",
       "link": true,
       "symbol": "fx_z63_photo_sdr_copy_gate"
+    },
+    {
+      "site": "0x4103e7cc",
+      "before": "0x52889608",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_recycle_gate"
+    },
+    {
+      "site": "0x40e88928",
+      "before": "0x97fffe4b",
+      "link": true,
+      "symbol": "fx_z63_sdr_frame_prepare_gate"
+    },
+    {
+      "site": "0x4104bef0",
+      "before": "0xb944d02d",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_isp_color_gate"
+    },
+    {
+      "site": "0x4104bf5c",
+      "before": "0xb942fc28",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_isp_tone_gate"
+    },
+    {
+      "site": "0x40719c14",
+      "before": "0xb942fd29",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_exif_space_gate"
+    },
+    {
+      "site": "0x4071c624",
+      "before": "0xb942fd29",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_maker_space_gate"
+    },
+    {
+      "site": "0x4071e538",
+      "before": "0xb942fd08",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_maker_tone_gate"
+    },
+    {
+      "site": "0x4071a548",
+      "before": "0xb944d108",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_interop_gate"
+    },
+    {
+      "site": "0x40723044",
+      "before": "0xb944d108",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_gamma_gate"
+    },
+    {
+      "site": "0x40722818",
+      "before": "0xb942fd08",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_embedded_gate"
+    },
+    {
+      "site": "0x406f57e4",
+      "before": "0xb942fe89",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_cache_space_gate"
+    },
+    {
+      "site": "0x406f580c",
+      "before": "0xb942fe88",
+      "link": false,
+      "symbol": "fx_z63_sdr_frame_cache_tone_gate"
+    },
+    {
+      "site": "0x40e97d7c",
+      "before": "0x9400006d",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_quality_gate"
+    },
+    {
+      "site": "0x40e97ef8",
+      "before": "0x9400000e",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_quality_again_gate"
+    },
+    {
+      "site": "0x40e8f8d0",
+      "before": "0x97f79db9",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_prep_gate"
+    },
+    {
+      "site": "0x40c96df8",
+      "before": "0x94000560",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_vui_gate"
+    },
+    {
+      "site": "0x40e8f788",
+      "before": "0x97fa8bf6",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_wait_gate"
+    },
+    {
+      "site": "0x40e91170",
+      "before": "0x97fa857c",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_wait_gate"
+    },
+    {
+      "site": "0x40e91620",
+      "before": "0x97fa8450",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_wait_gate"
+    },
+    {
+      "site": "0x40e5fd44",
+      "before": "0x941f6e1f",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_finish_gate"
+    },
+    {
+      "site": "0x40e5fb20",
+      "before": "0x97f8dac3",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_sync_gate"
+    },
+    {
+      "site": "0x40e5ff04",
+      "before": "0x97f8d974",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_copy_gate"
+    },
+    {
+      "site": "0x40e5ff50",
+      "before": "0x97f8db8f",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_raw_gate"
+    },
+    {
+      "site": "0x406f77e0",
+      "before": "0x94175f63",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_bmff_gate"
+    },
+    {
+      "site": "0x40cd0d80",
+      "before": "0x97ff180a",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_nclx_gate"
+    },
+    {
+      "site": "0x40e84d38",
+      "before": "0x9406ef52",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_release_gate"
+    },
+    {
+      "site": "0x40e92d4c",
+      "before": "0x9406b74d",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_release_gate"
+    },
+    {
+      "site": "0x40e91b0c",
+      "before": "0x9406bbdd",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_release_gate"
+    },
+    {
+      "site": "0x40e91e0c",
+      "before": "0x97e1b8dc",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_entry_gate"
+    },
+    {
+      "site": "0x40e926e0",
+      "before": "0x97e1b6a7",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_entry_gate"
+    },
+    {
+      "site": "0x40e94438",
+      "before": "0x9406c277",
+      "link": true,
+      "symbol": "fx_z63_sdr_codec_free_gate"
     },
     {
       "site": "0x411272d0",
@@ -1654,6 +2152,72 @@
       "before": "0x94000028",
       "link": true,
       "symbol": "fx_z63_imenu_match"
+    },
+    {
+      "site": "0x4104c4c4",
+      "before": "0x94001db1",
+      "link": true,
+      "symbol": "fx_z63_gyro_mix_gate"
+    },
+    {
+      "site": "0x41155d80",
+      "before": "0x97ffb783",
+      "link": true,
+      "symbol": "fx_z63_gyro_eis0_gate"
+    },
+    {
+      "site": "0x41155e2c",
+      "before": "0x97ffb758",
+      "link": true,
+      "symbol": "fx_z63_gyro_eis1_gate"
+    },
+    {
+      "site": "0x408b1e30",
+      "before": "0x97e8c611",
+      "link": true,
+      "symbol": "fx_z63_gyro_movie_open_gate"
+    },
+    {
+      "site": "0x40f6a97c",
+      "before": "0x9400620b",
+      "link": true,
+      "symbol": "fx_z63_pc_stop_gate"
+    },
+    {
+      "site": "0x40f6db34",
+      "before": "0x9402588e",
+      "link": true,
+      "symbol": "fx_z63_pc_burst_read"
+    },
+    {
+      "site": "0x40f82010",
+      "before": "0x94000260",
+      "link": true,
+      "symbol": "fx_z63_pc_burst_count"
+    },
+    {
+      "site": "0x40f82944",
+      "before": "0x94000013",
+      "link": true,
+      "symbol": "fx_z63_pc_burst_count"
+    },
+    {
+      "site": "0x40f84404",
+      "before": "0x97fff963",
+      "link": true,
+      "symbol": "fx_z63_pc_burst_count"
+    },
+    {
+      "site": "0x40f85848",
+      "before": "0x97fff452",
+      "link": true,
+      "symbol": "fx_z63_pc_burst_count"
+    },
+    {
+      "site": "0x40f85998",
+      "before": "0x97fff3fe",
+      "link": true,
+      "symbol": "fx_z63_pc_burst_count"
     }
   ]
 }

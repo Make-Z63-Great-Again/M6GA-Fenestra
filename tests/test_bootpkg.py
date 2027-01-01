@@ -15,7 +15,8 @@ DRIVER = r'''
 #include "fenestra_resources.h"
 #include "port_bootpkg.h"
 
-static unsigned char file_data[256 + 98304];
+enum { V1_BYTES = 256 + 98304, TWO_MIB = 2 * 1024 * 1024 };
+static unsigned char file_data[TWO_MIB + 4096];
 static unsigned file_bytes = 49152;
 static unsigned reads, file_pos, closes, cancel_at, polls, allocs, close_error, hashed;
 static unsigned alloc_limit = UINT32_MAX, short_read, open_count, peak_request;
@@ -45,7 +46,9 @@ static const FxPlatform *fx_port_platform(void) {
 }
 static unsigned mock_read(int32_t fd, void *dst, unsigned n, unsigned *got) {
     ++reads;
-    assert((n <= 32768 || n == 40001 || n == 35001 || n == 35225 || n == 78786) && file_pos <= file_bytes && !((uintptr_t)dst & 511u));
+    assert(n <= 32768 || n == 40001 || n == 35001 || n == 35225 || n == 78786 ||
+           (file_pos == read_start && n == file_bytes - read_start && n <= TWO_MIB));
+    assert(file_pos <= file_bytes && !((uintptr_t)dst & 511u));
     if (read_end) assert(file_pos >= read_start && file_pos <= read_end && n <= read_end - file_pos);
     if (short_read && n > short_read) n = short_read;
     if (n > file_bytes - file_pos) n = file_bytes - file_pos;
@@ -228,9 +231,7 @@ static void rejected(FxResult expected) {
     assert(p.static_gates);
 }
 
-static void static_font(void) {
-    FxBootPkg p;
-    _Alignas(512) static uint8_t dst[40001];
+static unsigned make_font(unsigned body) {
     make_static(221);
     memmove(file_data+PREFIX+32, file_data+PREFIX, file_bytes-PREFIX);
     for (unsigned i=0; i<3; ++i) {
@@ -238,12 +239,20 @@ static void static_font(void) {
         put32(off, fx_bootpkg_rd_u32(off)+32);
     }
     unsigned start = file_bytes+32;
-    file_bytes = start+sizeof(dst);
-    put32(file_data+28,file_bytes); put32(file_data+32,12); put32(file_data+124,sizeof(dst));
-    memset(file_data+start, 67, sizeof(dst));
-    fx_sha256(file_data+start,sizeof(dst),file_data+PREFIX);
+    unsigned size = body ? body-(start-PREFIX-32) : 40001;
+    file_bytes = start+size;
+    put32(file_data+28,file_bytes); put32(file_data+32,12); put32(file_data+124,size);
+    memset(file_data+start, 67, size);
+    fx_sha256(file_data+start,size,file_data+PREFIX);
     fx_sha256(file_data+128,PREFIX+32-128,file_data+72);
     read_end = PREFIX+32;
+    return start;
+}
+
+static void static_font(void) {
+    FxBootPkg p;
+    _Alignas(512) static uint8_t dst[40001];
+    unsigned start = make_font(0);
     file_data[PREFIX] ^= 1; rejected(FX_INTEGRITY); file_data[PREFIX] ^= 1;
     put32(file_data+124,UINT32_MAX); rejected(FX_BOUNDS);
     put32(file_data+124,sizeof(dst)+1); rejected(FX_BOUNDS);
@@ -265,6 +274,48 @@ static void static_font(void) {
     cancel_at = UINT32_MAX;
     fx_port_bootpkg_release(&p);
     assert(!allocs && open_count == closes);
+}
+
+static void preload(void) {
+    FxBootPkg p;
+    enum { FULL, SHORT, DAMAGED, OVER, LOW, OFF, CANCEL, CLOSE, SEEK };
+    for (unsigned mode = FULL; mode <= SEEK; ++mode) {
+        unsigned font = make_font(mode == FULL ? TWO_MIB : mode == OVER ? TWO_MIB+1 : 0);
+        assert(fx_port_bootpkg_load(&p,identity,(FxFileObserver){0}) == FX_OK);
+        p.launch = mode == OFF ? 0 : 5;
+        read_start = p.directory_bytes; read_end = file_bytes;
+        file_data[p.entries[1].offset+200] ^= 1; /* Disabled. */
+        if (mode == DAMAGED) file_data[p.entries[0].offset+200] ^= 1;
+        if (mode == LOW) alloc_limit = 40000;
+        if (mode == SHORT) short_read = 8191;
+        if (mode == CANCEL) cancel_at = polls+1;
+        close_error = mode == CLOSE; seek_error = mode == SEEK;
+        FxResult r = fx_port_bootpkg_preload(&p);
+        short_read = close_error = seek_error = 0; cancel_at = alloc_limit = UINT32_MAX;
+        if (mode >= CANCEL) {
+            assert(r == (mode == CANCEL ? FX_INTERRUPTED : mode == CLOSE ? FX_CLOSE : FX_IO));
+            assert(!p.raw);
+        } else if (mode >= OVER) {
+            assert(r == FX_OK && !p.raw && transferred == read_start && p.fd >= 0);
+            if (mode != OFF) assert(fx_port_bootpkg_advance(&p,0) == FX_OK);
+        } else {
+            assert(r == FX_OK && p.fd < 0 && !p.bounce_raw && p.position == file_bytes);
+            assert(p.seeks == 1 && (mode == SHORT ? p.reads > 1 : p.reads == 1));
+            unsigned before = reads;
+            assert(!fx_port_bootpkg_entry_data(&p,0,NULL));
+            assert(fx_port_bootpkg_advance(&p,0) == (mode == DAMAGED ? FX_INTEGRITY : FX_OK));
+            assert(!!fx_port_bootpkg_entry_data(&p,0,NULL) == (mode != DAMAGED));
+            assert(fx_port_bootpkg_advance(&p,1) == FX_STATE && !fx_port_bootpkg_entry_data(&p,1,NULL));
+            assert(fx_port_bootpkg_advance(&p,2) == FX_OK);
+            assert(!memcmp(fx_port_bootpkg_entry_data(&p,2,NULL),file_data+p.entries[2].offset,701));
+            memset(file_data+font,0,p.asset_bytes);
+            assert(fx_port_bootpkg_read_asset(&p,file_data+font,p.asset_bytes) == FX_OK);
+            assert(fx_bootpkg_verify_digest(file_data+font,p.asset_bytes,p.directory+PREFIX) == FX_OK);
+            assert(reads == before);
+        }
+        fx_port_bootpkg_release(&p);
+        assert(!allocs && open_count == closes);
+    }
 }
 
 static void invalid_directory(void) {
@@ -380,11 +431,11 @@ int main(void) {
     assert(!out.raw && !allocs && closes == 5);
     /* Force bounded reads with a file larger than the largest free block. */
     close_error = 0; cancel_at = UINT32_MAX; short_read = 8191; peak_request = 0;
-    alloc_limit = 40000; hashed = 0; file_bytes = sizeof(file_data);
-    memset(file_data+128, 0, sizeof(file_data)-128);
-    uint32_t hdr4[] = {1,128,4,128,512,sizeof(file_data),4};
+    alloc_limit = 40000; hashed = 0; file_bytes = V1_BYTES;
+    memset(file_data+128, 0, file_bytes-128);
+    uint32_t hdr4[] = {1,128,4,128,512,file_bytes,4};
     memcpy(file_data+8,hdr4,sizeof(hdr4));
-    uint32_t menu = sizeof(file_data)-24, menu_size = 24;
+    uint32_t menu = file_bytes-24, menu_size = 24;
     memcpy(file_data+116,&menu,4); memcpy(file_data+120,&menu_size,4);
     memcpy(file_data+menu,"FXMC01",6);
     for (uint32_t i = 0; i < 4; ++i) {
@@ -396,7 +447,7 @@ int main(void) {
         module(file_data+span[0],span[1]);
         fx_sha256(file_data+span[0],span[1],p+64);
     }
-    fx_sha256(file_data+128,sizeof(file_data)-128,file_data+72);
+    fx_sha256(file_data+128,file_bytes-128,file_data+72);
     unsigned before = open_count;
     assert(fx_port_bootpkg_load(&out,file_data+40,obs)==FX_OK);
     assert(!hashed && out.count==4 && peak_request <= alloc_limit && out.position == 640 && file_pos == 128+short_read);
@@ -426,7 +477,7 @@ int main(void) {
     assert(fx_port_bootpkg_load(&out,file_data+40,obs)==FX_OK);
     assert(fx_port_bootpkg_advance(&out,0)==FX_BOUNDS);
     fx_port_bootpkg_release(&out);
-    assert(!allocs && open_count==closes); file_bytes = sizeof(file_data);
+    assert(!allocs && open_count==closes); file_bytes = V1_BYTES;
     assert(fx_port_bootpkg_load(&out,file_data+40,obs)==FX_OK);
     assert(fx_port_bootpkg_advance(&out,0)==FX_OK);
     cancel_at=polls+1;
@@ -438,6 +489,7 @@ int main(void) {
     batched_reads();
     reopen_static();
     static_font();
+    preload();
     invalid_directory();
     static_failures();
 }

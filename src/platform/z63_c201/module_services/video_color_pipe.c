@@ -1,6 +1,11 @@
 /* camera.video.color v2 route table, clean-room log pipeline, View Assist
  * double-buffer, and independent photo_log cache helper. */
 #include "video_color_internal.h"
+#include "color_observe.h"
+#if defined(FX_FREESTANDING) && defined(__aarch64__) && defined(FX_CARD_PORT_INPUTS)
+_Atomic uint32_t fx_color_obs[CO_COUNT];
+ColorReport color_report;
+#endif
 
 extern uint32_t fx_z63_log_stock_nctg_tag(void *src, void *dst);
 extern uint32_t fx_z63_log_stock_nctg_name(void *src, void *dst);
@@ -166,9 +171,14 @@ static uint32_t record_log_type(uint32_t file_type)
 
 void fx_z63_log_m1_post(void *ctx)
 {
+    CO_HIT(CO_M1_IN);
     const uint32_t type = record_log_type(FX_Z63_VIDEO_COLOR_FILE_H265_10);
     if ((type != FX_Z63_LOG_CURVE_SLOG3 && type != FX_Z63_LOG_CURVE_LOG3G10) || !ctx)
         return;
+    if (vc_i_rgb_pending(type)) {
+        CO_SET(CO_GAMUT, 256u | type);
+        return;
+    }
     const uint8_t *base = (const uint8_t *)ctx;
     const uint8_t *cfg = *(const uint8_t *const *)(base + 0x40u);
     uint8_t *out = *(uint8_t *const *)(base + 0xa0u);
@@ -176,11 +186,14 @@ void fx_z63_log_m1_post(void *ctx)
         return;
     if (*(const uint32_t *)(cfg + 0xb8u) == 0u)
         return;
+    CO_HIT(CO_M1);
+    CO_SET(CO_GAMUT, type);
     fx_z63_log_m1_transform_3x3((int16_t *)(out + 0x12u), type);
 }
 
 void *fx_z63_log_colr_copy_gate(void *dst, const void *src, uint32_t bytes)
 {
+    CO_HIT(CO_COLR_IN);
     void *result = fx_z63_log_stock_colr_copy(dst, src, bytes);
     if (!dst || !src || (bytes != 10u && bytes != 11u) || !fx_z63_recording_session() ||
         record_log_type(FX_Z63_VIDEO_COLOR_FILE_H265_10) == FX_Z63_LOG_CURVE_NLOG)
@@ -190,6 +203,7 @@ void *fx_z63_log_colr_copy_gate(void *dst, const void *src, uint32_t bytes)
     if (memcmp(colr, bytes == 10u ? "nclc" : "nclx", 4u) == 0) {
         /* These Log/gamut pairs use Nikon's private name and unspecified CICP. */
         static const uint8_t unspecified[] = {0u, 2u, 0u, 2u, 0u, 2u};
+        CO_HIT(CO_COLR);
         memcpy(colr + 4u, unspecified, sizeof(unspecified));
     }
     return result;
@@ -259,6 +273,7 @@ uint32_t fx_z63_log_nctg_pc_name(void *src, void *dst)
     else if (dst && type == FX_Z63_LOG_CURVE_LOG3G10)
         label = k_label_log3g10;
     if (label) {
+        CO_HIT(CO_NCTG);
         uint8_t *name_field = (uint8_t *)dst + 0x360u;
         uint32_t i = 0u;
         for (; label[i] && i < 19u; ++i)
@@ -323,6 +338,7 @@ void vc_i_pipe_reset(void)
 static struct {
     uint8_t record[FX_Z63_VIDEO_COLOR_VA_BYTES];
     uint64_t slots[3];
+    uint32_t hash;
     uint32_t file_type;
 } s_va_records[2];
 static uint32_t s_va_next;
@@ -339,30 +355,70 @@ uint32_t vc_i_va_active_get(void)
     return atomic_load_explicit(&s_va_active, memory_order_acquire);
 }
 
+static int va_selection_enabled(void)
+{
+    const volatile uint8_t *index = fw_view(Z63_VC_VA_INDEX_BYTE, 1u);
+    const volatile uint32_t *variant = (const volatile uint32_t *)fw_view(Z63_VC_VA_VARIANT_WORD, 4u);
+    CO_SET(CO_VA_NATIVE, 256u);
+    if (!index || *index > 1u || !variant || *variant > 1u)
+        return 0u;
+    uint32_t native = 0u;
+    if (fx_z63_tone_state(FX_Z63_TONE_KEY_VIEW_ASSIST, &native, 0) != FX_OK) {
+        CO_SET(CO_VA_NATIVE, 257u);
+        return 0u;
+    }
+    CO_SET(CO_VA_NATIVE, 512u | (native & 255u));
+    if (native != 1u)
+        return 0u;
+    return 1;
+}
+
+static void va_switch(uint32_t next)
+{
+    const uint32_t old = atomic_exchange_explicit(&s_va_active, next, memory_order_release);
+    atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
+    CO_SET(CO_VA_HASH, 0u);
+    if (old == next)
+        return;
+    /* Stock caches the display index, not the record generation. Request one reload
+     * after publishing or withdrawing a record, including after tone rollback. */
+    const uint32_t slot = next <= 1u ? next : old;
+    uint32_t file;
+    if (slot > 1u ||
+        (!vc_i_movie_context() && !vc_i_movie_rebuild()) ||
+        fx_z63_tone_state(FX_Z63_TONE_KEY_FILE_TYPE, &file, 0) != FX_OK ||
+        file != s_va_records[slot].file_type || !va_selection_enabled())
+        return;
+    const volatile uint8_t *cache = fw_view(Z63_VC_VA_CACHE_BYTE, 1u);
+    if (cache && fw_writable(Z63_VC_VA_CACHE_BYTE, 1u))
+        *(volatile uint8_t *)cache = UINT8_MAX;
+}
+
 void vc_i_va_publish_staged(uint32_t file_type, const uint8_t record[FX_Z63_VIDEO_COLOR_VA_BYTES])
 {
     const uint32_t target = s_va_next;
     s_va_next ^= 1u;
     uint8_t *dst = s_va_records[target].record;
     memcpy(dst, record, FX_Z63_VIDEO_COLOR_VA_BYTES);
+    uint32_t hash = 2166136261u;
+    for (uint32_t i = 0; i < FX_Z63_VIDEO_COLOR_VA_BYTES; ++i)
+        hash = (hash ^ dst[i]) * 16777619u;
+    s_va_records[target].hash = hash;
     s_va_records[target].file_type = file_type;
     s_va_records[target].slots[0] = (uintptr_t)dst;
     s_va_records[target].slots[1] = (uintptr_t)(dst + 0x18u);
     s_va_records[target].slots[2] = (uintptr_t)(dst + 0x98u);
-    atomic_store_explicit(&s_va_active, target, memory_order_release);
-    atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
+    va_switch(target);
 }
 
 void vc_i_va_clear_active(void)
 {
-    atomic_store_explicit(&s_va_active, VC_VA_NONE, memory_order_release);
-    atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
+    va_switch(VC_VA_NONE);
 }
 
 void vc_i_va_restore_active(uint32_t old_va_active)
 {
-    atomic_store_explicit(&s_va_active, old_va_active, memory_order_release);
-    atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
+    va_switch(old_va_active);
 }
 
 void vc_i_va_reset(void)
@@ -396,16 +452,14 @@ const uint8_t *fx_z63_video_color_view_assist_record(uint32_t *bytes, uint32_t *
 
 uint64_t fx_z63_view_assist_table(uint32_t table)
 {
+    CO_HIT(CO_VA_IN);
     const uint32_t active = vc_i_va_active_get();
-    if (active > 1u || table >= 3u || !vc_i_log_format_active(s_va_records[active].file_type))
+    if (active > 1u || table >= 3u || !vc_i_table_context(s_va_records[active].file_type))
         return 0u;
-    const volatile uint8_t *index = fw_view(Z63_VC_VA_INDEX_BYTE, 1u);
-    const volatile uint32_t *variant = (const volatile uint32_t *)fw_view(Z63_VC_VA_VARIANT_WORD, 4u);
-    if (!index || *index > 1u || !variant || *variant > 1u)
+    if (!va_selection_enabled())
         return 0u;
-    uint32_t native = 0u;
-    if (fx_z63_tone_state(FX_Z63_TONE_KEY_VIEW_ASSIST, &native, 0) != FX_OK || native != 1u)
-        return 0u;
+    CO_SET(CO_VA_HASH, s_va_records[active].hash);
+    CO_HIT(CO_VA);
     return (uintptr_t)&s_va_records[active].slots[table];
 }
 

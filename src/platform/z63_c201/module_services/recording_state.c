@@ -1,4 +1,5 @@
 #include "recording_state.h"
+#include "camera_events.h"
 #include <stdatomic.h>
 
 #define PHASE_MASK UINT32_C(3)
@@ -6,7 +7,9 @@
 #define ID_SHIFT   4u
 #define ID_MASK    (UINT32_MAX >> ID_SHIFT)
 
-static _Atomic uint32_t s_state;
+/* The create gate samples this word before the stock wait; decode it only here. */
+_Atomic uint32_t s_state __asm__("fx_z63_recording_word");
+_Atomic uint32_t fx_z63_event_users;
 static _Atomic uint32_t s_last_id;
 /* Only the single recorder dispatcher touches this ticket. Early rejections
  * can reach the reply site without having visited the start gate. */
@@ -23,6 +26,20 @@ uint32_t fx_z63_recording_session(void)
     return fx_z63_recording_snapshot().session;
 }
 
+uint32_t fx_z63_recording_open_session(uint32_t ticket)
+{
+    const uint32_t session = ticket >> ID_SHIFT;
+    const uint32_t phase = ticket & PHASE_MASK;
+    return phase == FX_Z63_RECORDING_PREPARE || phase == FX_Z63_RECORDING_ACTIVE ? session : 0u;
+}
+
+void fx_z63_recording_created(uint32_t ticket)
+{
+    const uint32_t session = ticket >> ID_SHIFT;
+    if (session && session == fx_z63_recording_session())
+        FX_Z63_NOTIFY(FX_Z63_EV_FILE_CREATE, session, 0u, 0u);
+}
+
 uint32_t fx_z63_recording_phase(void)
 {
     return fx_z63_recording_snapshot().phase;
@@ -37,6 +54,7 @@ uint32_t fx_z63_recording_begin(void)
     while (!(id & UINT32_C(0x7fff)));
     atomic_store_explicit(&s_state, (id << ID_SHIFT) | FX_Z63_RECORDING_PREPARE, memory_order_release);
     s_task_session = id;
+    FX_Z63_NOTIFY(FX_Z63_EV_PREPARE, id, 0u, 0u);
     return id;
 }
 
@@ -45,8 +63,10 @@ static void transition(uint32_t id, uint32_t from, uint32_t to)
     if (!id || id > ID_MASK) return;
     uint32_t expected = (id << ID_SHIFT) | from;
     const uint32_t next = to ? (id << ID_SHIFT) | to : 0u;
-    (void)atomic_compare_exchange_strong_explicit(&s_state, &expected, next,
-                                                  memory_order_acq_rel, memory_order_relaxed);
+    if (atomic_compare_exchange_strong_explicit(&s_state, &expected, next,
+                                                 memory_order_acq_rel, memory_order_relaxed))
+        FX_Z63_NOTIFY(to ? FX_Z63_EV_ACTIVE : from == FX_Z63_RECORDING_PREPARE ? FX_Z63_EV_REJECT : FX_Z63_EV_IDLE,
+                      id, from >> OPEN_SHIFT, to);
 }
 
 void fx_z63_recording_opened(uint32_t session, uint32_t writer)
@@ -57,8 +77,12 @@ void fx_z63_recording_opened(uint32_t session, uint32_t writer)
     uint32_t now = atomic_load_explicit(&s_state, memory_order_acquire);
     while ((now >> ID_SHIFT) == session && (now & PHASE_MASK) == FX_Z63_RECORDING_PREPARE) {
         const uint32_t next = now | (writer << OPEN_SHIFT);
-        if (next == now || atomic_compare_exchange_strong_explicit(&s_state, &now, next,
-                                                                   memory_order_acq_rel, memory_order_acquire)) return;
+        if (next == now) return;
+        if (atomic_compare_exchange_strong_explicit(&s_state, &now, next,
+                                                     memory_order_acq_rel, memory_order_acquire)) {
+            FX_Z63_NOTIFY(FX_Z63_EV_WRITER_OPEN, session, writer, (next >> OPEN_SHIFT) & 3u);
+            return;
+        }
     }
 }
 
@@ -90,6 +114,9 @@ static uint32_t drain(int aborting)
     while (id && (now >> ID_SHIFT) == id) {
         if (atomic_compare_exchange_strong_explicit(&s_state, &now, next,
                                                     memory_order_acq_rel, memory_order_acquire)) {
+            if (now != next)
+                FX_Z63_NOTIFY(aborting ? FX_Z63_EV_ABORT : FX_Z63_EV_DRAIN, id, now & PHASE_MASK,
+                              FX_Z63_RECORDING_FINISHING);
             /* Only an abort with no file can finish at the early drain. */
             if (aborting && now != ((id << ID_SHIFT) | FX_Z63_RECORDING_PREPARE)) return 0u;
             return id;

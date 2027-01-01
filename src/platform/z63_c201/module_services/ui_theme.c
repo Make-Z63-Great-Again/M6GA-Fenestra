@@ -63,8 +63,11 @@ uint32_t fx_theme_parts(void)
     uint32_t p = 31u;
     for (uint32_t i = 0u; i < sizeof sites / sizeof *sites; ++i)
         if (fw_route(sites[i].at, sites[i].stock)) p &= ~sites[i].part;
+    if (p & PORT_THEME_PART_COLOURS) p |= PORT_THEME_PART_MOTION;
     return (p & PORT_THEME_PART_ICONS) ? p : 0u;
 }
+
+uint64_t fx_theme_ms(void) { return fw_ticks() * 1000u / fw_rate(); }
 
 const volatile uint8_t *fx_theme_icon_stock(uint32_t icon, uint32_t *mask)
 {

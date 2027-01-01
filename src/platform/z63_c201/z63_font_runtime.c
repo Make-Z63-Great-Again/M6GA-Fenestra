@@ -124,10 +124,11 @@ static int font_prepare_block(FxZ63FontBlock *b, uint32_t hif_size) {
 
 static void font_publish_block(FxPortState *s, FxZ63FeatureState *fs, FxZ63FontBlock *b) {
 #if defined(__aarch64__)
+    /* Update sizes before pointers so a larger HIF is never truncated mid-swap. */
     __asm__ volatile("dmb ish" ::: "memory");
-    *(volatile uint64_t *)(uintptr_t)Z63_C201_FONT_PTRS_SLOT = (uint64_t)(uintptr_t)&b->blk->ram_ptrs[0];
-    __asm__ volatile("dsb sy" ::: "memory");
     *(volatile uint64_t *)(uintptr_t)Z63_C201_FONT_SIZES_SLOT = (uint64_t)(uintptr_t)&b->blk->ram_sizes[0];
+    __asm__ volatile("dsb sy" ::: "memory");
+    *(volatile uint64_t *)(uintptr_t)Z63_C201_FONT_PTRS_SLOT = (uint64_t)(uintptr_t)&b->blk->ram_ptrs[0];
     __asm__ volatile("dsb sy; isb" ::: "memory");
 #else
     (void)b;
@@ -137,8 +138,20 @@ static void font_publish_block(FxPortState *s, FxZ63FeatureState *fs, FxZ63FontB
     fx_z63_sync_text_styles(s);
 }
 
+/* Reclaim detached blocks once firmware stops caching them, so repeated font toggles never exhaust Z63_FONT_BLOCKS. */
+static void font_reap_idle(FxZ63FontState *f, uint32_t active) {
+    for (uint32_t i = 0u; i < Z63_FONT_BLOCKS; ++i) {
+        FxZ63FontBlock *b = &f->blocks[i];
+        if (!b->used || i + 1u == active || i + 1u == f->pending_handle) continue;
+        if (cache_holds_hw((uint64_t)(uintptr_t)b->hif)) continue;
+        fx_port_release(b->raw);
+        memset(b, 0, sizeof(*b));
+    }
+}
+
 static int font_alloc_slot(FxZ63FontState *f, uint32_t bytes, uint32_t *out_handle) {
     if (!bytes || bytes > Z63_FONT_HIF_MAX_BYTES) return 0;
+    font_reap_idle(f, font_active_handle(f));
     for (uint32_t i = 0u; i < Z63_FONT_BLOCKS; ++i) {
         if (f->blocks[i].used) continue;
         uint32_t total = (uint32_t)sizeof(struct z63_font_block_hdr) + bytes + 511u + 64u;

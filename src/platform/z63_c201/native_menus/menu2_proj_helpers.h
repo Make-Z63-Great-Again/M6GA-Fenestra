@@ -1,6 +1,8 @@
 #ifndef FENESTRA_Z63_MENU2_PROJ_HELPERS_H
 #define FENESTRA_Z63_MENU2_PROJ_HELPERS_H
 
+#include "../../../core_port_profiles.h"
+
 /* Private helpers extracted from menu2_projection.c to keep SLOC/CC within
  * R-ARCH-06 ceilings. Zero mutable state (zero .bss). */
 
@@ -24,6 +26,72 @@ static inline uint32_t page_place(uint32_t id) {
     return FX_Z63_MENU_PLACE_NATIVE_PAGE(id & 65535u, id >> 16);
 }
 
+/* Keep the original rows paired with their event tables. Move the single
+ * quality list after all other providers have finished projecting rows. */
+static inline void place_video_quality(FxNativeRow *rows, uintptr_t *events, uint32_t *total,
+                                       uint32_t quality_id) {
+    uint32_t anchor = *total, from = *total;
+    for (uint32_t i = 0; i < *total; ++i) {
+        if (rows[i].word[6] == Z63_VN_ROW_NRAW_STOCK) anchor = i;
+        if (rows[i].word[6] == quality_id) from = i;
+    }
+    if (from == *total) return;
+    FxNativeRow quality = rows[from];
+    uintptr_t handler = events[from];
+    if (anchor >= from) {
+        /* An incompatible parent must never turn this into an appended row. */
+        --*total;
+        memmove(rows + from, rows + from + 1u, (*total - from) * sizeof(*rows));
+        memmove(events + from, events + from + 1u, (*total - from) * sizeof(*events));
+        return;
+    }
+    uint32_t to = anchor + 1u;
+    memmove(rows + to + 1u, rows + to, (from - to) * sizeof(*rows));
+    memmove(events + to + 1u, events + to, (from - to) * sizeof(*events));
+    rows[to] = quality;
+    events[to] = handler;
+}
+
+/* Native quality badges use the alignment of the N-RAW value child. Source-2
+ * text preparation has just forced its own alignment. Match the adjacent value
+ * without changing its text source or retaining any original GUI pointers. */
+static inline void align_h265_quality(const FxNativeTextProfile *tp, FxNativePage *page,
+                                      void *row, uint32_t value_id) {
+    if (!tp || page->identity != Z63_VN_IDENT_ROOT || !tp->row_lookup || !tp->value_lookup ||
+        !tp->set_alignment || tp->value_bytes < 28u ||
+        !fx_native_ram_contains(row, tp->row_bytes, 8u)) return;
+    void *content = fx_native_page_rows(page);
+    if (!fx_native_ram_contains(content, 0xd8u, 8u)) return;
+    void *anchor = ((void *(*)(uint32_t, void *))tp->row_lookup)(Z63_VN_ROW_NRAW_STOCK, content);
+    if (!fx_native_ram_contains(anchor, tp->row_bytes, 8u) || anchor == row) return;
+    void *(*child)(void *, uint32_t) = (void *(*)(void *, uint32_t))tp->value_lookup;
+    const uint32_t *from = child(anchor, tp->value_child);
+    uint32_t *to = child(row, tp->value_child);
+    if (!fx_native_ram_contains(from, tp->value_bytes, 8u) ||
+        !fx_native_ram_contains(to, tp->value_bytes, 8u) ||
+        to[2] != value_id || to[3] != 2u || from[6] > 3u || to[6] == from[6]) return;
+    ((void (*)(void *, uint32_t))tp->set_alignment)(to, from[6]);
+}
+
+static inline int slot_belongs_to_page(FxZ63FeatureState *fs, int np, const FxZ63Menu2Slot *sl) {
+    if (sl->place == page_place(projected(fs, np)->page.identity)) return 1;
+    if (np >= (int)Z63_NATIVE_PAGE_COUNT) return 0;
+    const Z63NativePageMap *map = &k_native_pages[np];
+    if (sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265)
+        return map->page_id == Z63_VN_PAGE_ROOT && sl->list_labels && sl->list_total;
+    return sl->place == map->place0 || (map->place1 && sl->place == map->place1);
+}
+
+static inline uint32_t collect_slots(FxZ63Menu2State *m, int np, uint32_t place, FxZ63Menu2Slot **slots) {
+    if (np < 0) return fx_z63_menu2_collect_locked(m, place, slots, 0u, Z63_DYNAMIC_EXTRA_MAX);
+    const Z63NativePageMap *map = &k_native_pages[np];
+    uint32_t n = fx_z63_menu2_collect_locked(m, map->place0, slots, 0u, Z63_MENU2_SLOTS);
+    if (map->page_id == Z63_VN_PAGE_ROOT)
+        n = fx_z63_menu2_collect_locked(m, FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265, slots, n, Z63_MENU2_SLOTS);
+    if (map->place1) n = fx_z63_menu2_collect_locked(m, map->place1, slots, n, Z63_MENU2_SLOTS);
+    return fx_z63_menu2_collect_locked(m, place, slots, n, Z63_MENU2_SLOTS);
+}
+
 static inline int nr_choice(const FxZ63Menu2Slot *sl) {
     return sl->gate_code == Z63_FEATURE_NLOG_NR && sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE &&
            sl->control == FX_Z63_MENU2_CONTROL_CHOICE && sl->option_count == FX_Z63_NLOG_NR_COUNT;
@@ -32,6 +100,46 @@ static inline int nr_choice(const FxZ63Menu2Slot *sl) {
 static inline int pixel_row(FxZ63FeatureState *fs, uint32_t identity, uint32_t slot) {
     return identity == Z63_RETOUCH_ID && slot < fs->menu2.catalog_count && slot + 1u == fs->pixel_slot &&
            fx_z63_pixel_pending && fx_z63_pixel_request;
+}
+
+static inline int native_slot_matches(FxZ63FeatureState *fs, int np, uint32_t idx, FxZ63Menu2Slot *sl) {
+    const Z63NativeBinding *b = &fs->projection.bindings[idx];
+    if (!(b->pages & (1u << np)) || !sl->in_use || !sl->visible ||
+        b->token != sl->token || memcmp(b->id, sl->id, sizeof(b->id))) return 0;
+    if (nr_choice(sl) && (!fx_z63_nlog_nr_menu_level || !fx_z63_nlog_nr_apply ||
+        !fx_z63_nlog_nr_menu_level(sl->owner, sl->generation, &sl->value))) return 0;
+    return slot_belongs_to_page(fs, np, sl);
+}
+
+static inline uint32_t native_link(const FxZ63Menu2Slot *sl) {
+    if (!sl->enabled) return 0u;
+    if (sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) return 1u;
+    if (sl->control == FX_Z63_MENU2_CONTROL_LIST) return 2u;
+    return 0u;
+}
+
+static inline int native_row_state(FxZ63FeatureState *fs, int np, uint32_t slot, int *enabled, uint32_t *link) {
+    *enabled = 0; *link = 0u;
+    if (slot >= Z63_MENU2_SLOTS || !atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) return 0;
+    if (atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) {
+        atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
+        return -1; /* Retry without hiding a valid row for one frame. */
+    }
+    FxZ63Menu2Slot *sl = &fs->menu2.slots[slot];
+    if (pixel_row(fs, projected(fs, np)->page.identity, slot)) {
+        int state = fx_z63_pixel_pending();
+        *enabled = state == 1 || state == 3 || (state == 2 && z63_pixel_list(fs) < Z63_MENU2_SLOTS);
+        *link = *enabled ? 2u : 0u;
+        atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
+        return state != 0;
+    }
+    int visible = native_slot_matches(fs, np, slot, sl);
+    if (visible) {
+        *enabled = sl->enabled && sl->control != FX_Z63_MENU2_CONTROL_STATUS;
+        *link = native_link(sl);
+    }
+    atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
+    return visible;
 }
 
 static inline uint32_t pixel_click(FxZ63FeatureState *fs, const FxNativePage *cur, Z63DynamicPage *d) {
@@ -157,6 +265,14 @@ static inline void record_parent_row(const FxNativePage *cur, uint32_t identity)
     uint32_t cidx = fx_native_page_row_index(cur);
     if (cd->rows && cidx < cd->count)
         fx_z63_menu3_set_parent_row(((const FxNativeRow *)cd->rows)[cidx].word[6]);
+}
+
+static inline void sync_tone_parent(const FxNativePage *page) {
+    if (page && page->identity == Z63_VN_IDENT_TONE &&
+        fx_z63_video_native_tone_parent && fx_z63_menu3_set_parent_row) {
+        uint32_t par = fx_z63_video_native_tone_parent();
+        if (par) fx_z63_menu3_set_parent_row(par);
+    }
 }
 
 #endif

@@ -138,14 +138,19 @@ def install(joint):
             header = self.get(self.get(self.current + 80, 8) + 8, 8)
             title = self.get(header + 68)
             assert self.text(title) == self.text(title, 9) == 'SDR 格式'
-            assert [(self.text(t), i) for t, i, _ in child] == [('JPEG', 0x7f73), ('HEIF', 0x7f74)]
+            count = self.get(self.slot(before[0][0]) + 36)  # FxZ63Menu2Slot.option_count
+            assert count in (2, 3)
+            expected = [('JPEG', 0x7f73), ('HEIF', 0x7f74), ('HEIF 超精细', 0x7f75)]
+            assert [(self.text(t), i) for t, i, _ in child] == expected[:count]
+            if count == 3:
+                assert self.text(child[2][0], 9) == 'HEIF 超高畫質'
             callbacks = self.get(self.current + 40, 8)
             assert self.get(callbacks + 16, 8) == 0x403c32c8
             assert self.call(self.get(callbacks, 8), self.current) == 1
-            heif = int(self.label() == 'SDR: HEIF')
+            heif = self.slots()['phototls.sdr'][3]
             assert self.get(self.current + 50, 2) == heif
             assert self.focus == 0x7f73 + heif
-            assert self.marks[0x7f73] == 1 - heif and self.marks[0x7f74] == heif
+            assert all(self.marks[0x7f73 + i] == (i == heif) for i in range(count))
             assert before == (self.slots()['phototls.sdr'], self.settings[TONE], self.armval())
             return child
 
@@ -154,13 +159,18 @@ def install(joint):
             assert self.fire(child, value, ev) == 45
             sl = self.slots()['phototls.sdr']
             assert sl[3] == value and sl[6] == 1 and not self.armval()
-            assert self.text(self.tone()[0][0]) == 'SDR: JPEG'
+            assert self.text(self.tone()[0][0]) == (
+                'SDR: JPEG', 'SDR: HEIF (应用中)', 'SDR: HEIF 超精细 (应用中)')[value]
+            # Reopening before even one worker tick must keep the absolute pick.
+            child = self.open_sdr()
+            assert self.fire(child, value, 0x2ab) == 45
+            assert not self.armval() and self.slots()['phototls.sdr'][6] == 1
             self.current = 0
 
         def click(self, key):
             if key != 'sdr':
                 return super().click(key)
-            self.choose(1 - self.slots()['phototls.sdr'][3])
+            self.choose(int(not self.slots()['phototls.sdr'][3]))
 
         def stale(self, mode):
             # The external stale case expects the removed third row on restoration.
@@ -214,7 +224,9 @@ def check_menu(joint, case):
         assert len(rows) == (3 if case == 'before' else 2)
         slot = r.slots().get('phototls.sdr')
         assert bool(slot and slot[4]) == (case == 'before')
-        assert r.slots()['phototls.raw'][4] and not (slot and slot[6])
+        # Older fixture modules expose the separate RAW crop switch.
+        raw = r.slots().get('phototls.raw')
+        assert (raw is None or raw[4]) and not (slot and slot[6])
         r.step(100)
         r.capture(0, 90)
         return
@@ -233,6 +245,21 @@ def check_menu(joint, case):
     assert r.fire(child, 1, 0x2ab) == 45 and not r.slots()['phototls.sdr'][6]
     r.on()
     r.capture(1, 91)
+    if len(child) == 3:
+        r.choose(2)
+        r.step(130)
+        assert r.armval() and r.label() == 'SDR: HEIF 超精细'
+        arm = r.armval()
+        assert r.fire(r.open_sdr(), 2, 0x2b8) == 45
+        assert r.armval() == arm and not r.slots()['phototls.sdr'][6]
+        r.choose(1)
+        r.choose(2)
+        r.choose(1)
+        r.step(130)
+        assert r.armval() and r.label() == 'SDR: HEIF'
+    arm = r.armval()
+    assert r.fire(r.open_sdr(), 1, 0x2b8) == 45
+    assert arm and r.armval() == arm and not r.slots()['phototls.sdr'][6]
     assert r.fire(r.open_sdr(), 0, 0x2b2) == 45 and r.armval()
     r.choose(0, 0x2db)
     r.capture(0, 92)

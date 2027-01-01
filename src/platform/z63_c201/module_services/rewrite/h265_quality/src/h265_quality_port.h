@@ -3,6 +3,7 @@
 #define H265_QUALITY_PORT_H
 #include "../../common/rw_base.h"
 #include "../h265_quality_record.h"
+#include "h265_quality_rule.h"
 
 /* ---- Supplied by the maintainers ---- */
 
@@ -33,6 +34,11 @@ uint32_t rwhq_port_hook_installed(void);
 
 /* Route handler for the last instruction of the row selector. */
 void *rwhq_copy_row(void *to, const void *from, uint64_t bytes);
+/* Remaining-time display helper: scales stock byte/s with the active H.265 setting for the
+ * exact rate-table row selected by the display arguments. Never touches stop limits. */
+uint32_t rwhq_display_rate(uint32_t stock_byte_rate, uint32_t w0, uint32_t w1, uint32_t w3);
+uint32_t rwhq_scale_display_bps(const RwhqRow *row, uint32_t stock_byte_rate, uint32_t percent,
+                               uint32_t formats);
 
 /* The same with the return address given, for tests. */
 void *rwhq_copy_row_for(void *to, const void *from, uint64_t bytes, uint64_t return_address);
@@ -48,6 +54,12 @@ void rwhq_recheck(void);
 /* `reply` is always filled, also when the request is refused. */
 FxResult rwhq_call(uint64_t lease, uint32_t operation, const void *data, uint32_t bytes, RwhqStatus *reply);
 
-/* First step of the camera's shutdown, from any task. Nothing can be set afterwards. */
+/* Read-only, lease-scoped diagnostics. Serialized like rwhq_call. */
+uint32_t rwhq_copy_count(void);
+uint32_t rwhq_copy_contention(void);
+FxResult rwhq_copies(uint64_t lease, uint32_t after, RwhqCopies *out);
+
+/* Close from any task. Only an explicit gate-on or successful warm restart reopens. */
 void rwhq_shutdown(void);
+void rwhq_resume(void);
 #endif

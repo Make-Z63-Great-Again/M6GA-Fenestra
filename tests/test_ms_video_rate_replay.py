@@ -13,7 +13,7 @@ else:
 MS, PIE, STACK = rec.MS, rec.PIE, rec.STACK
 if rec.Uc:
     X0 = rec.X0
-HOOKS = ['rwhq_copy_row', 'rwpr_start_stub', 'rwpr_on_describe']
+HOOKS = ['rwhq_copy_row', 'rwhq_display_rate_gate', 'rwpr_start_stub', 'rwpr_on_describe']
 GRADES = [(b'apch', b'Apple ProRes 422 HQ'), (b'apcn', b'Apple ProRes 422'),
           (b'apcs', b'Apple ProRes 422 LT'), (b'apco', b'Apple ProRes 422 Proxy')]
 
@@ -34,6 +34,11 @@ FxResult check_grades(uint32_t count);
 int fx_z63_app_ready(void) { return 1; }
 static int master_off;
 int fx_z63_port_master_on(void) { return !master_off; }
+FxResult detach_grades(void) {
+    if (check_grades(3u) != FX_OK) return FX_STATE;
+    fx_z63_menu3_detach_token(2u); /* MENU in run_plugin */
+    return check_grades(0u);
+}
 FxResult lose_capability(void) {
     master_off = 1;
     for (unsigned i = 0; i < 3; ++i) fx_z63_rewrite_tick();
@@ -57,7 +62,8 @@ FxResult select_percent(uint32_t percent) {
 typedef struct {
     uint32_t visible, opens, closes, changes, files, enabled;
     uint16_t status[FX_Z63_MENU2_OPTION_UTF16];
-    uint32_t next_grade, native_rows, percent_row, active, cfg;
+    uint32_t next_grade, native_rows, next_rate, active, cfg;
+    uint32_t list_bound, list_ready, list_visible, sync_owner;
 } Observed;
 FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
     static FxServiceExchange exchange;
@@ -67,7 +73,13 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
     FxServiceRequest *q = &exchange.request;
     FxServiceReply *a = &exchange.reply;
     enum { CARD = 1, MENU, QUALITY, GRADE };
+    enum { GATE = 5, LIST = 7 };
     if (presses & 8u) { seen->cfg = 1u; presses &= ~8u; }
+    if (presses & 64u) { seen->sync_owner = 1u; presses &= ~64u; }
+    FxPlatformOwner bound = {.owner = 1u, .generation = 1u};
+    FxPlatformOwner *service_owner = seen->sync_owner ? &bound : 0;
+    int fail_list = presses & 32u;
+    presses &= ~32u;
     if (presses & 16u) {
         if (!fx_z63_menu3_dispatch_mutex_pick(2u, 0x116u, 1u, 0u, 1)) return FX_EMPTY;
         seen->next_grade = 0u;
@@ -108,10 +120,10 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
         }
         if (q->arg[0] != FX_BIND_CALL) return FX_ARGUMENT;
         uint32_t op = (uint32_t)q->arg[2];
-        if ((q->arg[1] == QUALITY && op != RWHQ_OP_STATUS) || (q->arg[1] == GRADE && op != PRORES_GRADE_STATUS))
+        if ((q->arg[1] == QUALITY && op != RWHQ_OP_STATUS && op != RWHQ_OP_COPIES) || (q->arg[1] == GRADE && op != PRORES_GRADE_STATUS))
             ++seen->changes;
-        if (q->arg[1] == QUALITY) a->result = fx_z63_h265_rate_service.shared(FX_RESOURCE_CALL, 0, QUALITY, q, a);
-        else if (q->arg[1] == GRADE) a->result = fx_z63_prores_grade_service.call(0, op, q, a);
+        if (q->arg[1] == QUALITY) a->result = fx_z63_h265_rate_service.shared(FX_RESOURCE_CALL, service_owner, QUALITY, q, a);
+        else if (q->arg[1] == GRADE) a->result = fx_z63_prores_grade_service.call(service_owner, op, q, a);
         else if (q->arg[1] == CARD) {
             if (op == FX_FILE_OPEN) {
                 FxFileRequest file;
@@ -123,7 +135,7 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
                 if (seen->cfg) a->value[0] = 17u;
                 else a->result = FX_EMPTY;
             } else if (op == FX_FILE_READ && seen->cfg == 1u) {
-                memcpy(a->data, "02", 2u);
+                memcpy(a->data, "32", 2u);  /* saved 30% and LT */
                 a->bytes = 2u;
                 seen->cfg = 2u;
             } else if (op != FX_FILE_QUERY && op != FX_FILE_READ && op != FX_FILE_CLOSE) return FX_IO;
@@ -139,7 +151,7 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
             op &= 255u;
             if (op == FX_Z63_MENU2_PLACE_INFO)
                 a->value[0] = (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE) | (1u << FX_Z63_MENU_PLACE_OWN_PAGE) |
-                              (1u << FX_Z63_MENU_PLACE_CAT_VIDEO);
+                              (1u << FX_Z63_MENU_PLACE_CAT_VIDEO) | (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265);
             else if (op == FX_Z63_MENU2_REGISTER) {
                 FxZ63Menu2Row row;
                 if (q->bytes != sizeof row) return FX_ARGUMENT;
@@ -149,23 +161,48 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
                     a->value[0] = 3;
                 else if (row.place == FX_Z63_MENU_PLACE_CAT_VIDEO && row.control == FX_Z63_MENU2_CONTROL_TOGGLE &&
                          !row.value && row.visible && row.enabled && !memcmp(row.id, "vidrate.gate", 13))
-                    a->value[0] = 5;
-                else if (row.place == FX_Z63_MENU_PLACE_OWN_PAGE && row.control == FX_Z63_MENU2_CONTROL_CHOICE &&
-                         !memcmp(row.id, "vidrate.percent", 16) && !seen->percent_row)
-                    a->value[0] = seen->percent_row = 1;
-                else return FX_ARGUMENT;
+                    a->value[0] = GATE;
+                else if (row.place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265 && row.control == FX_Z63_MENU2_CONTROL_LIST &&
+                         !row.visible && !row.enabled && !seen->list_bound &&
+                         !memcmp(row.id, "vidrate.h265", sizeof "vidrate.h265") &&
+                         !memcmp(row.title_zh, u"视频品质（H265）", sizeof u"视频品质（H265）") &&
+                         row.title_en[0] && row.help_zh[0] && row.help_en[0]) {
+                    a->value[0] = LIST;
+                    seen->list_bound = 1;
+                    ++seen->native_rows;
+                } else return FX_ARGUMENT;
+            } else if (op == FX_Z63_MENU2_LIST_SET) {
+                static const uint16_t labels[][5] = {u"100%", u"60%", u"45%", u"30%", u"20%"};
+                FxZ63Menu2ListChunk chunk;
+                if (!seen->list_bound || q->bytes != sizeof chunk) return FX_ARGUMENT;
+                memcpy(&chunk, q->data, sizeof chunk);
+                if (chunk.handle != LIST || chunk.offset || chunk.total != 5 || chunk.selected >= 5 ||
+                    chunk.count != 5 || chunk.reserved) return FX_ARGUMENT;
+                if (fail_list) { a->result = FX_BUDGET; continue; }
+                for (unsigned i = 0; i < chunk.count; ++i)
+                    if (memcmp(chunk.labels[i], labels[i], sizeof labels[i])) return FX_INTEGRITY;
+                seen->list_ready = 1;
+                seen->next_rate = chunk.selected;
             } else if (op == FX_Z63_MENU2_UNREGISTER) {
-                if (!seen->percent_row) return FX_ARGUMENT;
-                seen->percent_row = 0;
+                uint32_t handle;
+                memcpy(&handle, q->data, sizeof handle);
+                if (q->bytes != 8 || handle != LIST || !seen->list_bound) return FX_ARGUMENT;
+                seen->list_bound = seen->list_ready = seen->list_visible = seen->next_rate = 0;
+                --seen->native_rows;
             } else if (op == FX_Z63_MENU2_EVENT) {
                 uint32_t handle;
                 memcpy(&handle, q->data, sizeof handle);
-                if (handle != 5 && (handle != 1 || !seen->percent_row)) return FX_ARGUMENT;
-                uint32_t bit = handle == 5 ? 4u : 1u;
+                if (q->bytes != 8 || (handle != GATE && (handle != LIST || !seen->list_bound))) return FX_ARGUMENT;
+                uint32_t bit = handle == GATE ? 4u : 1u;
                 if (!(presses & bit)) a->result = FX_EMPTY;
                 else {
-                    if (handle == 5) seen->enabled ^= 1u;
-                    FxZ63Menu2Event event = {handle, 1u, handle == 5 ? seen->enabled : 1u, 0u};
+                    if (handle == GATE) seen->enabled ^= 1u;
+                    else {
+                        if (!seen->list_visible || (presses >> 8) >= 5) return FX_ARGUMENT;
+                        seen->next_rate = presses >> 8;
+                        presses &= 255u;
+                    }
+                    FxZ63Menu2Event event = {handle, 1u, handle == GATE ? seen->enabled : seen->next_rate, 0u};
                     memcpy(a->data, &event, sizeof event);
                     a->bytes = sizeof event;
                 }
@@ -177,11 +214,14 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
                 if (update.handle == 3) {
                     memcpy(seen->status, update.options[0], sizeof seen->status);
                     seen->visible = update.visible && update.enabled;
-                } else if (update.handle != 1 || !seen->percent_row) return FX_ARGUMENT;
+                } else if (update.handle == LIST && seen->list_ready) {
+                    seen->list_visible = update.visible && update.enabled;
+                } else return FX_ARGUMENT;
             } else return FX_ARGUMENT;
         } else return FX_ARGUMENT;
     }
-    if (check_grades(seen->native_rows) != FX_OK) return FX_INTEGRITY;
+    if (seen->list_bound != seen->list_visible) return FX_INTEGRITY;
+    if (check_grades(seen->native_rows - seen->list_bound) != FX_OK) return FX_INTEGRITY;
     seen->active = fx_z63_menu3_active_mutex(2u, 0x116u, 1u);
     return presses ? FX_TIMEOUT : FX_OK;
 }
@@ -190,16 +230,20 @@ FxResult run_plugin(FxModuleEntry entry, uint32_t presses, Observed *seen) {
 
 GRADE_LABELS = r'''
 #include "native_menus/menu3_projection.h"
+#include "native_menus/video_native_pages_addrs.h"
 #include "fenestra_memory.h"
 FxResult check_grades(uint32_t count) {
     FxNativeRow rows[3] = {0};
-    if (fx_z63_m3_proj_grade_labels(rows, 1u) != (count == 4u)) return FX_INTEGRITY;
-    if (count == 4u) {
+    if ((count && count != 3u) || fx_z63_m3_proj_grade_labels(rows, 1u) != (count == 3u)) return FX_INTEGRITY;
+    if (count) {
         FxZ63Menu3RenderRow target;
         if (fx_z63_m3_proj_collect(2u, 0x117u, 0x31b9u, &target, 1u) ||
-            fx_z63_m3_proj_collect(2u, 0x117u, 0x31bau, &target, 1u) != 1u ||
-            target.control != FX_Z63_MENU2_CONTROL_SUBPAGE || memcmp(target.id, "vidrate.h265", 13))
-            return FX_INTEGRITY;
+            fx_z63_m3_proj_collect(2u, 0x117u, 0x31bau, &target, 1u)) return FX_INTEGRITY;
+        for (unsigned i = 0; i < Z63_VN_RATE_COUNT; ++i) {
+            FxNativeRow row = {0};
+            if (fx_z63_m3_proj_mutex_label(&row, Z63_VN_PAGE_FILE, Z63_VN_M3_GROUP_RATES,
+                                           Z63_VN_RATE_BASE + i)) return FX_INTEGRITY;
+        }
         static const char *const names[] = {"ProRes 422", "ProRes 422 LT", "ProRes 422 Proxy"};
         for (unsigned i = 0; i < 3; ++i) {
             const uint16_t *name, *help;
@@ -229,7 +273,7 @@ class RateReplay(rec.RecorderReplay):
             from test_z63_milestone2_host import STUB_PROFILE
         (out / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
         shim = out / 'rates.c'
-        shim.write_text(SHIM, encoding='ascii')
+        shim.write_text(SHIM, encoding='utf-8')
         labels = out / 'labels.c'
         labels.write_text(GRADE_LABELS, encoding='ascii')
         objects = rec.build.compile_pie_sources(out, 'rates', [
@@ -239,16 +283,17 @@ class RateReplay(rec.RecorderReplay):
             rec.ROOT / 'src/memory.c', MS / 'video_rates.c', MS / 'rewrite_port.c',
             *(MS.parent / 'native_menus' / (name + '.c') for name in ('menu3_registry', 'menu3_ops', 'menu3_query', 'menu3_projection', 'menu3_stock_ui')),
             *rates.H265.glob('*.c'), *rates.PRORES.glob('*.c'), rates.PRORES / 'prores_grades_start_stub.S',
+            rates.H265 / 'h265_quality_gates.S',
         ], defines=cls.facts,
             includes=(out, MS, MS.parent, MS / 'port_abi', rates.H265, rates.PRORES, MS / 'rewrite/common'))
-        return objects, HOOKS + ['rwhq_attach', 'select_percent', 'rwpr_writer_enable', 'run_plugin', 'lose_capability', 'video_page', 'check_video_titles']
+        return objects, HOOKS + ['rwhq_attach', 'select_percent', 'rwpr_writer_enable', 'run_plugin', 'lose_capability', 'video_page', 'check_video_titles', 'detach_grades']
 
     def setUp(self):
         super().setUp()
         u = self.cpu
         for page, size in ((0x402fb000, 0x6000), (0x40c32000, 0x7000), (0x40c61000, 0x9000),
                            (0x40c4b000, 0x1000), (0x40ca3000, 0x1000), (0x40cb3000, 0x3000), (0x40ce5000, 0x1000),
-                           (0x40cef000, 0x1000), (0x40d1b000, 0x1000), (0x40d22000, 0x2000),
+                           (0x40cef000, 0x1000), (0x40d07000, 0x2000), (0x40d1b000, 0x1000), (0x40d22000, 0x2000),
                            (0x4163b000, 0x1000), (0x4184b000, 0x7000), (0x41864000, 0x1000),
                            (0x42ac0000, 0x2000), (0x42b65000, 0x1000), (0x42b6c000, 0x1000),
                            (0x42b71000, 0x1000)):
@@ -258,6 +303,7 @@ class RateReplay(rec.RecorderReplay):
         for page in (0xa02e61000, 0xa02e62000, 0xa02e63000, 0xa02e76000, 0xa02fcd000,
                      0xa02fce000, 0xa03058000, 0xa03059000, 0xa03324000):
             u.mem_map(page, 4096)
+        u.mem_map(0xa03415000, 0x3000)  # C2.01 shared per-row flags
         routes = rec.build._load_z63_module_service_routes(self.image)
         hooks = {r['symbol']: r for r in routes if r['symbol'] in HOOKS}
         for name in HOOKS:
@@ -269,8 +315,11 @@ class RateReplay(rec.RecorderReplay):
         u = self.cpu
         for i, arg in enumerate(args):
             u.reg_write(X0 + i, arg)
-        u.reg_write(rec.LR, PIE + 0xf000)
-        self.run_to(PIE + self.symbols[name][0], PIE + 0xf000, count)
+        # RecorderReplay reserves the last page outside the linked image.
+        # A fixed 0xf000 sentinel can fall inside rwpr_writer_state.
+        done = PIE + self.pie_extent - 4096
+        u.reg_write(rec.LR, done)
+        self.run_to(PIE + self.symbols[name][0], done, count)
         self.assertEqual(u.reg_read(X0), 0, name)
 
     def word(self, address):
@@ -293,12 +342,9 @@ class RateReplay(rec.RecorderReplay):
         row, expected = self.select_row(1, depth, size, fps, index)
         bps, = struct.unpack_from('<I', expected, 28)
         target = bps * percent // 100
+        # Compare actual targets, not just whether each menu choice lowered the rate.
         if size == 1:  # unused 8K rows
             target = bps
-        elif bps >= 288000000:
-            target = max(target, 288000000)
-        elif bps >= 240000000:
-            target = max(target, 240000000)
         struct.pack_into('<I', expected, 28, target)
         self.assertEqual(row, expected)
         self.check_channel(expected)
@@ -406,22 +452,20 @@ class RateConsumers(RateReplay):
             cpu.reg_write(X0, 0)
             cpu.reg_write(rec.PC, cpu.reg_read(rec.LR))
 
-        for pc in (0x403ee108, 0x403ffcd0, 0x403ffcd4, 0x403ffcec, 0x403c0ffc, 0x403ada94,
+        for pc in (0x40590708, 0x40590fc0, 0x403ee108, 0x403ffcd0, 0x403ffcd4, 0x403ffcec, 0x403c0ffc, 0x403ada94,
                    0x4058fe68, 0x405907dc, 0x40590c28, 0x403c2f78, 0x403bf168,
                    0x403e5e70, 0x40403ad0, 0x403fba54, 0x403e6ea8, 0x403c2d14):
             u.hook_add(UC_HOOK_CODE, stub_fw, begin=pc, end=pc)
         self.call('check_video_titles', count=2500000)
 
-    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
-    def test_native_grade_and_percent(self):
-        """Use stock row/event tables, the projected handlers and the real WLM."""
+    def native_picker(self, restore=False, bind=True):
         from unicorn import UC_HOOK_CODE
 
         self.prepare_prores()
         self.load_plugin()
         self.tick(0)
-        self.tick(4)
-        self.assertEqual(self.menu_counts, (4, 1))
+        self.tick(4 | (8 if restore else 0) | (64 if bind else 0))
+        self.assertEqual(self.menu_counts, (4, 3 if restore else 0))
         u = self.cpu
         for start, size in ((0x403ad000, 0x54000), (0x40403000, 0x1000), (0x4058f000, 0x3000),
                             (0x42bd1000, 4096), (0x43cb5000, 8192), (0x43ceb000, 0x3000),
@@ -433,8 +477,17 @@ class RateConsumers(RateReplay):
         parent = STACK + 0x6500
         file, prores, h265 = 0x06000f06, 0x06000f3d, 0x06000f3e
         settings = {file: 3, prores: 2, h265: 0}
-        marked = set()
+        flags = [0xa03415a48 + rid - 0x298a for rid in (11821, 11822, 11823, 0x31e1)]
+        self.picker_parent, self.picker_flags = parent, flags
+        for at, value in zip(flags, (1, 1, 1, 0)):
+            u.mem_write(at, bytes([value]))
+        marked, disabled = set(), set()
         reject = []
+        confirmation = []
+        writes = []
+        grade_commit = PIE + self.symbols.get('fx_z63_video_grade_reserved', self.symbols['fx_z63_video_menu_grade'])[0]
+        u.hook_add(UC_HOOK_CODE, lambda cpu, *_: confirmation.append(cpu.reg_read(X0 + 2)),
+                   begin=grade_commit, end=grade_commit)
 
         def boundary(cpu, pc, _size, _arg):
             a, b, c = (cpu.reg_read(X0 + i) for i in range(3))
@@ -444,7 +497,12 @@ class RateConsumers(RateReplay):
                 cpu.mem_write(a, bytes(cpu.mem_read(parent, 8)))
             elif pc == 0x403ffcd0:
                 result = settings[a]
+            elif pc == 0x403e6ea8:
+                confirmation.append('sync')
+            elif pc in (0x40590708, 0x40590fc0):
+                writes.append(pc)  # direct stock fallback bypasses native grade admission
             elif pc == 0x403ffcd4:
+                writes.append(pc)
                 self.assertEqual(a, file)
                 if reject:
                     self.assertEqual(reject.pop(), 'file')
@@ -452,6 +510,7 @@ class RateConsumers(RateReplay):
                 else:
                     settings[a] = b
             elif pc == 0x403ffcec:
+                writes.append(pc)
                 self.assertEqual(c, 2)
                 keys = struct.unpack('<2I', cpu.mem_read(a, 8))
                 self.assertIn(keys, ((file, prores), (file, h265)))
@@ -464,6 +523,9 @@ class RateConsumers(RateReplay):
                     settings.update(zip(keys, values))
             elif pc == 0x403c0ffc:
                 (marked.add if c else marked.discard)(b)
+            elif pc == 0x403c2f78:
+                (disabled.add if c else disabled.discard)(b)
+                return  # run the original C2.01 shared row-state setter
             elif pc == 0x403ada94:
                 result = 0  # no label widget
             cpu.reg_write(X0, result)
@@ -475,10 +537,179 @@ class RateConsumers(RateReplay):
             u.hook_add(UC_HOOK_CODE, boundary, begin=pc, end=pc)
 
         def pick(page, row, event, dest):
+            disabled.clear()
+            confirmation.clear()
             self.call('video_page', page, row, event, dest, parent, count=2500000)
+            if page == 0x116:
+                self.assertTrue({9, 10, 11, 12, 15, 16, 17, 18} <= disabled)
+                self.assertTrue(marked.isdisjoint(range(0x7200, 0x7208)))
 
+        return pick, settings, (file, prores, h265), marked, reject, confirmation, writes
+
+    def grade_interrupt(self, stop, page, row, nested=False, detach=False):
+        """Run the native GUI, then take Menu3 on a separate stack or reenter HQ."""
+        u = self.cpu
+        done = PIE + self.pie_extent - 4096
+        callback = PIE + self.symbols['vn_file_pick' if page == 0x116 else 'vn_tone_pick'][0]
+        start = PIE + self.symbols['video_page'][0]
+        for i, arg in enumerate((page, row, 0x2db, 0x713 if page == 0x116 else 0x714, self.picker_parent)):
+            u.reg_write(X0 + i, arg)
+        u.reg_write(rec.LR, done)
+        self.run_to(start, callback, 2500000)
+        nav = u.reg_read(X0)
+        pause = PIE + self.symbols[stop][0] if stop else callback
+        if pause != callback:
+            self.run_to(callback, pause, 2500000)
+        gui = u.context_save()
+        u.reg_write(rec.SP, STACK - 0x4000)
+        u.reg_write(rec.LR, done)
+        if detach:
+            self.call("detach_grades", count=2500000)
+        elif nested:
+            u.reg_write(X0, nav)
+            self.run_to(callback, done, 30000000)
+        else:
+            self.run_to(PIE + self.symbols['fxi_m3_lock'][0], done, 50000)
+            self.assertEqual(u.reg_read(X0), 1)
+        u.context_restore(gui)
+        self.run_to(pause, done, 30000000)
+        self.assertEqual(u.reg_read(X0), 0)
+        if not nested and not detach:
+            u.reg_write(rec.LR, done)
+            self.run_to(PIE + self.symbols['fxi_m3_unlock'][0], done, 50000)
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_grade_detach_before_dispatch(self):
+        _, settings, keys, _, _, confirmation, writes = self.native_picker(restore=True)
+        self.grade_interrupt('fx_z63_menu3_dispatch_grade', 0x116, 11823, detach=True)
+        self.assertEqual((writes, confirmation, settings[keys[0]]), ([0x403ffcd4, 0x403ffcec], [], 3))
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_grade_locked_hq_is_not_unregistered(self):
+        pick, settings, keys, _, _, confirmation, writes = self.native_picker(restore=True)
+        initial = settings.copy()
+        self.grade_interrupt(None, 0x116, 0x31b9)
+        self.assertEqual((writes, confirmation, settings), ([], [], initial))
+        self.tick(0)
+        self.assertEqual(self.active_grade, 11822)
+        pick(0x116, 0x31b9, 0x2db, 0x713)
+        self.assertEqual(confirmation, [0, 'sync'])
+        self.tick(0)
+        self.assertEqual(self.active_grade, 0)
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_grade_late_registry_contention(self):
+        pick, settings, keys, _, _, confirmation, writes = self.native_picker(restore=True)
+        for grade, row in enumerate((0x31b9, 11821, 11822, 11823)):
+            for tone in (False, True):
+                settings[keys[0]] = 3
+                if tone:
+                    pick(0x116, row, 0x2b3, 0x117)
+                writes.clear()
+                confirmation.clear()
+                self.grade_interrupt('fx_z63_menu3_dispatch_grade', 0x117 if tone else 0x116,
+                                     0x30fc if tone else row)
+                self.assertEqual((writes, confirmation, settings[keys[0]]),
+                                 ([0x403ffcec if tone else 0x403ffcd4], [grade, 'sync'], 4))
+                self.tick(0)
+                self.assertEqual(self.active_grade, row if grade else 0)
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_grade_hq_reentry_during_writer(self):
+        pick, settings, keys, _, _, confirmation, writes = self.native_picker(restore=True)
+        for tone in (False, True):
+            settings[keys[0]] = 3
+            if tone:
+                pick(0x116, 0x31b9, 0x2b3, 0x117)
+            writes.clear()
+            confirmation.clear()
+            self.grade_interrupt('fx_z63_video_grade_reserved', 0x117 if tone else 0x116,
+                                 0x30fc if tone else 0x31b9, nested=True)
+            self.assertEqual((writes, confirmation, settings[keys[0]]),
+                             ([0x403ffcec if tone else 0x403ffcd4], [0, 'sync'], 4))
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_grade_busy_precedes_stock_setters(self):
+        """Pause a real background tick after enter() and switch to the GUI stack."""
+        pick, settings, keys, _, _, confirmation, writes = self.native_picker()
+        u = self.cpu
+        done = PIE + self.pie_extent - 4096
+        tick = PIE + self.symbols['fx_z63_rewrite_tick'][0]
+        check = PIE + self.symbols['rwhq_recheck'][0]
+        initial = settings.copy()
+        for row in (0x31b9, 11821, 11822, 11823):
+            gui = u.context_save()
+            u.reg_write(rec.SP, STACK - 0x4000)
+            for dest in (done, done, check):
+                u.reg_write(rec.LR, done)
+                self.run_to(tick, dest, 100000)
+            worker = u.context_save()
+            u.context_restore(gui)
+            pick(0x116, row, 0x2db, 0x713)
+            self.assertEqual((writes, confirmation, settings), ([], [], initial))
+            pick(0x116, row, 0x2b3, 0x117)
+            pick(0x117, 0x30fb, 0x2b8, 0x714)
+            self.assertEqual((writes, confirmation, settings), ([], [], initial))
+            u.context_restore(worker)
+            self.run_to(check, done, 100000)
+            u.context_restore(gui)
+        pick(0x117, 0x30fb, 0x2b8, 0x714)
+        self.assertEqual((writes, confirmation, settings[keys[0]]), ([0x403ffcec], [3, 'sync'], 4))
+        self.tick(0)
+        self.assertEqual(self.active_grade, 11823)
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_grade_pick_excludes_tick_and_nested_pick(self):
+        """Run a competing tick and a nested file pick while the setter is pending."""
+        from unicorn import UC_HOOK_CODE
+        pick, settings, keys, _, _, confirmation, writes = self.native_picker(restore=True)
+        u = self.cpu
+        done = PIE + self.pie_extent - 4096
+        tick = PIE + self.symbols['fx_z63_rewrite_tick'][0]
+        check = PIE + self.symbols['rwhq_recheck'][0]
+        checks = []
+        u.hook_add(UC_HOOK_CODE, lambda *_: checks.append(1), begin=check, end=check)
+        # Stop at the native setter, before the fixture supplies its return.
+        for i, arg in enumerate((0x116, 11823, 0x2b8, 0x713, STACK + 0x6500)):
+            u.reg_write(X0 + i, arg)
+        u.reg_write(rec.LR, done)
+        self.run_to(PIE + self.symbols['video_page'][0], 0x403ffcd4, 2500000)
+        gui = u.context_save()
+        u.reg_write(rec.SP, STACK - 0x4000)
+        for _ in range(3):
+            u.reg_write(rec.LR, done)
+            self.run_to(tick, done, 100000)
+        self.assertEqual(checks, [])
+        # The real worker can poll while the GUI holds admission. Keep saved LT and H.265 30%.
+        self.tick(0)
+        self.assertEqual((self.menu_counts, self.active_grade), ((4, 3), 11822))
+        pick(0x116, 11823, 0x2db, 0x713)
+        self.assertEqual((writes, confirmation), ([], []))
+        u.context_restore(gui)
+        self.run_to(0x403ffcd4, done, 2500000)
+        self.assertEqual(u.reg_read(X0), 0)
+        self.assertEqual((writes, confirmation, settings[keys[0]]), ([0x403ffcd4], [3, 'sync'], 4))
+        for _ in range(3):
+            u.reg_write(rec.LR, done)
+            self.run_to(tick, done, 100000)
+        self.assertEqual(checks, [1])
+        self.begin()  # bound service must already own Proxy before the WLM sees its event
+        self.encode_grade(3)
+        self.writer(True)
+        self.reply(True, 2)
+        self.stop()
+        self.tick(0)
+        self.assertEqual((self.menu_counts, self.active_grade), ((4, 3), 11823))
+        self.begin()
+        self.assertTrue(self.h265(0, 2, 6, 30))
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_native_grade_and_percent(self):
+        """Use stock row/event tables, the projected handlers and the real WLM."""
+        pick, settings, (file, prores, h265), marked, reject, confirmation, _ = self.native_picker(bind=False)
         reject.append('file')
         pick(0x116, 11821, 0x2db, 0x713)
+        self.assertEqual(confirmation, [])
         self.tick(0)
         self.assertEqual((self.active_grade, settings[file], reject), (0, 3, []))
         pick(0x116, 11821, 0x2b3, 0x117)
@@ -487,8 +718,19 @@ class RateConsumers(RateReplay):
         self.tick(0)
         self.assertEqual((self.active_grade, settings[file], settings[prores], reject), (0, 3, 2, []))
         pick(0x116, 11822, 0x2b8, 0x713)  # direct OK selects LT, leaves the tone alone
+        self.assertEqual(confirmation, [2, 'sync'])
         self.tick(0)
         self.assertEqual((self.active_grade, settings[file], settings[prores]), (11822, 4, 2))
+        # Matching readback cannot turn a rejected setter into a successful grade change.
+        reject.append('file')
+        pick(0x116, 0x31b9, 0x2db, 0x713)
+        self.assertEqual(confirmation, [])
+        pick(0x116, 0x31b9, 0x2b3, 0x117)
+        reject.append('partial')
+        pick(0x117, 0x30fc, 0x2b8, 0x714)
+        self.assertEqual(confirmation, [])
+        self.tick(0)
+        self.assertEqual((self.active_grade, reject), (11822, []))
         pick(0x116, 0x31b9, 0x2db, 0x713)  # touch HQ
         self.assertIn(11822, marked)
         self.tick(0)
@@ -499,25 +741,72 @@ class RateConsumers(RateReplay):
         pick(0x117, 0x30fb, 0x2b8, 0x714)
         self.tick(0)
         self.assertEqual((self.active_grade, settings[file], settings[prores]), (11823, 4, 0))
-        pick(0x116, 0x31ba, 0x2b3, 0x117)
-        pick(0x117, 0x7014, 0x2b8, 0x7014)  # the H.265 child retains its link after open
-        self.tick(1)
+        for i in (4, 3, 2, 0, 1):
+            before = settings.copy()
+            self.tick(1 | (i << 8))  # one quality list, independent of file type and tone
+            self.assertEqual((self.menu_counts, settings), ((4, i), before))
+            for row, depth, event in ((0x31ba, 3, 0x2b8), (0x31bb, 2, 0x2db)):
+                pick(0x116, row, event, 0x713)
+                self.tick(0)
+                self.assertEqual((self.menu_counts, settings[file]), ((4, i), depth))
+        pick(0x116, 0x31ba, 0x2b3, 0x117)  # right alone does not commit
+        self.assertEqual(settings[file], 2)
+        pick(0x117, 0, 0, 0)  # no rate child in the native tone list
         pick(0x117, 0x30ff, 0x2db, 0x714)
-        self.assertEqual((settings[file], settings[h265]), (3, 2))
+        self.tick(0)
+        self.assertEqual((settings[file], settings[h265], self.menu_counts), (3, 2, (4, 1)))
         pick(0x116, 0x31b9, 0x2b3, 0x117)
         pick(0x117, 0, 0, 0)  # the same child must not leak to ProRes
         self.begin()
-        self.assertTrue(self.h265(1, 2, 4, 60))  # 4K60 10-bit: 400 -> 288 Mbit/s
+        self.assertTrue(self.h265(1, 2, 4, 60))  # 4K60 10-bit: 400 -> 240 Mbit/s
         self.writer(False)
         self.reply(True)
-        self.assertEqual(self.tick(0)[1], '下限288Mb/s')
+        self.assertEqual(self.tick(0)[1], '目标240Mb/s')
         self.stop()
-        self.assertEqual(self.tick(0)[1], '上次下限288Mb/s')
+        self.assertEqual(self.tick(0)[1], '上次目标240Mb/s')
         self.begin()
         self.h265(1, 2, 6, 60)
         pick(0x116, 11822, 0x2b8, 0x713)
         self.tick(0)
         self.assertEqual((settings[file], self.active_grade), (3, 11823))
+
+        # Registry teardown while the projected page is still on the GUI stack.
+        u, parent, flags = self.cpu, self.picker_parent, self.picker_flags
+        self.assertEqual([u.mem_read(at, 1)[0] for at in flags], [0, 0, 0, 1])
+        self.call('detach_grades', count=2500000)
+        done = PIE + self.pie_extent - 4096
+        u.reg_write(X0, struct.unpack('<Q', u.mem_read(parent, 8))[0])
+        u.reg_write(rec.LR, done)
+        self.run_to(0x403edc84, done, 2500000)
+        self.assertEqual([u.mem_read(at, 1)[0] for at in flags], [1, 1, 1, 0])
+
+    def test_h265_display_keeps_frame_rate_and_stack(self):
+        from unicorn import UC_HOOK_CODE
+
+        u = self.cpu
+        site = 0x40d07664
+        selector = 0x402fbe64
+        lookups = []
+        u.hook_add(UC_HOOK_CODE, lambda *_: lookups.append(1), begin=selector, end=selector)
+
+        def display(fps):
+            lookups.clear()
+            for i, arg in enumerate((3, fps, 0, 2)):
+                u.reg_write(X0 + i, arg)
+            self.run_to(site, site + 4, 10000)
+            self.assertEqual(u.reg_read(rec.SP), STACK)
+            return u.reg_read(X0), len(lookups)
+
+        # Two distinct 1080p H.265 10-bit rows, both below the class floors.
+        for fps, index in ((3, 55), (7, 59)):
+            (stock_bps,) = struct.unpack_from('<I', self.image, 0x42ac02fc + 36 * index + 28 - rec.build.BASE)
+            self.assertEqual(display(fps), (stock_bps // 8, 1))
+
+        self.call('rwhq_attach', 1)
+        self.call('select_percent', 60)
+        for fps, index in ((3, 55), (7, 59)):
+            (stock_bps,) = struct.unpack_from('<I', self.image, 0x42ac02fc + 36 * index + 28 - rec.build.BASE)
+            self.assertEqual(display(fps), (stock_bps * 60 // 800, 2))
 
     def test_h265_config(self):
         self.call('rwhq_attach', 1)
@@ -534,6 +823,25 @@ class RateConsumers(RateReplay):
             self.writer(False)
             self.reply(True)
             self.stop()
+
+    def test_4k60_distinct_encoder_targets(self):
+        """Main and Main10 must deliver four different scaled channel configurations."""
+        self.call('rwhq_attach', 1)
+        matrix = ((100, 360, 400), (60, 216, 240), (45, 162, 180),
+                  (30, 108, 120), (20, 72, 80))
+        for percent, main, main10 in matrix:
+            self.call('select_percent', percent)
+            for depth, rate in enumerate((main, main10)):
+                self.begin()
+                row, stock = self.select_row(1, depth, 2, 4, (23, 47)[depth])
+                self.assertEqual(struct.unpack_from('<I', stock, 28)[0], (360, 400)[depth] * 1000000)
+                struct.pack_into('<I', stock, 28, rate * 1000000)
+                with self.subTest(percent=percent, depth=depth):
+                    self.assertEqual(row, stock)
+                    self.check_channel(stock)
+                self.writer(False)
+                self.reply(True)
+                self.stop()
 
     def test_h264_and_invalid_selectors_stay_stock(self):
         self.call('rwhq_attach', 1)
@@ -605,7 +913,7 @@ class RateConsumers(RateReplay):
             u.reg_write(rec.SP, STACK)
             u.reg_write(X0 + 19, 0xa03058568)
             self.run_to(start, 0x40c611f8)
-            u.mem_write(0xa02e76640, struct.pack('<Q', PIE + 0xf000))
+            u.mem_write(0xa02e76640, struct.pack('<Q', PIE + self.pie_extent - 4096))
             self.run_to(0x40c614b8, 0x40c69a1c)
             self.assertEqual((u.reg_read(X0), u.reg_read(X0 + 1)), (0x400, grade))
         u.reg_write(rec.SP, STACK)
@@ -650,7 +958,7 @@ class RateConsumers(RateReplay):
                 self.cleaned.append((cpu.reg_read(reg), bytes(cpu.mem_read(STACK + 0x5004, 4))))
             return 0
 
-        self.cpu.hook_add(UC_HOOK_INSN, observe_clean, begin=PIE, end=PIE + 0xffff, aux1=UC_ARM64_INS_SYS)
+        self.cpu.hook_add(UC_HOOK_INSN, observe_clean, begin=PIE, end=PIE + self.pie_extent - 1, aux1=UC_ARM64_INS_SYS)
         # Follow the stock cache maintenance path without the RTOS CPU query.
         self.cpu.mem_write(0x40d3230c, rec.build.branch(0x40d3230c, 0x40d3232c, False))
 
@@ -678,7 +986,8 @@ class RateConsumers(RateReplay):
         self.prepare_prores()
         self.load_plugin()
         self.tick(0)
-        self.assertEqual(self.tick(4 | 8)[0], (1, 2, 0, 1, 1, 1))
+        self.assertEqual(self.tick(4 | 8)[0], (1, 2, 0, 2, 1, 1))
+        self.assertEqual(self.menu_counts, (4, 3))
         self.assertEqual(self.active_grade, 11822)
         self.begin()
         self.encode_grade(2)
@@ -688,11 +997,31 @@ class RateConsumers(RateReplay):
         self.stop()
         self.tick(16)  # back to HQ without first clicking a non-stock option
         self.assertEqual(self.active_grade, 0)
+        self.assertEqual(self.menu_counts, (4, 3))
+        self.begin()
+        self.assertTrue(self.h265(0, 2, 6, 30))
+        self.writer(False)
+        self.reply(True)
+        self.stop()
         self.begin()
         self.encode_grade(0)
         self.writer(True)
         self.reply(True, 2)
         self.description(*GRADES[0])
+        self.stop()
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_failed_quality_list_keeps_stock_rate(self):
+        self.prepare_prores()
+        self.load_plugin()
+        self.tick(0)
+        self.tick(4 | 8 | 32)  # reject LIST_SET before loading the saved 30% and LT
+        self.assertEqual(self.menu_counts, (3, 0))
+        self.assertEqual(self.active_grade, 11822)
+        self.begin()
+        self.assertFalse(self.h265(1, 2, 6, 100))
+        self.writer(False)
+        self.reply(True)
         self.stop()
 
     @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
@@ -702,12 +1031,14 @@ class RateConsumers(RateReplay):
         tick = self.tick
         self.assertEqual(tick(0)[0], (0, 0, 0, 0, 0, 0))
         self.assertEqual(tick(4)[0], (1, 2, 0, 0, 1, 1))
-        self.assertEqual(self.menu_counts, (4, 1))
-        tick(3)  # H.265 child event and a native ProRes mutex selection
+        self.assertEqual(self.menu_counts, (4, 0))
+        tick(3 | (1 << 8))  # H.265 quality list and a native ProRes mutex selection
         # H.265 has one more setting. On the last change, leave ProRes at HQ.
-        for percent, grade, next_press in ((60, 1, 3), (45, 2, 3), (30, 3, 3), (20, 0, 1), (100, 0, 0)):
+        for percent, grade, next_press in ((60, 1, 3 | (2 << 8)), (45, 2, 3 | (3 << 8)),
+                                          (30, 3, 3 | (4 << 8)), (20, 0, 1), (100, 0, 0)):
             self.begin()
-            self.h265(1, 2, 6, percent)
+            for depth in (0, 1):
+                self.h265(depth, 2, 6, percent)
             self.writer(False)
             self.reply(True)
             self.stop()
@@ -723,7 +1054,7 @@ class RateConsumers(RateReplay):
 
         # A transient loss between polls must preserve the confirmed clip's label
         # through drain, yet revoke both policies before another take can start.
-        tick(3)
+        tick(3 | (1 << 8))
         self.begin()
         self.encode_grade(1)
         self.writer(True)
@@ -747,7 +1078,7 @@ class RateConsumers(RateReplay):
         self.description(*GRADES[0])
         self.stop()
 
-        tick(3)
+        tick(3 | (1 << 8))
         self.begin()
         self.assertTrue(self.h265(1, 2, 6, 60))
         self.writer(False)

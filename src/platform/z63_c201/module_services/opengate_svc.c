@@ -259,7 +259,7 @@ int og_i_running_movie(const FxZ63OpenGatePolicy *p) {
 
 static int slots_allow(const FxZ63OpenGatePolicy *p, uint32_t kind);
 
-uint32_t fx_z63_opengate_plan_kind(void) {
+static __attribute__((noinline)) uint32_t configured_plan_kind(void) {
     FxZ63OpenGatePolicy p;
     if (!og_i_policy_load(&p))
         return 0u;
@@ -272,6 +272,13 @@ uint32_t fx_z63_opengate_plan_kind(void) {
     if (og_i_ld32(Z63_OG_MOVIE_WORD) != p.movie_ready && !(mode && og_i_running_movie(&p)))
         return 0u;
     return kind;
+}
+
+uint32_t fx_z63_opengate_plan_kind(void) {
+    /* Geometry tail hooks run on a firmware stack with live vector data. */
+    if (!atomic_load_explicit(&og_i_state.hook.valid, memory_order_acquire))
+        return 0u;
+    return configured_plan_kind();
 }
 
 uint64_t fx_z63_opengate_value(uint32_t stock, uint32_t open, uint32_t size) {

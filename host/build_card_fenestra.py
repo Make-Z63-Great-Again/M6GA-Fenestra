@@ -320,22 +320,22 @@ def build_core(destination, *, overwrite=False, timeout=180):
     card.mkdir()
     (card / 'BOOT.BIN').write_bytes(payload)
 
-    exports = {name: f'{h:016x}' for h, name in export_rows}
     report = dict(
         abi=PORT_ABI,
         pie=True,
         core_sha256=sha(pie['image']),
         core_abi_sha256=core_abi_sha,
         core_bytes=len(pie['image']),
+        port_bundle='FPB1',
         boot_bytes=len(payload),
         rx_bytes=pie['rx_bytes'],
         rw_file_bytes=pie['rw_file_bytes'],
         rw_mem_bytes=pie['rw_mem_bytes'],
         total_mem_bytes=pie['total_mem_bytes'],
         reloc_count=len(pie['relocs']),
-        export_count=len(exports),
+        export_count=len(export_rows),
         entry=entry,
-        exports=exports,
+        exports={name: f'{h:016x}' for h, name in export_rows},
     )
     (out / 'core.json').write_text(json.dumps(report, indent=2) + '\n', encoding='ascii')
     return {key: value for key, value in report.items() if key != 'exports'}
@@ -582,9 +582,9 @@ def _format_gates(target, fmt):
     ]
 
 
-def make_port_source(out, plan, core, original, boot_site, *, application_identity=None, services=()):
+def make_port_source(out, plan, core, original, boot_site, info=None, *, application_identity=None, services=()):
     from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
-    decode, info = Cs(CS_ARCH_ARM64, CS_MODE_ARM), _inspect_port_tables(plan, original, services)
+    decode, info = Cs(CS_ARCH_ARM64, CS_MODE_ARM), (_inspect_port_tables(plan, original, services) if info is None else info)
     _write_card_port_headers(out, plan, info, application_identity=application_identity)
     app_id = application_identity or plan['application_sha256']
     target, routes = info['target'], info['routes']
@@ -630,8 +630,8 @@ def make_port_source(out, plan, core, original, boot_site, *, application_identi
     for index, row in enumerate(routes):
         site, extension, link, before = row['site'], row['symbol'], row['link'], bytes.fromhex(row['before'])
         if (not SAFE_SYMBOL.fullmatch(extension) or type(link) is not bool or site % 4 or site in observed or
-            not BASE <= site <= BASE + len(original) - 4 or (ADDRESS <= site < RESERVATION_END) or
-            before != original[site - BASE:site - BASE + 4]):
+            not BASE <= site <= BASE + (len(original) - 4 if original is not None else 0x8000000) or (ADDRESS <= site < RESERVATION_END) or
+            (original is not None and before != original[site - BASE:site - BASE + 4])):
             raise ValueError('native route differs from the pinned application')
         observed.add(site)
         label = f'fx_card_port_gate_{index}'
@@ -698,12 +698,29 @@ def _m6ga_body_sha256(original: bytes) -> str:
     return hashlib.sha256(original[:-2]).hexdigest()
 
 
+def developer_card_mask(target, file):
+    """Opt-in test builds match a checked switch record, never a USB command."""
+    if file is None:
+        return None
+    if target != 'z63-c201' or file.is_symlink() or not file.is_file() or file.stat().st_size != 24:
+        raise ValueError('expected a Z63 C2.01 test card with an FXGT6 switch record')
+    raw = file.read_bytes()
+    magic, master, mask, crc = struct.unpack('<8sIQI', raw)
+    if (magic != b'FXGT6' + bytes(3) or master != 1 or zlib.crc32(raw[:20]) != crc
+            or not mask & (1 << 41) or mask & ((1 << 21) | (1 << 30)) or mask >> 54):
+        raise ValueError('require valid active FXGT6, bridge selected, no transient permission bits')
+    return mask
+
+
 def build_port(target, firmware, core_dir, destination, *, native_capture=True, sensor_trace=False, event_trace=False,
-               overwrite=False, timeout=180, m6ga_body_identity=False, port_version=None):
+               overwrite=False, timeout=180, m6ga_body_identity=False, port_version=None, developer_card=None):
     firmware = firmware.resolve(strict=True)
     profile, original = load(target, firmware)
     app_id = _m6ga_body_sha256(original) if m6ga_body_identity else profile['sha256']
     port_defines = ['FX_CORE_PORT_DYNAMIC_DRIVE=1']
+    test_mask = developer_card_mask(target, developer_card)
+    if test_mask is not None:
+        port_defines.append(f'FX_Z63_TEST_CARD_MASK=0x{test_mask:016x}ULL')
     services = z63_port_services.discover(original) if target == 'z63-c201' else []
     if services:
         port_defines.append(f'FX_Z63_SERVICE_COUNT={len(services)}u')
@@ -775,6 +792,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/rewrite/h265_quality/src/h265_quality_port.c',
         'src/platform/z63_c201/module_services/rewrite/h265_quality/src/h265_quality_rule.c',
         'src/platform/z63_c201/module_services/rewrite/h265_quality/src/h265_quality_state.c',
+        'src/platform/z63_c201/module_services/rewrite/h265_quality/src/h265_quality_gates.S',
         'src/platform/z63_c201/module_services/rewrite/prores_grades/src/prores_grades_writer.c',
         'src/platform/z63_c201/module_services/rewrite/prores_grades/src/prores_grades_description.c',
         'src/platform/z63_c201/module_services/rewrite/prores_grades/src/prores_grades_rate.c',
@@ -793,6 +811,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/desqueeze.c',
         'src/platform/z63_c201/module_services/desqueeze_ops.c',
         'src/platform/z63_c201/module_services/desqueeze_gates.S',
+        'src/platform/z63_c201/module_services/blacklevel.c',
+        'src/platform/z63_c201/module_services/blacklevel_gates.S',
         'src/platform/z63_c201/module_services/raw_precapture.c',
         'src/platform/z63_c201/module_services/raw_precapture_ops.c',
         'src/platform/z63_c201/module_services/raw_precapture_gates.S',
@@ -807,6 +827,10 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/photo_tools_svc.c',
         'src/platform/z63_c201/module_services/photo_tools_ops.c',
         'src/platform/z63_c201/module_services/photo_tools_hooks.c',
+        'src/platform/z63_c201/module_services/photo_sdr_frame.c',
+        'src/platform/z63_c201/module_services/photo_sdr_frame_gates.S',
+        'src/platform/z63_c201/module_services/photo_sdr_codec.c',
+        'src/platform/z63_c201/module_services/photo_sdr_codec_gates.S',
         'src/platform/z63_c201/module_services/photo_tools_gates.S',
         'src/platform/z63_c201/module_services/photo_nef_writer.c',
         'src/platform/z63_c201/module_services/af_overlay.c',
@@ -895,7 +919,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         timeout=timeout,
     )
     if services:
-        z63_port_services.verify_registry(services, pie, table)
+        catalog = z63_port_services.verify_registry(services, pie, table)
 
     hashes_off = table['fx_core_import_hashes'][0] if imported_core_syms else 0
     iat_off = table['fx_core_iat'][0] if imported_core_syms else 0
@@ -946,6 +970,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         pie=True,
         m6ga_body_identity=m6ga_body_identity,
         port_version=port_version,
+        developer_card_mask=None if test_mask is None else hex(test_mask),
         core_sha256=core['core_sha256'],
         core_abi_sha256=core['core_abi_sha256'],
         boot_sha256=sha(payload),
@@ -973,6 +998,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         nvm_virtual_persistence=True,
     )
     if services:
+        report['plugin_catalog'] = catalog
         report['port_services'] = [dict(name=s.name, binding=s.binding, version=s.version, routes=len(s.routes))
                                    for s in services]
     (out / 'build.json').write_text(json.dumps(report, indent=2) + '\n', encoding='ascii')

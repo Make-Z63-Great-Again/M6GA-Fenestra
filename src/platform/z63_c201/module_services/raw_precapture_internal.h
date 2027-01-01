@@ -9,11 +9,21 @@
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
-#define FX_Z63_PC_BATCH_SCAN    8u
-#define PC_DIMS                 ((UINT32_C(4040) << 16) | UINT32_C(6064))
-/* Hardware-verified StripByteCounts for 6064x4040 pre-capture HE/HE* NEFs
- * (_DSC3232-3258.NEF). Do not gate 6064x4040 on strip+0x48. */
+/* HSFC TENC/TDEC channel 12 uses rate index 2 for both HE choices.
+ * Encoded length is floor(width * height * 30 / 80 / 512) * 512.
+ * Neither pool capacity nor E+0x48 is the TIFF StripByteCounts value. */
+#define PC_RELEASE_C120         4u
+#define PC_AREA_FX              0u
+#define PC_AREA_DX              1u
+#define PC_FX_DIMS              ((UINT32_C(4040) << 16) | UINT32_C(6064))
+#define PC_DX_DIMS              ((UINT32_C(2664) << 16) | UINT32_C(4000))
 #define PC_HE_BYTES_6064x4040   UINT32_C(9186816)
+#define PC_HE_BYTES_4000x2664   UINT32_C(3995648)
+#define PC_CROP_RECT(w, h)      (((uint64_t)((h) - 4u) << 48) | \
+                                 ((uint64_t)((w) - 8u) << 32) | \
+                                 (UINT64_C(4) << 16) | 8u)
+#define PC_FX_RECT              PC_CROP_RECT(6064u, 4040u)
+#define PC_DX_RECT              PC_CROP_RECT(4000u, 2664u)
 
 #define PC_F_IDS                0x14u
 #define PC_F_Y                  0x620u
@@ -23,6 +33,9 @@
 #define PC_M_MODE               0x294u
 #define PC_M_Q                  0x26cu
 #define PC_M_WRITE              0x2498u
+#define PC_M_RAW_RECT           0x280u
+#define PC_M_RELEASE            0x24a4u
+#define PC_E_ALLOCATION         0x8u
 #define PC_E_BLK                0x30u
 #define PC_E_PAY                0x40u
 #define PC_E_LEN                0x48u
@@ -47,8 +60,15 @@ enum {
     PC_ADMIT_FAIL_FRAME = 5u,
 };
 
+extern uint32_t fx_z63_pc_stock_hsfc(void);
+uint32_t fx_z63_pc_ui_hsfc(void);
+uint32_t fx_z63_pc_icon_read(uint32_t key);
+uint32_t fx_z63_pc_preview_read(const uint32_t *keys, uint32_t *values, uint32_t count);
+extern uint32_t fx_z63_pc_stock_display_get(const uint32_t *keys, uint32_t *values,
+                                             uint32_t count);
+int32_t fx_z63_pc_shot_read(const uint32_t *keys, uint32_t *values, uint32_t count);
+extern int32_t fx_z63_pc_stock_shot_get(const uint32_t *keys, uint32_t *values, uint32_t count);
 extern uint32_t fx_z63_pc_stock_setting_get(uint32_t key);
-extern int32_t fx_z63_pc_stock_batch_get(const uint32_t *keys, int32_t *values, uint32_t count);
 extern uint64_t fx_z63_pc_stock_mark(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t fx_z63_pc_stock_free(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -59,7 +79,7 @@ extern uint64_t fx_z63_pc_stock_fill(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
 
 __attribute__((visibility("hidden"))) uint32_t fxi_pc_plan_release(void);
-__attribute__((visibility("hidden"))) uint32_t fxi_pc_hsfc_release(void);
+__attribute__((visibility("hidden"))) uint32_t fxi_pc_epoch(void);
 __attribute__((visibility("hidden"))) FxZ63PcRing *fxi_pc_ring_ptr(void);
 __attribute__((visibility("hidden"))) void fxi_pc_note_strip(uint32_t dims, uint32_t raw48,
                                                              uint64_t pay, int refused);

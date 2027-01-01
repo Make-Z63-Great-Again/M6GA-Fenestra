@@ -468,7 +468,7 @@ class LoaderLifecycleTests(unittest.TestCase):
                 'static FxWorkerWait g_wait;\n'
                 'static FxSharedAccounts g_acc;\n'
                 'static int g_aborted, g_in_cleanup_wait, g_in_loader, g_loader_exited;\n'
-                '_Atomic uint32_t fx_port_media_lost;\n'
+                '_Atomic uint32_t fx_port_media_lost, fx_port_media_epoch[2];\n'
                 '_Atomic uint32_t fx_port_format_state;\n'
                 "char fx_port_media_drive = 'A';\n"
                 'FxCardMountState fx_card_port_boot_status(void) { return g_aborted ? FX_CARD_MOUNT_FAILED : FX_CARD_MOUNT_READY; }\n'

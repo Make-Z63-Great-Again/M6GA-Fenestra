@@ -2,6 +2,9 @@
 #define Z63_MENU_SLIDER_H
 
 #include "../z63_features.h"
+#include "menu3_projection.h"
+#pragma weak fx_z63_m3_proj_collect
+#pragma weak fx_z63_m3_proj_list_meta
 #include "../z63_c201_addrs.h"
 #include "../z63_menu_registry.h"
 #include "fenestra_startup_ui.h"
@@ -19,6 +22,23 @@ static inline int fx_z63_slider_ram(const void *p, uint32_t n) {
     uintptr_t a = (uintptr_t)p;
     return p && !(a & 7u) && a >= (uintptr_t)FX_PORT_DDR_MIN &&
            a <= (uintptr_t)FX_PORT_DDR_MAX && n <= (uintptr_t)FX_PORT_DDR_MAX - a;
+}
+
+/* The stock mark function dereferences the per-row state at page+0x48. */
+static inline void fx_z63_mark_list_rows(const FxPortHal *hal, FxNativePage *page, uint32_t selected) {
+    const FxNativeLayoutProfile *layout = hal->ui.layout;
+    if (!layout || !layout->reset_check || hal->ui.current_page() != page ||
+        !fx_z63_slider_ram((const void *)(uintptr_t)page->unknown[2], 16u)) return;
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
+    if (!d || !d->rows || d->count > FX_NATIVE_ROWS) return;
+    const FxNativeRow *rows = (const FxNativeRow *)d->rows;
+    void (*set_check)(FxNativePage *, uint32_t, uint32_t) =
+        (void (*)(FxNativePage *, uint32_t, uint32_t))layout->reset_check;
+    for (uint32_t i = 0u; i < d->count; ++i) {
+        uint32_t id = rows[i].word[6];
+        if (id >= Z63_ROW_LIST_BASE && id < Z63_ROW_LIST_BASE + FX_Z63_MENU2_LIST_MAX)
+            set_check(page, id, id - Z63_ROW_LIST_BASE == selected);
+    }
 }
 
 static inline void fx_z63_make_slider_row(FxNativeRow *row, int keep_arrow) {
@@ -93,15 +113,64 @@ static inline void fx_z63_prepare_sys_sliders(FxPortState *s, FxZ63FeatureState 
                           fx_startup_service_shutting_down(startup), atomic_load(&startup->phase)));
 }
 
-static inline uint32_t fx_z63_collect_cat_slots(FxZ63FeatureState *fs, int c, uint32_t place,
-                                                FxZ63Menu2Slot **slots, uint32_t cap) {
-    if (c == 7) return fx_z63_menu2_own_slots(fs, fs->menu2.own_page_owner, slots, cap);
-    if (c != 3) return fx_z63_menu2_place_slots(fs, place, slots, cap);
-    if (!menu2_lock(&fs->menu2, 200u)) return 0u;
-    uint32_t n = fx_z63_menu2_collect_locked(&fs->menu2, FX_Z63_MENU_PLACE_CAT_SYSTEM, slots, 0u, cap);
-    n = fx_z63_menu2_collect_locked(&fs->menu2, FX_Z63_MENU_PLACE_CAT_DEBUG, slots, n, cap);
-    menu2_unlock(&fs->menu2);
-    return n;
+/* A busy registry is not an empty page. Keep pagination until the next UI tick. */
+static inline int fx_z63_collect_cat_slots(FxZ63FeatureState *fs, uint32_t place,
+                                          FxZ63Menu2Slot **slots, uint32_t cap, uint32_t *count) {
+    FxZ63Menu2State *m = &fs->menu2;
+    if (!menu2_lock(m, 200u)) {
+        atomic_store_explicit(&m->dirty, 1u, memory_order_release);
+        return 0;
+    }
+    uint32_t n = place == FX_Z63_MENU_PLACE_OWN_PAGE
+        ? fx_z63_menu2_own_slots_locked(m, m->own_page_owner, slots, cap)
+        : fx_z63_menu2_collect_locked(m, place, slots, 0u, cap);
+    if (place == FX_Z63_MENU_PLACE_CAT_SYSTEM)
+        n = fx_z63_menu2_collect_locked(m, FX_Z63_MENU_PLACE_CAT_DEBUG, slots, n, cap);
+    menu2_unlock(m);
+    *count = n;
+    return 1;
+}
+
+/* A retained OWN page is shared by all parents. Never carry another child's
+ * text, links or actions into a new binding while either registry is busy. */
+static inline int fx_z63_collect_page_rows(FxZ63FeatureState *fs, uint32_t place,
+                                          FxZ63Menu2Slot **slots, uint32_t *count,
+                                          FxZ63Menu3RenderRow *rows, uint32_t *n3) {
+    FxZ63Menu2State *m = &fs->menu2;
+    int ready = fx_z63_collect_cat_slots(fs, place, slots, Z63_MENU2_SLOTS, count);
+    *n3 = 0u;
+    if (place != FX_Z63_MENU_PLACE_OWN_PAGE) return ready;
+    if (ready && m->own_parent_row && fx_z63_m3_proj_collect) {
+        *n3 = fx_z63_m3_proj_collect(m->own_origin & 0xffffu, m->own_origin >> 16,
+                                    m->own_parent_row, rows, 8u);
+        if (*n3 == UINT32_MAX) {
+            atomic_store_explicit(&m->dirty, 1u, memory_order_release);
+            ready = 0;
+        }
+    }
+    if (!ready) {
+        if (m->bound_owner == m->own_page_owner && m->bound_origin == m->own_origin &&
+            m->bound_parent_row == m->own_parent_row) return 0;
+        *count = *n3 = 0u;
+    }
+    m->bound_owner = m->own_page_owner;
+    m->bound_origin = m->own_origin;
+    m->bound_parent_row = m->own_parent_row;
+    return 1;
+}
+
+/* On a timeout build the correct row IDs from the clicked list, then retry
+ * the marks. An unregistered handle has no fallback and cannot loop. */
+static inline int fx_z63_read_list_meta(FxZ63Menu2State *m, uint32_t *total, uint32_t *sel) {
+    if (fx_z63_m3_proj_list_meta && fx_z63_m3_proj_list_meta(m->list_m3_handle, total, sel)) {
+        m->list_m3_count = *total;
+        return 1;
+    }
+    if (*total == UINT32_MAX) {
+        *total = m->list_m3_count;
+        atomic_store_explicit(&m->dirty, 1u, memory_order_release);
+    }
+    return 0;
 }
 
 static inline void fx_z63_prepare_m2_slider(const FxPortHal *hal, FxNativePage *page,

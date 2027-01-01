@@ -1,5 +1,33 @@
 /* z63.raw.precapture v1 live frame validation and hook operations. */
 #include "raw_precapture_internal.h"
+#include "photo_sdr_frame.h"
+#include "burst_diag.h"
+
+FxZ63BurstTrace fx_z63_burst_trace;
+
+void fx_z63_burst_diag(uint32_t available, uint32_t inflight, uint32_t throttled,
+                       uint32_t stop_reason)
+{
+    FxZ63BurstTrace *t = &fx_z63_burst_trace;
+    uint32_t seq = t->sequence;
+    t->sequence = seq + 1u;
+    if (!seq || available < t->min_free) t->min_free = available;
+    t->last_free = available;
+    t->last_flight = inflight;
+    if (!stop_reason) {
+        t->candidates = t->candidates + 1u;
+        if (throttled) t->throttles = t->throttles + 1u;
+    } else {
+        if (!t->stops) {
+            t->first_reason = stop_reason;
+            t->first_at = t->candidates;
+            t->first_free = available;
+            t->first_flight = inflight;
+        }
+        t->stops = t->stops + 1u;
+    }
+    t->sequence = seq + 2u;
+}
 
 #if !(defined(__aarch64__) && defined(FX_FREESTANDING))
 extern int fx_test_z63_pc_window(uint64_t address, uint64_t bytes, uint32_t mode);
@@ -108,7 +136,21 @@ enum {
     PC_REFUSE_STRIP_PAYLOAD,
 };
 
-static uint32_t pc_strip_ok(uint64_t strip, uint32_t release, uint32_t *reason)
+/* The stock allocator places an allocation descriptor at E+8. It
+ * rounds the base up to a 512-byte boundary before publishing E+0x40.
+ * Verify available bytes after this adjustment, without adding pointers. */
+static int pc_dx_allocation_ok(uint64_t strip, uint64_t pay)
+{
+    const uint64_t allocation = pc_ld64(strip + PC_E_ALLOCATION);
+    if (!pc_win(allocation, 12u)) return 0;
+    const uint64_t base = pc_ld64(allocation);
+    const uint32_t capacity = pc_ld32(allocation + 8u);
+    if (!base || pay < base || pay - base >= 512u) return 0;
+    return capacity >= PC_HE_BYTES_4000x2664 &&
+           pay - base <= capacity - PC_HE_BYTES_4000x2664;
+}
+
+static uint32_t pc_strip_ok(uint64_t strip, uint64_t metadata, uint32_t *reason)
 {
     if (!pc_ram_block(strip, PC_E_LEN + 4u)) {
         if (reason) *reason = PC_REFUSE_STRIP_ADDRESS;
@@ -119,30 +161,29 @@ static uint32_t pc_strip_ok(uint64_t strip, uint32_t release, uint32_t *reason)
         if (reason) *reason = PC_REFUSE_STRIP_FORMAT;
         return 0u;
     }
-    uint32_t dims = pc_ld32(strip + PC_E_BLK + 8u);
-    uint32_t raw48 = pc_ld32(strip + PC_E_LEN);
-    uint64_t pay = pc_ld64(strip + PC_E_PAY);
-    uint32_t bytes = PC_HE_BYTES_6064x4040;
-    if (dims != PC_DIMS) {
-        /* Only C120 crops use the encoded length. Full frames retain the
-         * measured count even when the length field is unset. */
-        const uint32_t width = dims & 0xffffu, height = dims >> 16;
-        if (release != 4u || !width || !height || width > (PC_DIMS & 0xffffu) ||
-            height > (PC_DIMS >> 16)) {
-            fxi_pc_note_strip(dims, raw48, pay, 1);
-            if (reason) *reason = PC_REFUSE_STRIP_DIMS;
-            return 0u;
-        }
-        if (!raw48 || raw48 > width * height * 3u / 8u) {
-            fxi_pc_note_strip(dims, raw48, pay, 1);
-            if (reason) *reason = PC_REFUSE_STRIP_LENGTH;
-            return 0u;
-        }
-        bytes = raw48;
+    const uint32_t dims = pc_ld32(strip + PC_E_BLK + 8u);
+    const uint32_t raw48 = pc_ld32(strip + PC_E_LEN);
+    const uint64_t pay = pc_ld64(strip + PC_E_PAY);
+    const uint32_t release = pc_ld32(metadata + PC_M_RELEASE);
+    const uint32_t area = pc_ld32(metadata + PC_M_Q);
+    const uint64_t rect = pc_ld64(metadata + PC_M_RAW_RECT);
+    const int dx = area == PC_AREA_DX && dims == PC_DX_DIMS;
+    const int fx = area == PC_AREA_FX && dims == PC_FX_DIMS && release != PC_RELEASE_C120;
+    if (release - 3u >= 4u || (!fx && !dx) ||
+        (dx && rect && rect != PC_DX_RECT)) {
+        fxi_pc_note_strip(dims, raw48, pay, 1);
+        if (reason) *reason = PC_REFUSE_STRIP_DIMS;
+        return 0u;
     }
+    const uint32_t bytes = dx ? PC_HE_BYTES_4000x2664 : PC_HE_BYTES_6064x4040;
     if (!pc_pay_ok(pay, bytes)) {
         fxi_pc_note_strip(dims, raw48, pay, 1);
         if (reason) *reason = PC_REFUSE_STRIP_PAYLOAD;
+        return 0u;
+    }
+    if (dx && !pc_dx_allocation_ok(strip, pay)) {
+        fxi_pc_note_strip(dims, raw48, pay, 1);
+        if (reason) *reason = PC_REFUSE_STRIP_LENGTH;
         return 0u;
     }
     fxi_pc_note_strip(dims, raw48, pay, 0);
@@ -158,80 +199,6 @@ static int pc_ent_ok(uint64_t entry)
 static int pc_y_ok(uint64_t y)
 {
     return y != 0u && pc_win(y, UINT64_C(PC_Y_PVGA + 0x18));
-}
-
-static uint32_t pc_live_display(uint32_t release, uint32_t quality,
-                                uint32_t compression, uint32_t jpeg_tier)
-{
-    if (!fxi_pc_he_release(release, compression) || jpeg_tier > 2u)
-        return UINT32_MAX;
-    if (quality == FX_Z63_RAW_PRECAPTURE_FRAME_RAW)
-        return 3u;
-    if (quality == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG)
-        return jpeg_tier;
-    return UINT32_MAX;
-}
-
-int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow)
-{
-    if (!shadow || !release || release != fxi_pc_plan_release())
-        return 0;
-    const uint32_t quality = shadow[0x0cu / 4u];
-    const uint32_t compression = shadow[0xdcu / 4u];
-    const uint32_t jpeg_tier = shadow[0x37cu / 4u];
-    const uint32_t star = shadow[0x3a8u / 4u];
-    return (quality == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG ||
-            quality == FX_Z63_RAW_PRECAPTURE_FRAME_RAW) &&
-        fxi_pc_he_release(release, compression) &&
-        jpeg_tier <= 2u && star <= 1u;
-}
-
-uint32_t fx_z63_pc_hsfc(void)
-{
-    const uint32_t release = fxi_pc_hsfc_release();
-    if (!release || release != fxi_pc_plan_release())
-        return release != 0u;
-    const uint32_t compression = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION);
-    const uint32_t quality = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
-    return quality <= FX_Z63_RAW_PRECAPTURE_FRAME_RAW && fxi_pc_he_release(release, compression)
-        ? 0u : 1u;
-}
-
-static uint32_t pc_plan_display(void)
-{
-    const uint32_t release = fxi_pc_plan_release();
-    if (!release || release != fxi_pc_hsfc_release())
-        return UINT32_MAX;
-    return pc_live_display(release,
-                           fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY),
-                           fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION),
-                           fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_JPEG_TIER));
-}
-
-uint32_t fx_z63_pc_quality_read(uint32_t key)
-{
-    uint32_t stock = fx_z63_pc_stock_setting_get(key);
-    if (key != FX_Z63_PC_KEY_EFF_QUALITY)
-        return stock;
-    uint32_t display = pc_plan_display();
-    return display == UINT32_MAX ? stock : display;
-}
-
-int32_t fx_z63_pc_quality_batch(const uint32_t *keys, int32_t *values, uint32_t count)
-{
-    int32_t result = fx_z63_pc_stock_batch_get(keys, values, count);
-    if (result != 0 || !keys || !values)
-        return result;
-    uint32_t limit = count < FX_Z63_PC_BATCH_SCAN ? count : FX_Z63_PC_BATCH_SCAN;
-    for (uint32_t i = 0u; i < limit; ++i) {
-        if (keys[i] != FX_Z63_PC_KEY_EFF_QUALITY)
-            continue;
-        const uint32_t display = pc_plan_display();
-        if (display != UINT32_MAX)
-            values[i] = (int32_t)display;
-        break;
-    }
-    return result;
 }
 
 static int pc_has_raw(uint64_t frame)
@@ -253,19 +220,47 @@ static int pc_has_raw(uint64_t frame)
     return found;
 }
 
+/* Reuse the stock file-planning hook. HEIF-only does not require the
+ * RAW plan or a RAW pool block. A pair must pass pc_admit and its CAS. */
+static int pc_burst_hif(uint64_t req, uint64_t ids, uint64_t q, uint32_t combo)
+{
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    if (!pc_win(req, 0x34u) || ids < PC_F_IDS) return 0;
+    const uint64_t frame = ids - PC_F_IDS;
+    const uint64_t ctx = pc_ld64(req + 0x18u);
+    if (!pc_ram_block(frame, 0x720u) || !pc_win(ctx, 0x2580u) ||
+        pc_ld64(frame + PC_F_M) != ctx || pc_ld64(req + 0x20u) != ctx + PC_M_Q ||
+        q != frame + 0x38u || !pc_ld32(req + 0x30u) ||
+        pc_ld32(req + 0x30u) != pc_ld32(ctx + PC_M_SEQ) ||
+        pc_ld32(ctx + PC_M_MODE) != combo || pc_ld32(ctx) != PC_FRAME_M_KIND)
+        return 0;
+    return pt_sdr_burst_shot(ctx, frame, pc_ld32(ctx + PC_M_RELEASE));
+#else
+    (void)req; (void)ids; (void)q; (void)combo;
+    return 0;
+#endif
+}
+
 static uint64_t pc_marked(uint64_t frame)
 {
     if (!pc_ram_block(frame, 0x720u))
         return 0u;
     uint64_t metadata = pc_ld64(frame + PC_F_M);
     if (!pc_m_ok(metadata) || pc_ld32(metadata) != PC_FRAME_M_KIND ||
-        pc_ld32(metadata + PC_M_MODE) != FX_Z63_RAW_PRECAPTURE_FRAME_JPEG ||
         pc_ld32(metadata + PC_M_WRITE) != 0u)
         return 0u;
+    uint32_t combo = pc_ld32(metadata + PC_M_MODE);
+    if (combo != FX_Z63_RAW_PRECAPTURE_FRAME_JPEG) {
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+        if (combo != FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG || !pt_sdr_request(frame))
+#endif
+            return 0u;
+    }
     return pc_has_raw(frame) ? metadata : 0u;
 }
 
-static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t release, uint32_t *reason)
+static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q,
+                         uint32_t planned, uint32_t *reason)
 {
     if (!pc_win(req, 0x34u) || ids < PC_F_IDS) {
         if (reason) *reason = PC_REFUSE_FRAME;
@@ -276,13 +271,14 @@ static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t releas
     if (!pc_m_ok(metadata) || !pc_ram_block(frame, 0x720u) ||
         pc_ld64(req + 0x20u) != metadata + PC_M_Q || q != frame + 0x38u ||
         pc_ld64(frame + PC_F_M) != metadata ||
+        pc_ld32(metadata + PC_M_RELEASE) != planned ||
         pc_ld32(metadata) != PC_FRAME_M_KIND ||
         pc_ld32(metadata + PC_M_MODE) != FX_Z63_RAW_PRECAPTURE_FRAME_JPEG ||
         pc_ld32(metadata + PC_M_WRITE) != 0u) {
         if (reason) *reason = PC_REFUSE_FRAME;
         return 0u;
     }
-    if (!pc_strip_ok(pc_ld64(frame + PC_F_E), release, reason))
+    if (!pc_strip_ok(pc_ld64(frame + PC_F_E), metadata, reason))
         return 0u;
     uint32_t sequence = pc_ld32(req + 0x30u);
     if (!sequence || sequence != pc_ld32(metadata + PC_M_SEQ)) {
@@ -294,6 +290,7 @@ static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t releas
 
 static int pc_admit(uint64_t req, uint64_t ids, uint64_t q, uint32_t *mode)
 {
+    const uint32_t epoch = fxi_pc_epoch();
     const uint32_t planned = fxi_pc_plan_release();
     if (!planned || planned != fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE)) {
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_PLAN_INVALID);
@@ -320,8 +317,21 @@ static int pc_admit(uint64_t req, uint64_t ids, uint64_t q, uint32_t *mode)
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_QUALITY);
         return 0;
     }
+    /* A C120 picker change can follow JPEG standby between two WLM polls. */
+    if (planned == PC_RELEASE_C120 &&
+        (fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_JPEG_TIER) > 2u ||
+         fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_STAR) > 1u)) {
+        fxi_pc_note_admit_why(PC_ADMIT_FAIL_QUALITY);
+        return 0;
+    }
     uint32_t reason = 0u;
     if (pc_frame(req, ids, q, planned, &reason) != 0u) {
+        /* Stop or recorder setup during the stock reads wins before mark. */
+        if ((planned == PC_RELEASE_C120 && fxi_pc_plan_release() != planned) ||
+            epoch != fxi_pc_epoch()) {
+            fxi_pc_note_admit_why(PC_ADMIT_FAIL_PLAN_INVALID);
+            return 0;
+        }
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_NONE);
         return 1;
     }
@@ -345,6 +355,8 @@ uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
         uint32_t expected = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
         if (__atomic_compare_exchange_n(mode_slot, &expected, mode, 0,
                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            int paired = mode == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG &&
+                         pc_burst_hif(req, ids, q, mode);
             uint64_t result = fx_z63_pc_stock_mark(req, ids, q, a3, a4, a5, a6, a7);
             uint64_t frame = ids - PC_F_IDS;
             if (pc_ram_block(frame, 0x720u) && pc_has_raw(frame)) {
@@ -353,6 +365,9 @@ uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
             } else {
                 fxi_pc_note_mark_no_raw();
             }
+            /* Keep the combo through all five native HEIF previews. The
+             * original JPEG pair needs only a temporary change for DCF. */
+            if (paired) return result;
             expected = mode;
             (void)__atomic_compare_exchange_n(mode_slot, &expected,
                                               FX_Z63_RAW_PRECAPTURE_FRAME_JPEG, 0,
@@ -361,6 +376,7 @@ uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
         }
         fxi_pc_note_mode_not_jpeg();
     }
+    (void)pc_burst_hif(req, ids, q, FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
     return fx_z63_pc_stock_mark(req, ids, q, a3, a4, a5, a6, a7);
 }
 
@@ -375,9 +391,10 @@ static int pc_owns(const FxZ63PcRing *ring, uint64_t strip, uint64_t metadata)
 uint64_t fx_z63_pc_keep(uint64_t strip, uint64_t frame, uint64_t slot)
 {
     FxZ63PcRing *ring = fxi_pc_ring_ptr();
-    const uint32_t release = fxi_pc_plan_release();
-    uint64_t metadata = release ? pc_marked(frame) : 0u;
-    if (metadata && slot && pc_ld64(frame + PC_F_E) == strip && pc_strip_ok(strip, release, 0)) {
+    /* Completion steps follow the frame itself, never the current plan/gate. */
+    uint64_t metadata = pc_marked(frame);
+    if (metadata && strip && slot && pc_ld64(frame + PC_F_E) == strip &&
+        pc_strip_ok(strip, metadata, 0)) {
         FxZ63PcRingResult pinned = fx_z63_pc_ring_pin(ring, (uintptr_t)strip, metadata);
         if (pinned == FX_Z63_PC_RING_OK ||
             (pinned == FX_Z63_PC_RING_DUPLICATE && pc_owns(ring, strip, metadata))) {
@@ -394,19 +411,21 @@ uint64_t fx_z63_pc_keep(uint64_t strip, uint64_t frame, uint64_t slot)
 uint64_t fx_z63_pc_restore(uint64_t slot, uint64_t frame)
 {
     uint64_t strip = slot ? pc_ld64(slot) : 0u;
-    FxZ63PcRing *ring = fxi_pc_ring_ptr();
-    if (strip && ring->used && pc_ram_block(frame, 0x720u) &&
-        pc_owns(ring, strip, pc_ld64(frame + PC_F_M))) {
-        if (fxi_pc_plan_release() && pc_marked(frame) && !pc_ld64(frame + PC_F_E)) {
-            pc_st64(frame + PC_F_E, strip);
-            pc_barrier();
-        } else {
+    if (strip && pc_ram_block(frame, 0x720u)) {
+        FxZ63PcRing *ring = fxi_pc_ring_ptr();
+        if (pc_owns(ring, strip, pc_ld64(frame + PC_F_M))) {
+            /* Return an empty R+0x6c0 to stock even if the plan ended.
+             * Do not overwrite a newly published owner or free memory
+             * still borrowed by the output descriptor. */
+            uint64_t empty = 0u;
+            uint64_t *owner = (uint64_t *)(uintptr_t)(frame + PC_F_E);
+            (void)__atomic_compare_exchange_n(owner, &empty, strip, 0,
+                                               __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
             (void)fx_z63_pc_ring_unpin(ring, (uintptr_t)strip);
         }
     }
     return fx_z63_pc_stock_now(slot, frame, 0u, 0u, 0u, 0u, 0u, 0u);
 }
-
 static int pc_preview(uint64_t y, uint32_t source, uint32_t dest)
 {
     uint64_t ys = y + source;
@@ -431,15 +450,13 @@ static int pc_preview(uint64_t y, uint32_t source, uint32_t dest)
 
 static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry)
 {
-    FxZ63PcRing *ring = fxi_pc_ring_ptr();
-    if (!ring->used) return;
+    /* Completion follows the frame's own records, not the live plan or pin
+     * ledger: restore may already have handed E back to R+0x6c0, and stock
+     * job teardown frees R+0x6c0 once. */
+    if (!pc_ram_block(frame, 0x720u)) return;
     uint64_t strip = pc_ld64(frame + PC_F_E);
-    if (!pc_owns(ring, strip, pc_ld64(frame + PC_F_M))) return;
-    const uint32_t release = fxi_pc_plan_release();
-    if (!release || !pc_marked(frame)) {
-        (void)fx_z63_pc_ring_unpin(ring, (uintptr_t)strip);
-        return;
-    }
+    uint64_t metadata = pc_marked(frame);
+    if (!strip || !metadata) return;
     if (pc_ld32(entry + PC_ENTRY_WMODE) != 1u ||
         pc_ld64(entry) != y + PC_Y_DESC)
         return;
@@ -449,21 +466,26 @@ static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry)
     if (pc_ld64(desc) || pc_ld64(desc + 8u) || pc_ld64(desc + 0x10u) ||
         pc_ld64(desc + 0x18u))
         return;
-    uint32_t bytes = pc_strip_ok(strip, release, 0);
-    if (!bytes) {
-        (void)fx_z63_pc_ring_unpin(ring, (uintptr_t)strip);
-        return;
-    }
+    uint32_t bytes = pc_strip_ok(strip, metadata, 0);
+    if (!bytes) return;
+    /* RAW IFD width/height come from the descriptor below. M+0x178 and
+     * M+0x17c are FNumber, even when zero. Restore only an empty RAW crop
+     * rectangle using the original HSFC margins, never regular DX margins. */
+    if (!pc_ld64(metadata + PC_M_RAW_RECT))
+        pc_st64(metadata + PC_M_RAW_RECT,
+                bytes == PC_HE_BYTES_4000x2664 ? PC_DX_RECT : PC_FX_RECT);
     pc_st64(desc, pc_ld64(strip + PC_E_BLK));
     pc_st64(desc + 8u, pc_ld64(strip + PC_E_BLK + 8u));
     pc_st64(desc + 0x18u, bytes);
     pc_barrier();
     pc_st64(desc + 0x10u, pc_ld64(strip + PC_E_PAY));
     pc_barrier();
-    (void)fx_z63_pc_ring_unpin(ring, (uintptr_t)strip);
+    FxZ63PcRing *ring = fxi_pc_ring_ptr();
     if (ring->published != UINT32_MAX)
         ++ring->published;
-    if (pc_ld64(entry + 0x20u) != y + PC_Y_PFULL ||
+    /* A paired HIF carries its own HEVC previews. Never alias JPEG data. */
+    if (pc_ld32(metadata + 0x2fcu) != 0u ||
+        pc_ld64(entry + 0x20u) != y + PC_Y_PFULL ||
         pc_ld64(entry + 8u) != y + PC_Y_PFHD ||
         pc_ld64(entry + 0x10u) != y + PC_Y_PVGA)
         return;

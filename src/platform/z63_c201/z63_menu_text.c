@@ -1,6 +1,7 @@
 /* Z6III C2.01 Chinese UI text resolver (Simplified & Traditional) + About + menu2.
  * Zero .data/.bss: all dynamic buffers live in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "z63_menu_registry.h"
 #include "native_menus/menu2_projection.h"
 #pragma weak fx_z63_pixel_pending
 #include "native_menus/photo_sdr_slot.h"
@@ -22,7 +23,7 @@ int fx_z63_skip_font_fallback(FxPortState *s, const void *request) {
 }
 
 #ifndef FX_PORT_VERSION_STR
-#define FX_PORT_VERSION_STR "v0.5.0-beta.1"
+#define FX_PORT_VERSION_STR "v0.5.2-beta.16"
 #endif
 
 #ifdef FX_CORE_PORT_DYNAMIC_DRIVE
@@ -227,7 +228,7 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li, in
 static int resolve_help_label(uint32_t off, uint32_t li,
                               const uint16_t **text, uint32_t *bytes) {
     static const uint16_t *const help_zh[10] = {
-        u"调整照片拍摄、画幅、连拍与色彩相关扩展。",
+        u"管理 RAW 预拍摄和 SDR HEIF。",
         u"调整视频格式、码率、构图与录音相关扩展。",
         u"调整取景网格、手持提示、快门声等辅助。",
         u"调整主体识别、人脸登记与对焦模型扩展。",
@@ -239,12 +240,12 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"将扩展功能开关恢复为默认关闭状态。",
     };
     static const uint16_t *const help_tw[10] = {
-        u"調整相片拍攝、畫幅、連拍與色彩相關擴展。",
+        u"管理 RAW 預拍攝和 SDR HEIF。",
         u"調整短片格式、碼率、構圖與錄音相關擴展。",
         u"調整取景格線、手持提示、快門聲等輔助。",
         u"調整主體識別、人臉登記與對焦模型擴展。",
         u"調整系統設定、USB 偵錯、模組管理與開發者選項。",
-        u"調整其他歸類或未分類的擴展功能開關。",
+        u"調整其他類別或未分類的擴展功能開關。",
         u"檢視目前版本、授權條款與開源說明資訊。",
         u"管理已載入的擴展功能、按需模組與系統設定（不寫入快閃記憶體）。",
         u"顯示目前虛擬 NVM 設定保護狀態（僅儲存在記憶體與記憶卡）。",
@@ -262,7 +263,7 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"显示插件状态。在扩展功能末行按 OK 更新插件。",
         u"查看并启用或停用存储卡中的各个插件。",
         u"开机时是否自动加载存储卡上的扩展功能。",
-        u"允许远程操控菜单、按键、开关与内存探测，平时保持关闭。",
+        u"允许远程操控菜单、按键、开关与内存查看，平时保持关闭。",
         u"连接电脑读写扩展文件与查看日志（默认开启）。",
         u"格式化存储卡时保护扩展插件文件夹不被删除。",
         u"清除本次运行的虚拟修改，恢复默认状态。",
@@ -272,8 +273,8 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"顯示模組狀態。在擴展功能末行按 OK 更新模組。",
         u"檢視並啟用或停用記憶卡中的各個模組。",
         u"開機時是否自動載入記憶卡上的擴展功能。",
-        u"允許遠端操控選單、按鍵、開關與記憶體探測，平時請關閉。",
-        u"連接電腦讀寫擴展檔案與檢視日誌（預設開啟）。",
+        u"允許外部操控選單與開關、模擬按壓及檢視記憶體。平時請關閉。",
+        u"連接電腦可存取擴展檔案及檢視系統記錄（預設開啟）。",
         u"格式化記憶卡時保護擴展資料夾不被刪除。",
         u"清除本次執行的虛擬修改，恢復預設狀態。",
         u"重設啟動設定，下次開機恢復正常啟動。",
@@ -335,19 +336,28 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         return (int)set_out(fs->about_loader_buf, text, bytes);
     }
     if (off < 32u && sys_zh[off]) return (int)set_out(sys_zh[off], text, bytes);
+    if (off == 53u && atomic_load(&fs->gate.dev_disk))
+        return (int)set_out(li ? u"可由電腦操作及查看記憶體。此卡保存開關設定。"
+                               : u"允许远程操作与读取内存。此卡会记住开关设置。", text, bytes);
     return resolve_help_label(off, li, text, bytes);
 }
 
 /* Some reduced builds link only the text resolver. */
 #pragma weak fx_z63_photo_tools_sdr_shown
 
-/* Keep the requested index for the next click. Render only the confirmed
- * format, even if a busy UPDATE still has the label from before a pause. */
-static const uint16_t *choice_label(const FxZ63Menu2Slot *sl) {
+/* Never imply that a queued or paused preference is ready to encode. */
+static const uint16_t *choice_label(const FxZ63Menu2Slot *sl, uint32_t li) {
     if (!fx_z63_menu2_sdr_choice(sl)) return sl->options[sl->value];
     const int shown = fx_z63_photo_tools_sdr_shown ? fx_z63_photo_tools_sdr_shown() : 0;
+    if (sl->value == 2u) {
+        if (shown == 1) return li ? u"HEIF 超高畫質" : u"HEIF 超精细";
+        if (shown == FX_Z63_PT_SDR_PAUSED) return li ? u"HEIF 超高畫質 (已停)" : u"HEIF 超精细 (暂停)";
+        return li ? u"HEIF 超高畫質 (套用中)" : u"HEIF 超精细 (应用中)";
+    }
     if (shown == 1) return u"HEIF";
-    if (shown == FX_Z63_PT_SDR_PAUSED && sl->options[1][4]) return sl->options[1];
+    if (shown == FX_Z63_PT_SDR_PAUSED)
+        return sl->options[1][4] ? sl->options[1] : (li ? u"HEIF (已停)" : u"HEIF (暂停)");
+    if (sl->value == 1u) return li ? u"HEIF (套用中)" : u"HEIF (应用中)";
     return sl->options[0];
 }
 
@@ -366,15 +376,41 @@ static void append_m2_toggle(FxZ63FeatureState *fs, FxZ63Menu2Slot *sl,
     uint32_t index = fx_z63_switch_index(&fs->menu2, idx);
     if (index == UINT32_MAX) return;
     uint64_t mask = UINT64_C(1) << fs->menu2.boot_bits[index];
+    uint64_t slots = UINT64_C(1) << index;
+    uint32_t peer = rate_peer(&fs->menu2, index);
+    if (peer != UINT32_MAX) {
+        slots |= UINT64_C(1) << peer;
+        mask = Z63_RATE_BITS;
+    }
     uint64_t next = atomic_load(&fs->gate.next_mask);
     if (atomic_load(&fs->gate.save_error))
         (void)append_u16(sl->text_buf, 64u, pos, li ? u" (未儲存)" : u" (未保存)");
+    else if (fs->switch_failed & slots)
+        (void)append_u16(sl->text_buf, 64u, pos, li ? u" (請重啟)" : u" (请重启)");
+    else if (fs->switch_pending & slots)
+        (void)append_u16(sl->text_buf, 64u, pos, (next & mask) ? (li ? u" (載入中)" : u" (加载中)")
+                                                              : (li ? u" (關閉中)" : u" (关闭中)"));
     else if ((fs->menu2.boot_mask ^ next) & mask & fs->gate.catalog_mask) {
         if (atomic_load(&fs->gate.dirty) || atomic_load(&fs->gate.saving))
             (void)append_u16(sl->text_buf, 64u, pos, li ? u" (儲存中)" : u" (保存中)");
         else (void)append_u16(sl->text_buf, 64u, pos, li ? u" (重啟生效)" : u" (重启生效)");
     } else if (idx != index && !sl->value && (next & mask))
         (void)append_u16(sl->text_buf, 64u, pos, li ? u" (已載入，待開啟)" : u" (已加载，待开启)");
+}
+
+static const uint16_t *pixel_title(FxZ63FeatureState *fs, uint32_t li) {
+    int state = fx_z63_pixel_pending ? fx_z63_pixel_pending() : 0;
+    if (state == 2) {
+        int ready = 0;
+        if (!atomic_exchange(&fs->menu2.lock, 1u)) {
+            ready = z63_pixel_list(fs) < Z63_MENU2_SLOTS;
+            atomic_store(&fs->menu2.lock, 0u);
+        } else atomic_store(&fs->menu2.dirty, 1u);
+        if (!ready) return li ? u"像素位移合成 (準備中)" : u"像素位移合成 (准备中)";
+    }
+    if (state == 4) return li ? u"像素位移合成 (請重啟)" : u"像素位移合成 (请重启)";
+    if (state == 3) return li ? u"像素位移合成 (載入失敗)" : u"像素位移合成 (加载失败)";
+    return u"像素位移合成";
 }
 
 static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
@@ -384,26 +420,29 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
     if (idx >= Z63_MENU2_SLOTS) return 0;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
     if (!sl->in_use) return (int)set_out(u"", text, bytes);
+    if (sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265) {
+        if (sub == 0u) return (int)set_out(sl->title[li][0] ? sl->title[li] : sl->title[0], text, bytes);
+        if (sub == Z63_H265_VALUE)
+            return (int)set_out(sl->list_labels && sl->list_selected < sl->list_total
+                ? sl->list_labels[sl->list_selected] : u"", text, bytes);
+    }
     if (idx + 1u == fs->pixel_slot) {
         if (sub == Z63_PIXEL_HELP)
             return (int)set_out(li ? u"開啟後選取掃描照片。" : u"打开后选择扫描照片。", text, bytes);
         if (sub == Z63_PIXEL_TITLE) {
-            int state = fx_z63_pixel_pending ? fx_z63_pixel_pending() : 0;
-            if (state == 2) {
-                int ready = 0;
-                if (!atomic_exchange(&fs->menu2.lock, 1u)) {
-                    ready = z63_pixel_list(fs) < Z63_MENU2_SLOTS;
-                    atomic_store(&fs->menu2.lock, 0u);
-                } else atomic_store(&fs->menu2.dirty, 1u);
-                if (!ready) return (int)set_out(li ? u"像素位移合成 (準備中)" : u"像素位移合成 (准备中)", text, bytes);
-            }
-            if (state == 4) return (int)set_out(li ? u"像素位移合成 (請重啟)" : u"像素位移合成 (请重启)", text, bytes);
-            if (state == 3) return (int)set_out(li ? u"像素位移合成 (載入失敗)" : u"像素位移合成 (加载失败)", text, bytes);
-            return (int)set_out(u"像素位移合成", text, bytes);
+            return (int)set_out(pixel_title(fs, li), text, bytes);
         }
     }
+    /* The catalog switch is replaced by the WLM toggle after startup. Show the
+     * same name and the Nikon path in both states, including RAW-only mode. */
+    int photo_tools = fx_z63_photo_switch(sl) ||
+        (idx < atomic_load(&fs->menu2.catalog_count) && fs->menu2.boot_bits[idx] == 24u);
+    if (sub == 1u && photo_tools)
+        return (int)set_out(li ? u"影像品質選 JPEG 或 RAW+JPEG，在色調模式的 SDR 上按 ▶。"
+                                : u"图像品质选 JPEG 或 RAW+JPEG，在色调模式的 SDR 上按 ▶。", text, bytes);
     if (sub == 0u) {
         const uint16_t *t = sl->title[li][0] ? sl->title[li] : sl->title[0];
+        if (photo_tools) t = u"SDR HEIF";
         uint32_t pos = append_u16(sl->text_buf, 64u, 0u, t);
         if (sl->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
             append_m2_toggle(fs, sl, idx, li, pos);
@@ -412,7 +451,14 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                     sl->control == FX_Z63_MENU2_CONTROL_STATUS) &&
                    sl->value < sl->option_count && sl->options[sl->value][0]) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
-            (void)append_u16(sl->text_buf, 64u, pos, choice_label(sl));
+            (void)append_u16(sl->text_buf, 64u, pos, choice_label(sl, li));
+        } else if (sl->control == FX_Z63_MENU2_CONTROL_LIST &&
+                   sl->list_labels && sl->list_selected < sl->list_total &&
+                   sl->list_labels[sl->list_selected][0]) {
+            const uint16_t *lbl = sl->list_labels[sl->list_selected];
+            if (lbl[0] == (uint16_t)'*' && lbl[1]) ++lbl;
+            pos = append_u16(sl->text_buf, 64u, pos, u": ");
+            (void)append_u16(sl->text_buf, 64u, pos, lbl);
         }
         return (int)set_out(sl->text_buf, text, bytes);
     }
@@ -435,6 +481,8 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
         return 0;
     }
     uint32_t off = (uint32_t)id - Z63_TEXT_BASE;
+    if (id == (int32_t)Z63_TEXT_SDR_ULTRA)
+        return (int)set_out(li ? u"HEIF 超高畫質" : u"HEIF 超精细", text, bytes);
     if (off >= Z63_TEXT_OG_OFFSET) {
         static const uint16_t labels[][24] = {
             u"[FX 3:2] 6048x4032 30p", u"[FX 3:2] 6048x4032 25p", u"[FX 3:2] 6048x4032 24p",

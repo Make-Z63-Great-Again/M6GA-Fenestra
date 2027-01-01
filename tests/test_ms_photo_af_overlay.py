@@ -43,6 +43,7 @@ HARNESS = r'''
 #include "photo_tools_addrs.h"
 #include "port_photo_tools.h"
 #include "photo_tools_internal.h"
+#include "photo_sdr_frame.h"
 #include "af_overlay_addrs.h"
 #include "native_menus/ai_native_pages.h"
 #include "native_menus/native_page_override.h"
@@ -489,9 +490,9 @@ static void test_photo_queues(void) {
     g_quality=ctx[0x294/4]=3u;
     assert(JPEG()==1u && rb_desc_ptr!=d);
     uint8_t session[0x398]={0}; uint16_t lv[12]={0};
-    session[0x380]=session[0x388]=1; lv[8]=1600u; lv[9]=1066u;
+    session[0x380]=session[0x388]=1; lv[8]=1600u; lv[9]=1066u; lv[10]=0u; lv[11]=0u;
     assert(fx_z63_photo_tools_routeb_lv_route((uintptr_t)session,(uintptr_t)lv)==1u);
-    assert(lv[8]==1600u && lv[9]==590u);
+    assert(lv[8]==1600u && lv[9]==590u && lv[10]==0u && lv[11]==238u);
     int32_t box[4]={256,900*256,6048*256,3200*256};
     assert(fx_z63_photo_tools_routeb_af_route(0,0,(uintptr_t)box,0,0)==7u);
     assert(box[0]==256 && box[1]==0 && box[2]==6048*256 && box[3]==2232*256);
@@ -677,6 +678,36 @@ static void test_photo_tools_and_nef(void) {
     *combo = 0u; *mode = 2u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 2u && *mode == 2u); /* mode 2 untouched */
 
+    /* Ultra requires HEIF. A paused choice cannot authorize a shot. */
+    assert(st.flags & FX_Z63_PT_F_SDR_ULTRA);
+    FxZ63PhotoToolsReport ultra = rpt;
+    ultra.flags = FX_Z63_PT_R_SDR_ULTRA;
+    ultra.sdr_ack = 0u;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &ultra, sizeof(ultra), &rep) == FX_ARGUMENT);
+    assert(!pt_i_sdr_ultra());
+    ultra.sdr_ack = FX_Z63_PT_F_SDR_CONFIRMED;
+    ultra.flags |= FX_Z63_PT_R_SDR_HEIF;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &ultra, sizeof(ultra), &rep) == FX_OK);
+    assert(!pt_i_sdr_ultra() && fx_z63_photo_tools_sdr_shown() == FX_Z63_PT_SDR_PAUSED);
+    ultra.flags |= FX_Z63_PT_R_SDR_READY;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &ultra, sizeof(ultra), &rep) == FX_OK);
+    assert(pt_i_sdr_ultra());
+    for (uint32_t quality = 0; quality <= 3; quality += 3) {
+        g_quality = *combo = quality;
+        *mode = 0u;
+        assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u && *mode == 1u);
+        assert(pt_i_sdr_ultra() && g_quality == quality && *combo == quality);
+    }
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+    assert(!pt_i_sdr_ultra() && fx_z63_photo_tools_sdr_shown() == 1);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &ultra, sizeof(ultra), &rep) == FX_OK);
+    fx_z63_photo_tools_sdr_input(1);
+    assert(!pt_i_sdr_ultra());
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &ultra, sizeof(ultra), &rep) == FX_INTERRUPTED);
+    fx_z63_photo_tools_sdr_input(0);
+    assert(!pt_i_sdr_ultra());
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+
     /* A rejected replacement report must not leave the previous HEIF arm live. */
     *combo = 3u; *mode = 0u;
     rpt.flags |= FX_Z63_PT_R_RAW_UNCROPPED;
@@ -752,12 +783,33 @@ static void test_photo_tools_and_nef(void) {
     fx_z63_photo_tools_sdr_apply_shot(shot, job);
     assert(!shot[0x2fc/4]);
     shot[0x2578/4] = 0u;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &ultra, sizeof(ultra), &rep) == FX_OK);
     fx_z63_photo_tools_sdr_apply_shot(shot, job);
+    assert(pt_i_sdr_ultra());
+    uint64_t ultra_token = pt_sdr_request((uintptr_t)job);
+    assert(ultra_token && pt_sdr_is_ultra(ultra_token));
+    /* A completed capture owns its quality even after the next menu choice. */
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+    assert(!pt_i_sdr_ultra() && pt_sdr_is_ultra(ultra_token));
+    uint64_t second_job[228] = {8u};
+    uint32_t second[0x2580 / 4] = {0};
+    second_job[0x710/8] = (uintptr_t)second;
+    second[0x26c/4] = FX_Z63_PHOTO_TOOLS_AREA_DX;
+    second[0x294/4] = 3u;
+    fx_z63_photo_tools_sdr_apply_shot(second, second_job);
+    uint64_t ordinary_token = pt_sdr_request((uintptr_t)second_job);
+    assert(ordinary_token && !pt_sdr_is_ultra(ordinary_token) && pt_sdr_is_ultra(ultra_token));
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &ultra, sizeof(ultra), &rep) == FX_OK);
+    assert(!pt_sdr_is_ultra(ordinary_token));
+    shot[0x2fc/4] = 0u;
+    fx_z63_photo_tools_sdr_apply_shot(shot, job);
+    assert(!pt_sdr_is_ultra(ultra_token)); /* recycled context */
     assert(shot[0x2fc/4] == 1u && shot[0x294/4] == 3u);
     fx_z63_photo_tools_sdr_failed(6u); /* late failure from another shot */
     *mode = 0u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u);
     fx_z63_photo_tools_sdr_failed(7u);
+    assert(!pt_i_sdr_ultra());
     *mode = 0u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
     assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_STATUS, 0, 0, &rep) == FX_OK);
@@ -835,6 +887,42 @@ static void test_photo_tools_and_nef(void) {
     assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
     g_pt_tone = 0u; g_pt_drive = 1u; g_pt_release = 3u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
+    assert(st.flags & FX_Z63_PT_F_SDR_BURST);
+    FxZ63PhotoToolsReport burst = rpt;
+    burst.flags = FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_SDR_BURST;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &burst, sizeof(burst), &rep) == FX_ARGUMENT);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_BUSY);
+    for (uint32_t rel = 3; rel <= 6; ++rel) {
+        for (uint32_t pair = 0; pair <= 1; ++pair) {
+            for (uint32_t high = 0; high <= 1; ++high) {
+                uint32_t c[0x2580 / 4] = {3u};
+                uint64_t j[228] = {1234u + 4u * rel + pair * 2u + high};
+                j[0x710/8] = (uintptr_t)c;
+                c[0x294/4] = g_quality = pair ? 0u : 3u;
+                c[0x24a4/4] = g_pt_release = rel;
+                burst.flags = (high ? ultra.flags : rpt.flags) | FX_Z63_PT_R_SDR_BURST;
+                assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &burst, sizeof(burst), &rep) == FX_OK);
+                assert(fx_z63_photo_tools_sdr_shown() == 1 && !!pt_i_sdr_ultra() == high);
+                assert(!fx_z63_photo_tools_sdr_apply_ctx(c));
+                g_pt_release = rel == 6u ? 3u : rel + 1u;
+                assert(!pt_sdr_burst_shot((uintptr_t)c, (uintptr_t)j, rel));
+                g_pt_release = rel;
+                c[0x2498/4] = 1u;
+                assert(!pt_sdr_burst_shot((uintptr_t)c, (uintptr_t)j, rel));
+                c[0x2498/4] = 0u;
+                assert(pt_sdr_burst_shot((uintptr_t)c, (uintptr_t)j, rel));
+                uint64_t t = pt_sdr_request((uintptr_t)j);
+                assert(c[0x2fc/4] == 1u && t && !!pt_sdr_is_ultra(t) == high);
+                assert(!pt_sdr_burst_shot((uintptr_t)c, (uintptr_t)j, rel));
+                g_pt_release = 0u;
+                assert(!fx_z63_photo_tools_sdr_shown() && pt_sdr_request((uintptr_t)j) == t);
+                assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &burst, sizeof(burst), &rep) == FX_BUSY);
+                pt_sdr_retire(t);
+            }
+        }
+    }
+    g_quality = 3u;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
     g_pt_drive = UINT32_MAX;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
     g_pt_drive = 1u; g_pt_release = 0u; af_movie = 1;
@@ -1157,6 +1245,10 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
             'photo_tools_svc.c',
             'photo_tools_ops.c',
             'photo_tools_hooks.c',
+            'photo_sdr_frame.c',
+            'photo_sdr_frame_gates.S',
+            'photo_sdr_codec.c',
+            'photo_sdr_codec_gates.S',
             'photo_tools_gates.S',
             'photo_nef_writer.c',
             'af_overlay.c',
@@ -1230,6 +1322,10 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 ('photo_tools_svc.c', True),
                 ('photo_tools_ops.c', True),
                 ('photo_tools_hooks.c', True),
+                ('photo_sdr_frame.c', True),
+                ('photo_sdr_frame_gates.S', False),
+                ('photo_sdr_codec.c', True),
+                ('photo_sdr_codec_gates.S', False),
                 ('photo_tools_gates.S', False),
                 ('photo_nef_writer.c', True),
                 ('af_overlay.c', True),
@@ -1288,6 +1384,10 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 ('photo_tools_svc.c', True),
                 ('photo_tools_ops.c', True),
                 ('photo_tools_hooks.c', True),
+                ('photo_sdr_frame.c', True),
+                ('photo_sdr_frame_gates.S', False),
+                ('photo_sdr_codec.c', True),
+                ('photo_sdr_codec_gates.S', False),
                 ('photo_tools_gates.S', False),
             ):
                 out = Path(tmp) / f'rb_{Path(rel).name}.o'
@@ -1307,8 +1407,15 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 if not is_c and nm:
                     calls = subprocess.run([nm, '--undefined-only', str(out)], capture_output=True,
                                            text=True, check=True).stdout
-                    for op in ('jpeg', 'heif', 'lv_route', 'af_route'):
-                        self.assertIn('fx_z63_photo_tools_routeb_' + op, calls)
+                    if rel == 'photo_sdr_frame_gates.S':
+                        for sym in ('pt_sdr_prepare', 'pt_sdr_project'):
+                            self.assertIn(sym, calls)
+                    elif rel == 'photo_sdr_codec_gates.S':
+                        for sym in ('pt_sc_vui', 'pt_sc_nclx', 'pt_sc_box', 'pt_sc_copy', 'pt_sc_detach'):
+                            self.assertIn(sym, calls)
+                    else:
+                        for op in ('jpeg', 'heif', 'lv_route', 'af_route'):
+                            self.assertIn('fx_z63_photo_tools_routeb_' + op, calls)
 
     def test_host_services_and_compat_guards(self) -> None:
         from tests.test_z63_milestone2_host import STUB_PROFILE
@@ -1334,6 +1441,8 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 str(MS / 'photo_tools_svc.c'),
                 str(MS / 'photo_tools_ops.c'),
                 str(MS / 'photo_tools_hooks.c'),
+                str(MS / 'photo_sdr_frame.c'),
+                str(MS / 'photo_sdr_codec.c'),
                 str(MS / 'photo_nef_writer.c'),
                 str(MS / 'af_overlay.c'),
                 str(MS.parent / 'native_menus/native_page_override.c'),

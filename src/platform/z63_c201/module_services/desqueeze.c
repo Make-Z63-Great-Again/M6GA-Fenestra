@@ -6,7 +6,8 @@ static _Atomic uint32_t s_active;
 static _Atomic uint32_t s_packed_rows;
 static _Atomic uint32_t s_generation;
 static _Atomic uint32_t s_barrier_generation;
-static _Atomic uint32_t s_mask_generation;
+/* Before the first publication the stock view already has inactive geometry. */
+static _Atomic uint32_t s_mask_generation = UINT32_MAX;
 static _Atomic uint32_t s_mask_barrier;
 static _Atomic uint32_t s_window_generation;
 static _Atomic uint32_t s_policy_rows;

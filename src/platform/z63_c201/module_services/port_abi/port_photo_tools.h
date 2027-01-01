@@ -45,6 +45,8 @@ enum {
 #define FX_Z63_PT_F_RAW_WIRED           512u /* Full-frame capture, not metadata alone. */
 /* Retire bit 1024 so a legacy selector cannot use the new menu protocol. */
 #define FX_Z63_PT_F_SDR_CONFIRMED       8192u /* Native SDR child, compressed output and cancellable events. */
+#define FX_Z63_PT_F_SDR_ULTRA           16384u /* Three-choice SDR selector and per-shot HEIF quality. */
+#define FX_Z63_PT_F_SDR_BURST           32768u /* Port supports SDR HEIF in C15..C120. */
 #define FX_Z63_PT_F_SDR_FAILED          2048u /* Synchronous encode or copy failed on our latest shot. */
 
 #define FX_Z63_PT_R_SDR_HEIF            1u
@@ -52,6 +54,8 @@ enum {
 #define FX_Z63_PT_R_ROUTEB_ACTIVE       4u
 #define FX_Z63_PT_R_WIDE_DIRTY          8u
 #define FX_Z63_PT_R_SDR_READY           16u
+#define FX_Z63_PT_R_SDR_BURST           64u /* Only while HEIF and READY are set for a burst. */
+#define FX_Z63_PT_R_SDR_ULTRA           32u /* Requires HEIF. READY still controls capture. */
 
 #define FX_Z63_PHOTO_TOOLS_FEATURE_ID   21u
 #define FX_Z63_PHOTO_SDR_MODE_JPEG      0u

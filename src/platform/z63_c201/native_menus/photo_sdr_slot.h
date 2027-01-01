@@ -23,7 +23,7 @@ static inline int fx_z63_photo_sdr_target(const FxNativePage *page) {
 
 static inline int fx_z63_menu2_sdr_choice(const FxZ63Menu2Slot *sl) {
     return sl->place == FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE &&
-           sl->control == FX_Z63_MENU2_CONTROL_CHOICE && sl->option_count == 2u &&
+           sl->control == FX_Z63_MENU2_CONTROL_CHOICE && (sl->option_count == 2u || sl->option_count == 3u) &&
            !memcmp(sl->id, "phototls.sdr", sizeof("phototls.sdr"));
 }
 
@@ -38,7 +38,7 @@ static inline int fx_z63_photo_event_locked(FxZ63Menu2Slot *sl, uint32_t value) 
     if (!value && fx_z63_photo_switch(sl) && fx_z63_photo_tools_sdr_revoke)
         fx_z63_photo_tools_sdr_revoke();
     if (!fx_z63_menu2_sdr_choice(sl)) return 1;
-    if (!sl->visible || !sl->enabled || value > 1u) return 0;
+    if (!sl->visible || !sl->enabled || value >= sl->option_count) return 0;
     if (fx_z63_photo_tools_sdr_input) fx_z63_photo_tools_sdr_input(1);
     sl->event_head = sl->event_count = 0u; /* Only the latest absolute target survives. */
     return 1;

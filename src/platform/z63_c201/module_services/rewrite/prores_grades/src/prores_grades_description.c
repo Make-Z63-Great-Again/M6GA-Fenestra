@@ -1,4 +1,19 @@
 #include "prores_grades_description.h"
+#include "../../../color_observe.h"
+
+/* The movie reader dispatches only apch to its ProRes 422 handler.
+ * Adapt its single big-endian lookup. Leave the sample entry untouched,
+ * including when a movie is opened after the recording plugin was disabled. */
+uint32_t rwpr_playback_fourcc(const uint8_t *format) {
+    if (!format) return 0u;
+    if (rwpr_format_is(format, RWPR_422) || rwpr_format_is(format, RWPR_LT) ||
+        rwpr_format_is(format, RWPR_PROXY)) {
+        CO_HIT(CO_PR);
+        return UINT32_C(0x61706368); /* apch */
+    }
+    return ((uint32_t)format[0] << 24) | ((uint32_t)format[1] << 16) |
+           ((uint32_t)format[2] << 8) | format[3];
+}
 
 static bool same(const uint8_t *a, const uint8_t *b, uint32_t n) {
     uint8_t d = 0;

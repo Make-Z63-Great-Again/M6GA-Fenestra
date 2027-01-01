@@ -85,5 +85,6 @@
 #define Z63_PNP_ROW_RAW_ID           UINT32_C(0x7f72)
 #define Z63_PNP_ROW_SDR_JPEG_ID      UINT32_C(0x7f73)
 #define Z63_PNP_ROW_SDR_HEIF_ID      UINT32_C(0x7f74)
+#define Z63_PNP_ROW_SDR_ULTRA_ID     UINT32_C(0x7f75)
 
 #endif

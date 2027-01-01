@@ -16,6 +16,10 @@
 /* 0 is off. A nonzero 32-bit value identifies our latest stock shot.
  * Keep control states outside the full sequence range. No retained pointers. */
 #define PT_SDR_ARMED (UINT64_C(1) << 32)
+/* Keep the quality in the same atomic word as the armed sequence. */
+#define PT_SDR_ULTRA (UINT64_C(1) << 33)
+#define PT_SDR_BURST (UINT64_C(1) << 34)
+#define PT_SDR_OPTIONS (PT_SDR_ULTRA | PT_SDR_BURST)
 #define PT_SDR_FAILED UINT64_MAX
 
 typedef struct {
@@ -60,11 +64,13 @@ uint32_t pt_i_setting_set(uint32_t key, uint32_t value);
 
 int pt_i_full_fx(void);
 int pt_i_sdr_compressed(void);
+int pt_i_sdr_ultra(void);
 void fx_z63_photo_tools_sdr_apply_shot(void *ctx, const uint64_t *job);
 void fx_z63_photo_tools_sdr_failed(uint32_t sequence);
 int pt_i_active_crop(FxZ63PhotoToolsRouteB *out);
 int pt_i_stock_area_valid(uint32_t area);
 int pt_i_routeb_area_valid(uint32_t area);
+void pt_i_revoke_wide(void);
 
 FxResult pt_i_call(FxPlatformOwner *owner, uint32_t op,
                    const FxServiceRequest *q, FxServiceReply *a);

@@ -14,6 +14,36 @@ from card_payload import ADDRESS, CAPACITY, HEADER, HEADER_MAX, HEADER_PREFIX, c
 
 
 class CardPayloadTests(unittest.TestCase):
+    def test_bundled_port_preserves_bss_and_relocations(self):
+        from build_card_fenestra import HEADER as port_header, PORT_ABI, PORT_MAGIC
+        from card_payload import pack_pie
+        from file_io import sha
+        from pack_boot_port import bundle
+
+        data = bytes(4096) + b'core'
+        boot = pack_pie(data, 4096, 4, 4800, [112], 0)
+        core = dict(port_bundle='FPB1', core_sha256=sha(data), core_abi_sha256=bytes(32).hex(),
+                    exports={'foo': '0000000000000001'})
+        port = bytearray(4112)
+        port_header.pack_into(port, 0, PORT_MAGIC, PORT_ABI, port_header.size, 0, bytes(32), bytes(32),
+                              4096, 0, 8192, 4096, 4, 1, 256, 4096, 160, 164, 168, 176)
+        struct.pack_into('<Q', port, 256, 1)
+        struct.pack_into('<4I', port, 4096, 112, 120, 128, 136)
+        struct.pack_into('<I', port, 12, zlib.crc32(port[16:], zlib.crc32(port[:12])))
+        payload = bundle(core, boot, port)
+        result = parse_header(payload)
+        self.assertEqual(result['extra_header'][24:], b'FPB1')
+        self.assertEqual(result['image'], data.ljust(12288, bytes(1)) + port + struct.pack('<I', 112))
+        self.assertEqual(result['pie']['total_mem_bytes'], 24576)
+        for bad in (dict(core, exports={}), dict(core, port_bundle=None), dict(core, core_abi_sha256='ff'*32)):
+            with self.assertRaises(ValueError):
+                bundle(bad, boot, port)
+        with self.assertRaises(ValueError):
+            bundle(core, payload, port)
+        port[-1] ^= 1
+        with self.assertRaises(ValueError):
+            bundle(core, boot, port)
+
     def test_format_and_bounds(self):
         image = bytes.fromhex('1f2003d5c0035fd6')
         prefix = struct.pack('<4sIIII',b'FNB3',24,8,4,0)
@@ -131,6 +161,10 @@ class CardPayloadTests(unittest.TestCase):
                 '#define FX_PORT_INSTALL_TEST 1\n'
                 '#define FX_PORT_INSTALL_TEST_ATTACH 1\n'
                 '#include "card_boot_native.h"\n'
+                '#include <stdlib.h>\n'
+                'static int g_fail_alloc = 0, g_live_allocs = 0;\n'
+                'void *fx_card_boot_allocate(void *c, uint32_t n) { (void)c; if (g_fail_alloc) return 0; void *p = malloc(n); if (p) ++g_live_allocs; return p; }\n'
+                'void fx_card_boot_release(void *c, void *p) { (void)c; if (p) --g_live_allocs; free(p); }\n'
                 '#ifdef FX_Z63_SHUTDOWN_CLEANUP\n'
                 '#include "z63_install_fixture.h"\n'
                 '#endif\n'
@@ -197,8 +231,12 @@ class CardPayloadTests(unittest.TestCase):
                 '    g_fail_unmap_at = -1; g_unmap_calls = 0; g_wait_calls = 0;\n'
                 '    g_ensure_alias_rc = FX_OK; g_attach_rc = FX_OK;\n'
                 '    g_ensure_alias_calls = 0; g_alias_live_calls = 0; g_alias_live_ret = 0;\n'
+                '    g_fail_alloc = 0; g_live_allocs = 0;\n'
                 '}\n'
                 'int main(void) {\n'
+                '    reset_env(); g_fail_alloc = 1;\n'
+                '    assert(fx_card_port_install(0) == FX_BUDGET && !g_live_allocs);\n'
+                '    assert(*(uint32_t *)&g_test_pages[0][0x10] == 0xd503201fu);\n'
                 '    /* 1. BOOT-04: abort raised concurrently while mapping aliases prevents ANY route write. */\n'
                 '    reset_env(); g_abort_on_map_count = 2;\n'
                 '    assert(fx_card_port_install(0) == FX_INTERRUPTED);\n'
@@ -279,6 +317,7 @@ class CardPayloadTests(unittest.TestCase):
                 '    fx_card_port_notify_shutdown();\n'
                 '    assert(g_ensure_alias_calls == 0 && g_alias_live_calls == 2);\n'
                 '    assert((atomic_load((_Atomic uint32_t *)(g_test_control + 4u)) & FX_BOOT_GATE_ABORT) != 0u);\n'
+                '    assert(g_live_allocs == 0);\n'
                 '    return 0;\n'
                 '}\n',
                 encoding='ascii',

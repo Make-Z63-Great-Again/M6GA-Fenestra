@@ -3,6 +3,7 @@
  * All bindings belong to (owner, generation, token) and auto-revert on detach. */
 #include "menu3_internal.h"
 #include "video_native_pages_addrs.h"
+#include "video_menu_commit.h"
 #include <stdatomic.h>
 
 #define M3_SPINS 200000u
@@ -15,6 +16,7 @@ typedef struct {
 M3Table fxi_m3_tab;
 static _Atomic uint32_t s_lock;
 static M3Table s_snap;
+static uint32_t s_snap_revoked;
 static uint64_t s_batch_token;
 static uint32_t s_batch_ops;
 static M3Event s_events[M3_MAX_EVENTS];
@@ -22,9 +24,15 @@ static uint32_t s_ev_head, s_ev_count;
 static FxZ63Menu3FactsFn s_facts_fn;
 static FxZ63Menu3GateFn s_gate_fn;
 
+static int m3_try_lock(void) {
+    if (atomic_exchange_explicit(&s_lock, 1u, memory_order_acquire)) return 0;
+    if (!s_batch_token) flush_grade_locked();
+    return 1;
+}
+
 int fxi_m3_lock(void) {
     for (uint32_t i = 0u; i < M3_SPINS; ++i) {
-        if (!atomic_exchange_explicit(&s_lock, 1u, memory_order_acquire)) return 1;
+        if (m3_try_lock()) return 1;
 #if defined(__aarch64__)
         __asm__ volatile("yield" ::: "memory");
 #endif
@@ -34,35 +42,6 @@ int fxi_m3_lock(void) {
 void fxi_m3_unlock(void) { atomic_store_explicit(&s_lock, 0u, memory_order_release); }
 static int m3_lock(void) { return fxi_m3_lock(); }
 static void m3_unlock(void) { fxi_m3_unlock(); }
-
-int fxi_m3_valid_native(uint32_t group, uint32_t page_id) {
-    /* Reject Extensions category pages (AGENTS.md §0: switches/status only). */
-    if (!group || group > 15u || !page_id || page_id > 0xffffu) return 0;
-    if (group == 2u && page_id >= 0x7000u && page_id < 0x7080u) return 0;
-    return 1;
-}
-
-int fxi_m3_valid_conds(const FxZ63Menu3Cond c[FX_Z63_MENU3_COND_MAX]) {
-    for (uint32_t i = 0u; i < FX_Z63_MENU3_COND_MAX; ++i)
-        if (c[i].kind >= FX_Z63_M3_COND_KIND_COUNT || (c[i].flags & ~3u)) return 0;
-    return 1;
-}
-
-M3Slot *fxi_m3_alloc_slot(FxPlatformOwner *owner, uint64_t token, uint32_t kind) {
-    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
-        if (fxi_m3_tab.slots[i].in_use) continue;
-        M3Slot *sl = &fxi_m3_tab.slots[i];
-        memset(sl, 0, sizeof(*sl));
-        if (!fxi_m3_tab.next_handle) fxi_m3_tab.next_handle = 1u;
-        sl->in_use = 1u; sl->kind = kind; sl->handle = fxi_m3_tab.next_handle++;
-        sl->owner = owner ? owner->owner : 0u;
-        sl->generation = owner ? owner->generation : 0u;
-        sl->token = token; sl->visible = sl->enabled = 1u;
-        sl->list_idx = M3_NO_INDEX; sl->extra_idx = M3_NO_INDEX;
-        return sl;
-    }
-    return 0;
-}
 
 M3Slot *fxi_m3_find_excl(uint32_t kind, uint32_t group, uint32_t page_id,
                          uint32_t key0, uint32_t key1) {
@@ -86,62 +65,116 @@ M3Slot *fxi_m3_find_by_id(uint64_t token, uint32_t kind, const char id[FX_Z63_ME
     return 0;
 }
 
-void fxi_m3_free_slot(M3Slot *sl) {
+static void clear_binding(M3Table *tab, M3Slot *sl) {
     if (sl->kind == FX_Z63_MENU3_LIST_EXTEND && sl->list_idx < M3_MAX_LISTS)
-        memset(&fxi_m3_tab.lists[sl->list_idx], 0, sizeof(fxi_m3_tab.lists[sl->list_idx]));
+        memset(&tab->lists[sl->list_idx], 0, sizeof(tab->lists[sl->list_idx]));
     if (sl->kind == FX_Z63_MENU3_INSERT_ROW && sl->extra_idx < M3_MAX_EXTRAS)
-        memset(&fxi_m3_tab.extras[sl->extra_idx], 0, sizeof(fxi_m3_tab.extras[sl->extra_idx]));
+        memset(&tab->extras[sl->extra_idx], 0, sizeof(tab->extras[sl->extra_idx]));
     memset(sl, 0, sizeof(*sl));
-    fxi_m3_tab.dirty = 1u;
+    tab->dirty = 1u;
+}
+
+void fxi_m3_free_slot(M3Slot *sl) {
+    int selected = sl->handle == grade_notice.handle && sl->token == grade_notice.token;
+    if (selected) atomic_store_explicit(&grade_revoked, 1u, memory_order_release);
+    /* A different owner can detach while the batch is open. Its removal is
+     * permanent even if the owner of the transaction later rolls back. */
+    if (s_batch_token && sl->token != s_batch_token) {
+        M3Slot *saved = &s_snap.slots[sl - fxi_m3_tab.slots];
+        if (saved->in_use && saved->token == sl->token && saved->handle == sl->handle)
+            clear_binding(&s_snap, saved);
+        if (selected) s_snap_revoked = 1u;
+    }
+    clear_binding(&fxi_m3_tab, sl);
 }
 static void free_slot(M3Slot *sl) { fxi_m3_free_slot(sl); }
 
-static int eval_one(const FxZ63Menu3Cond *c, const FxZ63Menu3Facts *f) {
+enum {
+    M3_LOCAL_CONDS = M3_COND_BIT(FX_Z63_M3_COND_ALWAYS) | M3_COND_BIT(FX_Z63_M3_COND_FEATURE_GATE_ON) |
+                     M3_COND_BIT(FX_Z63_M3_COND_PARENT_ROW_EQ) | M3_COND_BIT(FX_Z63_M3_COND_ROW_VALUE_EQ)
+};
+
+static int eval_one(const FxZ63Menu3Cond *c, const FxZ63Menu3Facts *f, uint64_t requester) {
+    /* Unknown facts never become a match through NOT. */
+    if (!(M3_COND_BIT(c->kind) & M3_CONDS_SUPPORTED & (M3_LOCAL_CONDS | f->valid_mask))) return -1;
     int ok = 1;
     switch (c->kind) {
     case FX_Z63_M3_COND_ALWAYS: ok = 1; break;
     case FX_Z63_M3_COND_MASTER_ON: ok = f->master_on != 0u; break;
-    case FX_Z63_M3_COND_FEATURE_GATE_ON: ok = s_gate_fn ? (s_gate_fn(c->target) != 0) : 0; break;
+    case FX_Z63_M3_COND_FEATURE_GATE_ON:
+        if (!s_gate_fn) return -1;
+        ok = s_gate_fn(c->target);
+        if (ok != 0 && ok != 1) return -1;
+        break;
     case FX_Z63_M3_COND_RECORDING_IDLE: ok = f->recording_active == 0u; break;
     case FX_Z63_M3_COND_RECORDING_ACTIVE: ok = f->recording_active != 0u; break;
     case FX_Z63_M3_COND_PARENT_ROW_EQ:
-        ok = (fxi_m3_tab.parent_row_id ? fxi_m3_tab.parent_row_id : f->parent_row_id) == c->value;
+        if (!fxi_m3_tab.parent_row_id) return -1;
+        ok = fxi_m3_tab.parent_row_id == c->value;
         break;
     case FX_Z63_M3_COND_VIDEO_FILE_TYPE_EQ: ok = f->video_file_type == c->value; break;
     case FX_Z63_M3_COND_VIDEO_FILE_TYPE_MASK:
-        ok = f->video_file_type < 32u && ((c->value & (1u << f->video_file_type)) != 0u); break;
+        if (f->video_file_type >= 32u) return -1;
+        ok = (c->value & (1u << f->video_file_type)) != 0u; break;
     case FX_Z63_M3_COND_VIDEO_TONE_EQ: ok = f->video_tone == c->value; break;
     case FX_Z63_M3_COND_VIDEO_TONE_MASK:
-        ok = f->video_tone < 32u && ((c->value & (1u << f->video_tone)) != 0u); break;
+        if (f->video_tone >= 32u) return -1;
+        ok = (c->value & (1u << f->video_tone)) != 0u; break;
     case FX_Z63_M3_COND_PHOTO_AREA_EQ: ok = f->photo_area == c->value; break;
     case FX_Z63_M3_COND_PHOTO_AREA_MASK:
-        ok = f->photo_area < 32u && ((c->value & (1u << f->photo_area)) != 0u); break;
+        if (f->photo_area >= 32u) return -1;
+        ok = (c->value & (1u << f->photo_area)) != 0u; break;
     case FX_Z63_M3_COND_PHOTO_QUALITY_EQ: ok = f->photo_quality == c->value; break;
     case FX_Z63_M3_COND_AF_MODE_EQ: ok = f->af_mode == c->value; break;
     case FX_Z63_M3_COND_AF_SUBJECT_EQ: ok = f->af_subject == c->value; break;
     case FX_Z63_M3_COND_PLAYBACK_MODE: ok = f->playback_mode != 0u; break;
     case FX_Z63_M3_COND_LOCALE_EQ: ok = f->locale == c->value; break;
     case FX_Z63_M3_COND_ROW_VALUE_EQ:
-        ok = 0;
+        ok = -1;
         for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i)
             if (fxi_m3_tab.slots[i].in_use && fxi_m3_tab.slots[i].handle == c->target) {
+                if (requester && fxi_m3_tab.slots[i].token != requester) return -1;
                 ok = ((uint32_t)fxi_m3_tab.slots[i].value == c->value);
                 break;
             }
+        if (ok < 0) return -1;
         break;
-    default: ok = 0; break;
+    default: return -1;
     }
     return (c->flags & FX_Z63_M3_COND_NOT) ? !ok : ok;
 }
 
+static FxZ63Menu3Facts read_facts(uint32_t requested) {
+    FxZ63Menu3Facts f = {0};
+    requested &= M3_CONDS_SUPPORTED & ~(uint32_t)M3_LOCAL_CONDS;
+    if (requested && s_facts_fn && s_facts_fn(&f, requested) != 1) f.valid_mask = 0u;
+    return f;
+}
+
+static FxResult query_condition(uint64_t token, const FxServiceRequest *q, FxServiceReply *a) {
+    FxZ63Menu3Cond c;
+    if (!token || q->bytes != sizeof(c)) return FX_ARGUMENT;
+    memcpy(&c, q->data, sizeof(c));
+    if (c.kind >= FX_Z63_M3_COND_KIND_COUNT || (c.flags & ~FX_Z63_M3_COND_NOT)) return FX_ARGUMENT;
+    const FxZ63Menu3Facts f = read_facts(M3_COND_BIT(c.kind));
+    int result = eval_one(&c, &f, token);
+    const FxZ63Menu3ConditionInfo info = {sizeof(info), FX_Z63_MENU3_VERSION, result >= 0, result > 0};
+    memcpy(a->data, &info, sizeof(info));
+    a->bytes = sizeof(info);
+    return FX_OK;
+}
+
 int fxi_m3_eval_conds_locked(const FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX]) {
-    FxZ63Menu3Facts f;
-    memset(&f, 0, sizeof(f));
-    if (s_facts_fn) (void)s_facts_fn(&f);
+    uint32_t requested = 0u;
+    for (uint32_t i = 0u; i < FX_Z63_MENU3_COND_MAX; ++i) {
+        if (cond[i].kind >= FX_Z63_M3_COND_KIND_COUNT || (cond[i].flags & ~3u)) return 0;
+        requested |= M3_COND_BIT(cond[i].kind);
+    }
+    const FxZ63Menu3Facts f = read_facts(requested);
     int acc = 1, seen = 0;
     for (uint32_t i = 0u; i < FX_Z63_MENU3_COND_MAX; ++i) {
         if (cond[i].kind == FX_Z63_M3_COND_ALWAYS && !cond[i].flags) continue;
-        int cur = eval_one(&cond[i], &f);
+        int cur = eval_one(&cond[i], &f, 0u) > 0;
         if (!seen) { acc = cur; seen = 1; }
         else acc = (cond[i].flags & FX_Z63_M3_COND_OR) ? (acc || cur) : (acc && cur);
     }
@@ -190,6 +223,9 @@ static FxResult op_set_val(uint64_t token, const FxServiceRequest *q) {
             /* SET_VALUE reflects the confirmed choice, including CFG restore.
              * sl->value is the right-arrow target, not the selected state. */
             if ((uint32_t)sv.value > 1u) return FX_ARGUMENT;
+            /* An older WLM restore cannot overwrite a confirmed native
+             * selection, including the stock row which clears all siblings. */
+            if (sl->native_confirmed) return FX_OK;
             int changed = (sl->active != (uint32_t)sv.value);
             if (sv.value) {
                 if (!eval_conds_locked(sl->cond)) return FX_STATE;
@@ -224,6 +260,8 @@ static FxResult op_set_val(uint64_t token, const FxServiceRequest *q) {
 }
 
 void fx_z63_menu3_reset(void) {
+    atomic_store(&grade_ready, 0u);
+    atomic_store(&grade_revoked, 1u);
     atomic_store_explicit(&s_lock, 0u, memory_order_release);
     memset(&fxi_m3_tab, 0, sizeof(fxi_m3_tab));
     memset(&s_snap, 0, sizeof(s_snap));
@@ -238,30 +276,49 @@ void fx_z63_menu3_set_providers(FxZ63Menu3FactsFn facts_fn, FxZ63Menu3GateFn gat
     m3_unlock();
 }
 
+static void abort_batch(void) {
+    /* Preparing a new grade is excluded for the lifetime of a batch.
+     * Restore the original binding before consuming a late writer result. */
+    fxi_m3_tab = s_snap;
+    atomic_store_explicit(&grade_revoked, s_snap_revoked, memory_order_release);
+    s_batch_token = 0u;
+    s_batch_ops = 0u;
+    fxi_m3_tab.dirty = 1u;
+}
+
 FxResult fx_z63_menu3_call(FxPlatformOwner *owner, uint64_t token, uint32_t op,
                            const FxServiceRequest *q, FxServiceReply *a) {
     if (!q || !a || op >= FX_Z63_MENU3_OP_COUNT) return FX_ARGUMENT;
     a->bytes = 0u;
     if (op == FX_Z63_MENU3_QUERY_CAPS) {
-        FxZ63Menu3Caps c = {
+        static const FxZ63Menu3Caps c __asm__("fx_z63_menu3_caps") __attribute__((used)) = {
             FX_Z63_MENU3_VERSION, sizeof(c), FX_Z63_M3_CAP_ALL,
-            (1u << FX_Z63_M3_COND_KIND_COUNT) - 1u, (1u << FX_Z63_M3_LIST_TARGET_COUNT) - 1u,
-            M3_MAX_BINDINGS, M3_LIST_CAP, M3_MAX_EVENTS, M3_MAX_BATCH, {0u, 0u, 0u}
+            M3_CONDS_SUPPORTED, 1u << FX_Z63_M3_LIST_GENERIC,
+            M3_MAX_BINDINGS, M3_LIST_CAP, M3_MAX_EVENTS, M3_MAX_BATCH,
+            .context_mask = M3_CONTEXTS, .key_mask = M3_KEYS, .imenu_page_mask = M3_IMENU_PAGES
         };
         memcpy(a->data, &c, sizeof(c)); a->bytes = sizeof(c);
         return FX_OK;
     }
+    if (op == FX_Z63_MENU3_QUERY_TARGET) return fxi_m3_query_target(q, a);
     if (!m3_lock()) return FX_BUSY;
     FxResult rc = FX_OK;
-    if (op == FX_Z63_MENU3_BATCH_BEGIN) {
+    if (op == FX_Z63_MENU3_QUERY_CONDITION) {
+        rc = query_condition(token, q, a);
+    } else if (op == FX_Z63_MENU3_BATCH_BEGIN) {
         if (s_batch_token) rc = FX_BUSY;
-        else { s_snap = fxi_m3_tab; s_batch_token = token; s_batch_ops = 0u; }
+        else {
+            s_snap = fxi_m3_tab;
+            s_snap_revoked = atomic_load_explicit(&grade_revoked, memory_order_acquire);
+            s_batch_token = token;
+            s_batch_ops = 0u;
+        }
     } else if (op == FX_Z63_MENU3_BATCH_COMMIT) {
         if (s_batch_token != token) rc = FX_STATE;
         else { s_batch_token = 0u; s_batch_ops = 0u; fxi_m3_tab.dirty = 1u; }
     } else if (op == FX_Z63_MENU3_BATCH_ABORT) {
         if (s_batch_token != token) rc = FX_STATE;
-        else { fxi_m3_tab = s_snap; s_batch_token = 0u; s_batch_ops = 0u; fxi_m3_tab.dirty = 1u; }
+        else abort_batch();
     } else if (op == FX_Z63_MENU3_UNREGISTER) {
         uint32_t h = 0u;
         if (q->bytes != 4u) rc = FX_ARGUMENT;
@@ -287,9 +344,9 @@ FxResult fx_z63_menu3_call(FxPlatformOwner *owner, uint64_t token, uint32_t op,
     return rc;
 }
 
-void fx_z63_menu3_detach_token(uint64_t token) {
-    if (!m3_lock()) return;
-    if (s_batch_token == token) { fxi_m3_tab = s_snap; s_batch_token = 0u; s_batch_ops = 0u; }
+FxResult fx_z63_menu3_detach_token(uint64_t token) {
+    if (!m3_lock()) return FX_BUSY;
+    if (s_batch_token && s_batch_token == token) abort_batch();
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i)
         if (fxi_m3_tab.slots[i].in_use && fxi_m3_tab.slots[i].token == token) free_slot(&fxi_m3_tab.slots[i]);
     uint32_t keep = 0u;
@@ -299,6 +356,7 @@ void fx_z63_menu3_detach_token(uint64_t token) {
     }
     s_ev_count = keep;
     m3_unlock();
+    return FX_OK;
 }
 
 int fx_z63_menu3_eval_conds(const FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX]) {
@@ -376,11 +434,8 @@ int fx_z63_menu3_lookup_badge(uint32_t g, uint32_t p, uint32_t row,
 }
 
 int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint32_t oid, int is_stock) {
-    int sent = 0;
     if (!m3_lock()) return 0;
-    /* The video format pick supersedes a saved preference before it is restored. */
-    const int notify_file = g == Z63_VN_MENU_GROUP && p == Z63_VN_PAGE_FILE &&
-                            gkey == Z63_VN_M3_GROUP_SINGLE;
+    uint32_t first = is_stock ? video_first_option(g, p, gkey, oid) : 0u;
     if (!is_stock) {
         M3Slot *pick = fxi_m3_find_excl(FX_Z63_MENU3_MUTEX_OPTION, g, p, gkey, oid);
         if (!pick || !pick->visible || !pick->enabled || !eval_conds_locked(pick->cond)) {
@@ -388,41 +443,47 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
             return 0;
         }
     }
-    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
-        M3Slot *s = &fxi_m3_tab.slots[i];
-        if (!s->in_use || s->kind != FX_Z63_MENU3_MUTEX_OPTION ||
-            s->group != g || s->page_id != p || s->key0 != gkey) continue;
-        if (is_stock) {
-            if (s->active || (notify_file && s->key1 == Z63_VN_FILE_SINGLE_ID &&
-                s->visible && s->enabled && eval_conds_locked(s->cond))) {
-                s->active = 0u;
-                push_ev(s->token, s->handle, FX_Z63_M3_EV_STOCK_SELECT, g, p, oid,
-                        (s->flags & FX_Z63_M3_FLAG_KEEP_GATE) ? 1u : 0u);
-                ++sent;
-            }
-        } else if (s->key1 == oid) {
-            s->active = 1u;
-            push_ev(s->token, s->handle, FX_Z63_M3_EV_MUTEX_SELECT, g, p, oid, 1u);
-            ++sent;
-        } else s->active = 0u;
+    int committed = commit_video_grade(g, p, gkey, oid, is_stock, first);
+    if (!committed) {
+        m3_unlock();
+        return 0;
     }
+    int sent = publish_mutex_locked(g, p, gkey, oid, is_stock, first, committed, 0u);
     m3_unlock();
     return sent;
 }
 
+int fx_z63_menu3_prepare_grade(uint32_t grade, FxZ63Menu3GradePick *ticket) {
+    if (!m3_try_lock()) return -1;
+    int result = s_batch_token ? -1 : prepare_grade_locked(grade, ticket);
+    m3_unlock();
+    return result;
+}
+
+int fx_z63_menu3_dispatch_grade(uint32_t oid, int is_stock, const FxZ63Menu3GradePick *ticket) {
+    if (!ticket || !ticket->commit || is_stock != (ticket->grade == 0u) ||
+        oid != (is_stock ? Z63_VN_STOCK_PR_HQ : Z63_VN_FILE_EXTRA_BASE + ticket->grade - 1u)) return 0;
+    if (atomic_load_explicit(&grade_revoked, memory_order_acquire)) return 0;
+    int rc = ticket->commit(ticket->owner, ticket->generation, ticket->grade, ticket);
+    if (!rc) return 0;
+    /* The writer is committed. A busy registry can delay the checkmark, never undo the setter. */
+    atomic_store_explicit(&grade_ready, (uint32_t)rc, memory_order_release);
+    if (m3_try_lock()) m3_unlock();
+    return 1;
+}
+
 int fx_z63_menu3_dispatch_shortcut(uint32_t ctx, uint32_t key_role) {
-    int sent = 0;
+    if (ctx > FX_Z63_M3_CTX_PLAYBACK || !(M3_CONTEXTS & (1u << ctx)) ||
+        key_role > FX_Z63_M3_KEY_DISP || !(M3_KEYS & (1u << key_role))) return 0;
     if (!m3_lock()) return 0;
-    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
-        M3Slot *s = &fxi_m3_tab.slots[i];
-        if (!s->in_use || s->kind != FX_Z63_MENU3_KEY_SHORTCUT || s->page_id != key_role ||
-            (s->group != FX_Z63_M3_CTX_ANY && s->group != ctx) || !eval_conds_locked(s->cond)) continue;
+    M3Slot *s = match_row(FX_Z63_MENU3_KEY_SHORTCUT, ctx, key_role, 0u);
+    if (!s && ctx != FX_Z63_M3_CTX_ANY)
+        s = match_row(FX_Z63_MENU3_KEY_SHORTCUT, FX_Z63_M3_CTX_ANY, key_role, 0u);
+    if (s)
         push_ev(s->token, s->handle, FX_Z63_M3_EV_KEY_SHORTCUT, ctx, key_role,
                 (uint32_t)s->value, (uint32_t)s->order);
-        ++sent; break;
-    }
     m3_unlock();
-    return sent;
+    return s != 0;
 }
 
 int fx_z63_menu3_dispatch_list_pick(uint32_t tk, uint32_t g, uint32_t p, uint32_t row, uint32_t val) {
@@ -453,7 +514,7 @@ uint32_t fx_z63_menu3_active_mutex(uint32_t g, uint32_t p, uint32_t gkey) {
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         M3Slot *s = &fxi_m3_tab.slots[i];
         if (s->in_use && s->kind == FX_Z63_MENU3_MUTEX_OPTION &&
-            s->group == g && s->page_id == p && s->key0 == gkey && s->active) {
+            s->group == g && s->page_id == p && s->key0 == gkey && s->active && eval_conds_locked(s->cond)) {
             active = s->key1; break;
         }
     }

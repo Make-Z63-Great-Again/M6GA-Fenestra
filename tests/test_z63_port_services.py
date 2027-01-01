@@ -97,6 +97,15 @@ class PortServices(unittest.TestCase):
         out = self.root / 'port'
         report = build.build_port('z63-c201', firmware, Path(os.environ['FENESTRA_CORE_DIR']), out)
         self.assertEqual([s['name'] for s in report['port_services']], ['alpha', 'beta'])
+        catalog = report['plugin_catalog']
+        self.assertEqual(catalog['switches']['afoverly'], 'af_subject_overlay')
+        self.assertEqual(catalog['bindings']['camera.video.quality'], 2)
+        self.assertEqual(catalog['bindings']['test.beta'], 2)
+        self.assertNotIn('camera.events', catalog['bindings'])
+        self.assertIn('card_write', catalog['reserved'])
+        self.assertNotIn('camera.debug.control', catalog['portable_bindings'])
+        self.assertEqual(catalog['portable_slots'], 10)
+        self.assertEqual(catalog['menu3']['key_mask'], 0x22)
         table = build.symbols(out / 'port.elf')
         pie = build.extract_pie_image(out / 'port.elf', table)
         self.assertIn('alpha_gate', table)

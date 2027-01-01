@@ -246,9 +246,55 @@ uint64_t fx_z63_desq_stop_event(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
     return stock_mode(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
-/* Playback has no verified LCD destination. Live-view rows cannot authorize a resize. */
+static int16_t pb_ld16(const volatile uint8_t *bytes)
+{
+    return (int16_t)(uint16_t)((uint16_t)bytes[0] |
+                               (uint16_t)((uint16_t)bytes[1] << 8));
+}
+
+static uint16_t pb_ldu16(const volatile uint8_t *bytes)
+{
+    return (uint16_t)((uint16_t)bytes[0] | (uint16_t)((uint16_t)bytes[1] << 8));
+}
+
+static void pb_st16(volatile uint8_t *bytes, int16_t value)
+{
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)((uint16_t)value >> 8);
+}
+
+/*
+ * Stock playback fit leaves decode pitch/height at +2/+4 and writes
+ * the centered display box at +6/+8/+a/+c; callers forward box width/height to
+ * display attributes 26/27. Squeeze only the verified 1024-wide LCD box height so
+ * the decoder buffer layout and non-LCD destinations stay stock.
+ */
 void *fx_z63_desq_pb_fit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                          uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7)
 {
-    return stock_pb_fit(a0, a1, a2, a3, a4, a5, a6, a7);
+    void *result = stock_pb_fit(a0, a1, a2, a3, a4, a5, a6, a7);
+    DesqSelection selection;
+    if (!a1 || !result || !a3 || !a4 || a2 != 0u ||
+        !fxi_desq_selected_rows(&selection))
+        return result;
+    const volatile uint8_t *in = (const volatile uint8_t *)(uintptr_t)a3;
+    volatile uint8_t *out = (volatile uint8_t *)(uintptr_t)a4;
+    if (out[0] == 0u || pb_ldu16(in + 2u) != DESQ_MOVIE_X1 ||
+        pb_ldu16(in + 4u) != DESQ_OPEN_Y1)
+        return result;
+    int32_t x0 = pb_ld16(out + 6u), y0 = pb_ld16(out + 8u);
+    int32_t x1 = pb_ld16(out + 10u), y1 = pb_ld16(out + 12u);
+    int32_t w = x1 - x0, h = y1 - y0;
+    if (w <= 0 || w > (int32_t)DESQ_MOVIE_X1 || h < 4 || x0 < 0 ||
+        y0 < 0 || x1 > (int32_t)DESQ_MOVIE_X1 || y1 > (int32_t)DESQ_OPEN_Y1)
+        return result;
+    uint16_t shown_h = (uint16_t)(selection.y1 - selection.y0);
+    int32_t nh = round_div((int64_t)h * shown_h, (int32_t)DESQ_BASE_HEIGHT) & ~1;
+    if (nh < 2 || nh >= h) return result;
+    int32_t ny0 = ((y0 + y1) / 2 - nh / 2) & ~1;
+    int32_t ny1 = ny0 + nh;
+    if (ny0 < 0 || ny1 > (int32_t)DESQ_OPEN_Y1) return result;
+    pb_st16(out + 8u, (int16_t)ny0);
+    pb_st16(out + 12u, (int16_t)ny1);
+    return result;
 }

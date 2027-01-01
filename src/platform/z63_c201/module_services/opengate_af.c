@@ -143,30 +143,23 @@ uint64_t fx_z63_af_zoom(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     return result;
 }
 
-static void af_bounds(volatile uint16_t *b, uint32_t w, uint32_t h,
-                      uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1,
-                      uint32_t ny0, uint32_t ny1, uint32_t *done) {
-    if (*done || b[0] != w || b[1] != h || b[2] != x0 ||
-        b[3] != y0 || b[4] != x1 || b[5] != y1)
-        return;
-    b[3] = (uint16_t)ny0;
-    b[5] = (uint16_t)ny1;
-    *done = 1u;
-}
-
 uint64_t fx_z63_af_bounds(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                           uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint64_t result = stock_bounds(a0, a1, a2, a3, a4, a5, a6, a7);
     FxZ63OpenGatePolicy p;
     if (!a0 || !fx_z63_opengate_plan_kind() || !fx_z63_opengate_policy_snapshot(&p))
         return result;
-    volatile uint16_t *b = (volatile uint16_t *)(uintptr_t)a0;
-    uint32_t done = 0u;
-    for (uint32_t i = 0u; i < 3u; ++i) {
-        const FxZ63OpenGateAfBound *r = &p.af_bounds[i];
-        if (!r->w || !r->h)
-            continue;
-        af_bounds(b, r->w, r->h, r->x0, r->y0, r->x1, r->y1, r->ny0, r->ny1, &done);
+    volatile uint16_t *reply = (volatile uint16_t *)(uintptr_t)a0;
+    const uint16_t w = reply[0], h = reply[1];
+    const uint16_t x0 = reply[2], y0 = reply[3], x1 = reply[4], y1 = reply[5];
+    for (uint32_t i = 0; i < sizeof(p.af_bounds) / sizeof(p.af_bounds[0]); ++i) {
+        const FxZ63OpenGateAfBound *rule = &p.af_bounds[i];
+        if (rule->w && rule->h && rule->w == w && rule->h == h &&
+            rule->x0 == x0 && rule->y0 == y0 && rule->x1 == x1 && rule->y1 == y1) {
+            reply[3] = rule->ny0;
+            reply[5] = rule->ny1;
+            break;
+        }
     }
     return result;
 }

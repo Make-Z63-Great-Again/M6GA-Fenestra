@@ -245,6 +245,16 @@ class Z63Milestone2BHostTests(unittest.TestCase):
 
 static FxNamedBinding g_base_bindings[3];
 static FxPortState st;
+static FxSharedAccounts accounts;
+void *fx_port_map_allocate(void *ctx, uint32_t n) { (void)ctx; return calloc(1u, n); }
+void fx_port_map_release(void *ctx, void *p) { (void)ctx; free(p); }
+FxSharedAccounts *fx_port_core_accounts(FxPortState *s) { (void)s; return &accounts; }
+FxCapacityRegistry *fx_port_core_capacity(FxPortState *s) { (void)s; return 0; }
+FxNativeUiDispatch *fx_port_core_ui_dispatch(FxPortState *s) { (void)s; return 0; }
+FxResult fx_ui_dispatch_register(FxNativeUiDispatch *d, FxPlatformOwner *o) { (void)d; (void)o; return FX_OK; }
+FxResult fx_port_services_init(FxPortServices *s, uint32_t i, uint32_t g, uint32_t c) {
+    (void)s; (void)i; (void)g; (void)c; return FX_STATE;
+}
 static FxPtp g_ptp;
 static int g_ptp_enable_calls;
 static int g_ptp_last_on;
@@ -366,6 +376,7 @@ uint32_t test_card_dir_close(int32_t fd) { (void)fd; ++dir_closes; return 0u; }
 _Atomic uint32_t fx_card_port_phase;
 static unsigned mounted, gate_writes;
 int fx_card_port_card_mounted(void) { return mounted; }
+FxCardMountState fx_card_port_boot_status(void) { return ready && mounted ? FX_CARD_MOUNT_READY : FX_CARD_MOUNT_PENDING; }
 void fx_z63_set_loader_exited(uint32_t v) { (void)v; }
 void fx_startup_init_profile(FxStartup *s, int a, uint32_t id) { (void)s; (void)a; (void)id; }
 void fx_card_port_cancel_shutdown(void) {}
@@ -377,7 +388,8 @@ void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
 void fx_port_release(void *p) { free(p); }
 FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
 void fx_port_refresh_core(FxPortState *s) { (void)s; }
-void fx_port_try_install_menu(void) {}
+static unsigned setup_calls;
+void fx_port_try_install_menu(void) { ++setup_calls; }
 FxResult fx_startup_service_request(FxStartupService *st, uint32_t cmd) {
     g_last_startup_cmd = cmd;
     atomic_store(&st->command, cmd);
@@ -416,6 +428,7 @@ void fx_z63_font_autoload(FxPortState *s) { ++font_calls; fx_z63_fs(s)->font.aut
 void fx_z63_font_stage_asset(FxPortState *s, struct FxBootPkg *pkg) { (void)s; (void)pkg; }
 void fx_z63_font_detach(FxPortState *s) { (void)s; }
 void fx_z63_module_services_stop_all(void) {}
+void fx_z63_rewrite_resume(void) {}
 void fx_z63_module_services_tick(void) {}
 static uint32_t r3d_ticks, nr_ticks, pt_ticks;
 void fx_z63_photo_tools_tick(void) { ++pt_ticks; }
@@ -425,10 +438,12 @@ void fx_z63_opengate_init(FxZ63FeatureState *fs) { assert(fs); }
 void fx_z63_opengate_tick(void) {}
 void fx_z63_bind_core_menu_help(FxPortState *s) { (void)s; }
 int fx_z63_video_native_init(void) { ++video_calls; return 1; }
-int fx_z63_imenu_init(void) { return 0; }
+static int imenu_calls;
+int fx_z63_imenu_init(void) { return ++imenu_calls == 51; }
 int fx_z63_photo_native_init(const void *cfg, const void *ops) { (void)cfg; (void)ops; return ++photo_calls > 1; }
 int fx_z63_monitor_native_init(const void *ops) { (void)ops; return 0; }
 int fx_z63_monitor_page_active(uint64_t w) { (void)w; return 0; }
+void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t w)) { (void)cb; }
 int fx_z63_ai_native_init(void) { return 0; }
 FxResult fx_z63_gate_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
 FxResult fx_z63_menu_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
@@ -507,7 +522,7 @@ int main(void) {
     memset(&st, 0, sizeof(st));
     assert(fx_z63_feature_hooks.on_state_init(&st) == 1);
     const FxPlatform *merged = fx_z63_feature_hooks.platform_view(&st, &g_base_platform);
-    assert(merged && merged->count == 45u); /* 3 base + 7 ABI (incl. debug.control) + 36 k_ms (display.scene replaced in-place) */
+    assert(merged && merged->count == 46u); /* 3 base + 7 ABI (incl. debug.control) + 37 k_ms (display.scene replaced in-place) */
     uint32_t scene_hits = 0u, log_hits = 0u;
     for (uint32_t i = 0u; i < merged->count; ++i) {
         const FxNamedBinding *b = &merged->bindings[i];
@@ -531,6 +546,49 @@ int main(void) {
 
     /* 2. Existing config (slot != UINT32_MAX): first_boot_synced stays 0 */
     FxZ63FeatureState *fs = fx_z63_fs(&st);
+    st.static_gates = 1u;
+    fs->menu2.boot_bits[1] = Z63_PORTABLE_FIRST;
+    fs->menu2.catalog_count = 2u;
+    const FxPlatform *restricted = fx_z63_feature_hooks.worker_platform(&st, 1u, FX_SDK_BINDING);
+    static const char *const portable_names[] = {
+        "z63.gate", "z63.menu", "camera.display.scene", "z63.log_curve", "module.memory",
+        "core.time", "core.self", "core.schedule", "camera.events",
+        "camera.power.status", "camera.exposure.highlight", "camera.af.prefer",
+        "camera.video.quality", "camera.photo.log", "camera.audio.capture_filter",
+        "camera.display.grid", "camera.video.desqueeze", "camera.system.language",
+        "camera.ui.theme", "camera.video.orientation", "camera.stabilizer.guide",
+        "z63.raw.precapture", "camera.photo.enhance", "camera.video.log_display",
+        "camera.af.subject_overlay",
+    };
+    uint32_t expected_portable = 0u;
+    for (uint32_t j = 0; j < sizeof(portable_names) / sizeof(portable_names[0]); ++j)
+        for (uint32_t i = 0; i < merged->count; ++i)
+            if (!strcmp(merged->bindings[i].name, portable_names[j])) { ++expected_portable; break; }
+    assert(restricted && restricted != merged && restricted->count == expected_portable &&
+           restricted->count <= sizeof(portable_names) / sizeof(portable_names[0]));
+    assert(sizeof(portable_names) / sizeof(portable_names[0]) == Z63_PORTABLE_BINDINGS);
+    for (uint32_t i = 0; i < restricted->count; ++i) {
+        unsigned hits = 0;
+        for (uint32_t j = 0; j < sizeof(portable_names) / sizeof(portable_names[0]); ++j)
+            if (!strcmp(restricted->bindings[i].name, portable_names[j])) ++hits;
+        assert(hits == 1u);
+    }
+    assert(fx_z63_feature_hooks.worker_platform(&st, 1u, FX_SDK_BINDING) == restricted);
+    assert(!fx_z63_feature_hooks.worker_platform(&st, 1u, FX_SDK_FILES));
+    assert(!fx_z63_feature_hooks.worker_platform(&st, 1u, FX_SDK_NATIVE));
+    assert(!fx_z63_feature_hooks.worker_platform(&st, 2u, FX_SDK_BINDING));
+    assert(fx_z63_feature_hooks.worker_platform(&st, 0u, FX_SDK_FILES) == merged);
+    FxPortServices svc = {0};
+    assert(fx_port_init_worker_services(&st, &svc, 1u, 1u, FX_SDK_BINDING, restricted, 0u) == FX_OK);
+    assert(!fx_platform_find(&svc.platform, "rtos.memory.allocate"));
+    FxBindingLease *leases[FX_BINDING_INLINE_LEASES + 1u] = {0};
+    for (unsigned i = 0; i <= FX_BINDING_INLINE_LEASES; ++i)
+        assert(fx_binding_store_take(&svc.platform.bindings, i + 1u, 0u, &leases[i]) == FX_OK);
+    for (unsigned i = 0; i <= FX_BINDING_INLINE_LEASES; ++i)
+        assert(fx_binding_store_release(&svc.platform.bindings, leases[i]) == FX_OK);
+    assert(fx_binding_store_destroy(&svc.platform.bindings) == FX_OK);
+    fs->menu2.catalog_count = 0u;
+    st.static_gates = 0u;
     assert(!gate_reads);
     fx_z63_feature_hooks.on_loader_ready(&st);
     fx_z63_feature_hooks.on_loader_ready(&st);
@@ -580,6 +638,18 @@ int main(void) {
     fx_z63_feature_hooks.on_loader_tick(&st);
     assert(font_calls == 2 && fs->native_ticks < 5u);
     fs->font.pending_handle = 0u;
+
+    imenu_calls = 0;
+    fs->native_ticks = 0u;
+    for (int i = 0; i < 501; ++i) fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(imenu_calls == 50 && !(fs->native_ready & 2u));
+    for (int i = 0; i < 250; ++i) fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(imenu_calls == 51 && (fs->native_ready & 2u) && video_calls == 1 && photo_calls == 2);
+    atomic_store(&st.menu_attached, 0u);
+    fs->menu_ticks = 500u;
+    for (int i = 0; i < 201; ++i) fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(setup_calls == 3u);
+    atomic_store(&st.menu_attached, 1u);
 
     atomic_store(&fs->gate.master_on, 0u);
     uint32_t before = r3d_ticks, nr_before = nr_ticks, pt_before = pt_ticks;
@@ -643,6 +713,7 @@ int main(void) {
                 str(ROOT / 'src/platform_ui_snapshot.c'),
                 str(ROOT / 'src/platform_ui_store.c'),
                 str(ROOT / 'src/binding_store.c'),
+                str(ROOT / 'src/accounting.c'),
                 str(ROOT / 'src/memory.c'),
                 '-o', str(exe),
             ]

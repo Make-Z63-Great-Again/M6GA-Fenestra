@@ -134,6 +134,7 @@ int fx_z63_opengate_policy_rate_allowed(uint32_t file_type, uint32_t kind, uint3
 int fx_z63_opengate_fix_plan_record(uintptr_t record, uintptr_t stock_block,
                                     uintptr_t open_block, uint32_t kind);
 int fx_z63_opengate_fix_nraw_header(uintptr_t buffer, uint32_t kind);
+int fx_z63_opengate_fix_nraw_header_bytes(uintptr_t buffer, uint32_t bytes, uint32_t kind);
 int fx_z63_opengate_sync(uint32_t kind);
 uint32_t fx_z63_opengate_plan_kind(void);
 int fx_z63_opengate_slots_allow(uint32_t kind);

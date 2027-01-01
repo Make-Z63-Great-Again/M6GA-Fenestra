@@ -36,6 +36,17 @@ typedef struct {
 #define SEEN_WORDS (sizeof(Seen) / sizeof(uint32_t))
 RW_PUBLISHER(SeenCell, SEEN_WORDS);
 
+/* The worker may not run between PREPARE and IDLE. Publish a bounded
+ * series of observations independently of current STATUS. Its writers
+ * already hold seen_busy and never wait, allocate or touch the card. */
+typedef struct { uint32_t ordinal; RwhqCopy row; } CopyEntry;
+#define COPY_WORDS (sizeof(CopyEntry) / sizeof(uint32_t))
+RW_PUBLISHER(CopyCell, COPY_WORDS);
+static CopyCell history[RWHQ_COPIES_MAX];
+static _Atomic uint32_t copy_count;
+/* High word: attachment/setting generation. Low word: contended publications
+ * since attach. A late handler must never charge a different owner. */
+static _Atomic uint64_t copy_scope;
 static RwhqState state;
 static SeenCell last_seen;
 static _Atomic uint32_t seen_busy, seen_epoch;
@@ -52,17 +63,39 @@ static struct {
 
 /* Invalidate before a new encoder copy, even one we cannot report. A reset
  * must also defeat a publisher that is still working on the previous copy. */
-static uint32_t forget_last_row(void) {
-    return atomic_fetch_add(&seen_epoch, 1u) + 1u;
+static void forget_last_row(void) {
+    atomic_fetch_add(&copy_scope, UINT64_C(1) << 32);
+    atomic_fetch_add(&seen_epoch, 1u);
 }
 
-static void remember(const Seen *seen) {
+static void record_copy(const Seen *s, uint32_t phase) {
+    const uint32_t n = atomic_load_explicit(&copy_count, memory_order_relaxed) + 1u;
+    if (UNVERIFIED) return;
+    if (!n || !service.lease) return;
+    CopyEntry entry = {n, {s->session, phase, s->percent, s->row, s->result, s->width,
+                          s->height, s->bits, s->fps_num, s->fps_den, s->stock_bps, s->target_bps}};
+    CopyCell *slot = &history[(n - 1u) % RWHQ_COPIES_MAX];
+    uint32_t words[COPY_WORDS];
+    __builtin_memcpy(words, &entry, sizeof entry);
+    rw_publish_words(&slot->serial, &slot->slot[0][0], COPY_WORDS, words);
+    atomic_store_explicit(&copy_count, n, memory_order_release);
+}
+
+static void remember(const Seen *seen, uint32_t phase, uint32_t generation) {
     uint32_t words[SEEN_WORDS];
-    if (atomic_exchange_explicit(&seen_busy, 1u, memory_order_acquire)) return;
+    if (atomic_exchange_explicit(&seen_busy, 1u, memory_order_acquire)) {
+        uint64_t scope = atomic_load(&copy_scope);
+        if ((scope >> 32) == generation && (uint32_t)scope != UINT32_MAX)
+            (void)atomic_compare_exchange_strong(&copy_scope, &scope, scope + 1u);
+        return;
+    }
     if (seen->epoch == atomic_load(&seen_epoch)) {
         __builtin_memcpy(words, seen, sizeof(words));
         rw_publish_words(&last_seen.serial, &last_seen.slot[0][0], SEEN_WORDS, words);
     }
+    /* Nested lookups invalidate current STATUS but cannot erase a completed
+     * encoder copy. Detach, route loss and edits invalidate both. */
+    if ((atomic_load(&copy_scope) >> 32) == generation) record_copy(seen, phase);
     atomic_store_explicit(&seen_busy, 0u, memory_order_release);
 }
 
@@ -71,6 +104,45 @@ static uint32_t keep_class(uint32_t stock, uint32_t target) {
     if (rwhq_rate_crosses(stock, target, RWHQ_FW_CLASS_LIMIT_FRAME)) target = RWHQ_FW_CLASS_LIMIT_FRAME;
     if (rwhq_rate_crosses(stock, target, RWHQ_FW_CLASS_LIMIT_REGISTER)) target = RWHQ_FW_CLASS_LIMIT_REGISTER;
     return target;
+}
+
+/* Permit a class transition only for the known high-rate C2.01 families.
+ * The other rows are already below both thresholds. No preset list lives
+ * here. Restrict crossings to the replayed range (at least one fifth). */
+static int known_transition(const RwhqRow *r, uint32_t percent) {
+    if (percent < 20u || r->unknown18 != 1u) return 0;
+    const uint32_t fps = r->fps_num / 1000u, width = r->width_bits >> 16;
+    const int ten = (r->width_bits & 0xffffu) == 10u;
+    if (r->fps_num != 1000u * fps ||
+        r->fps_den != (fps == 25u || fps == 50u || fps == 100u || fps == 200u ? 1000u : 1001u))
+        return 0;
+    /* Keep the companion fields as exact checks, without changing them. */
+    const uint32_t group = fps >= 200u ? 2u : 1u;
+    const uint32_t interval = (fps == 200u || fps == 100u) ? 48u :
+                              fps == 50u ? 24u : fps / (group * 2u);
+    if (r->unknown14 != (group << 16 | interval)) return 0;
+    uint32_t bps, profile = 2u;
+    if (width == 5376u) {
+        bps = fps >= 50u ? (ten ? 480000000u : 440000000u) : (ten ? 400000000u : 350000000u);
+    } else if (width == 3840u && fps >= 100u) {
+        bps = ten ? 480000000u : 440000000u;
+    } else if ((width == 3840u && (fps == 50u || fps == 60u)) || (width == 1920u && fps >= 200u)) {
+        bps = ten ? 400000000u : 360000000u;
+        if (width == 3840u) profile = 1u;
+    } else return 0;
+    return r->bps == bps && r->unknown20 == profile;
+}
+
+/* A single target calculation for the submitted row and the UI estimate.
+ * The original table, queries, playback and allocation never use this helper. */
+static uint32_t encoder_target(const RwhqRow *row, uint32_t percent, uint32_t formats, uint32_t *target) {
+    uint32_t result = rwhq_row_target(row, percent, formats, target);
+    if (result == RWHQ_ROW_SCALED && row->bps >= RWHQ_FW_CLASS_LIMIT_REGISTER &&
+        (CLASS_UNVERIFIED || !known_transition(row, percent))) {
+        *target = keep_class(row->bps, *target);
+        if (*target == row->bps) result = RWHQ_ROW_KEEPS_CLASS;
+    }
+    return result;
 }
 
 static int table_row(const void *from, uint32_t *row) {
@@ -92,7 +164,12 @@ static uint32_t contact_failure(void) {
         rw_read32(RWHQ_FW_ENCODER_CALL) != RWHQ_FW_ENCODER_CALL_WORD ||
         rw_read32(RWHQ_FW_PREFLIGHT_LOAD) != RWHQ_FW_PREFLIGHT_LOAD_WORD ||
         rw_read32(RWHQ_FW_CONFIG_LOAD) != RWHQ_FW_CONFIG_LOAD_WORD ||
-        rw_read32(RWHQ_FW_CHANNEL_COPY) != RWHQ_FW_CHANNEL_COPY_WORD) return RWHQ_REASON_CONTENT;
+        rw_read32(RWHQ_FW_CHANNEL_COPY) != RWHQ_FW_CHANNEL_COPY_WORD ||
+        (RWHQ_FACT_RATE_CLASS_VERIFIED &&
+         (rw_read32(RWHQ_FW_FRAME_COMPARE) != RWHQ_FW_FRAME_COMPARE_WORD ||
+          rw_read32(RWHQ_FW_FRAME_SELECT) != RWHQ_FW_FRAME_SELECT_WORD ||
+          rw_read32(RWHQ_FW_BUFFER_RATE_LOAD) != RWHQ_FW_BUFFER_RATE_LOAD_WORD ||
+          rw_read32(RWHQ_FW_BUFFER_SELECT) != RWHQ_FW_BUFFER_SELECT_WORD))) return RWHQ_REASON_CONTENT;
     return RWHQ_REASON_NONE;
 }
 
@@ -115,7 +192,8 @@ void rwhq_recheck(void) {
 static __attribute__((noinline)) void *copy_encoder_row(void *to, const void *from, uint64_t bytes) {
     const uint32_t session = fx_z63_recording_preset_session();
     if (!session) return stock_memory_copy(to, from, bytes);
-    Seen seen = { .session = session, .epoch = forget_last_row() };
+    const uint32_t generation = (uint32_t)(atomic_load(&copy_scope) >> 32);
+    Seen seen = { .session = session, .epoch = atomic_fetch_add(&seen_epoch, 1u) + 1u };
     void *const result = stock_memory_copy(to, from, bytes);
     if (check_contact() || bytes != sizeof(RwhqRow) || !table_row(from, &seen.row)) return result;
 
@@ -128,13 +206,11 @@ static __attribute__((noinline)) void *copy_encoder_row(void *to, const void *fr
     if (!setting && (!service.lease || (atomic_load(&state) & RWHQ_STATE_CLOSED))) return result;
     seen.percent = setting ? rwhq_setting_percent(setting) : RWHQ_PERCENT_STOCK;
     const uint32_t formats = setting ? rwhq_setting_formats(setting) : RWHQ_FORMATS_ALL;
-    seen.result = rwhq_row_target(&row, seen.percent, formats, &seen.target_bps);
+    seen.result = encoder_target(&row, seen.percent, formats, &seen.target_bps);
     if (seen.result == RWHQ_ROW_UNKNOWN_FORMAT) return result;
-    if (CLASS_UNVERIFIED && setting && seen.result == RWHQ_ROW_SCALED) {
-        seen.target_bps = keep_class(row.bps, seen.target_bps);
-        if (seen.target_bps == row.bps) seen.result = RWHQ_ROW_KEEPS_CLASS;
-    }
-    if (session != fx_z63_recording_preset_session() ||
+    const FxZ63RecordingSnapshot observed = fx_z63_recording_snapshot();
+    if (session != observed.session ||
+        (observed.phase != FX_Z63_RECORDING_PREPARE && observed.phase != FX_Z63_RECORDING_ACTIVE) ||
         (!UNVERIFIED && setting != rwhq_state_look(atomic_load(&state), session))) return result;
     if (!UNVERIFIED && setting && seen.result == RWHQ_ROW_SCALED)
         __builtin_memcpy((uint8_t *)to + RWHQ_FW_RATE_OFFSET, &seen.target_bps, sizeof(seen.target_bps));
@@ -144,11 +220,43 @@ static __attribute__((noinline)) void *copy_encoder_row(void *to, const void *fr
     seen.fps_num = row.fps_num;
     seen.fps_den = row.fps_den;
     seen.stock_bps = row.bps;
-    remember(&seen);
+    remember(&seen, observed.phase, generation);
     return result;
 }
 
-/* A detached setting may still serve its take. Other callers always bypass observation. */
+/* Only the remaining-time display passes its byte rate here. */
+uint32_t rwhq_scale_display_bps(const RwhqRow *row, uint32_t stock_byte_rate, uint32_t percent,
+                               uint32_t formats) {
+    uint32_t target;
+    if (!row || !stock_byte_rate || encoder_target(row, percent, formats, &target) != RWHQ_ROW_SCALED)
+        return stock_byte_rate;
+    return target >> 3;
+}
+
+typedef void *(*RowSelectorFn)(const uint32_t *, RwhqRow *);
+static __attribute__((noinline)) uint32_t display_rate_inner(uint32_t stock_byte_rate, uint32_t w0, uint32_t w1, uint32_t w3) {
+    /* 0x40D08C50 builds {kind_flag, bit_flag, size, fps} on the stack for 0x402FFDCC. */
+    if (w3 > 2u || w0 > 4u || w1 > 11u) return stock_byte_rate;
+    const uint32_t session = fx_z63_recording_preset_session();
+    const uint32_t word = atomic_load_explicit(&state, memory_order_acquire);
+    const uint32_t setting = rwhq_state_look(word, session);
+    if (!setting || (word & RWHQ_STATE_CLOSED)) return stock_byte_rate;
+    const uint32_t req[4] = { w3 ? 1u : 0u, w3 == 2u ? 1u : 0u, w0, w1 };
+    RwhqRow row;
+    ((RowSelectorFn)(uintptr_t)RWHQ_FW_CAPACITY_SELECTOR)(req, &row);
+    return rwhq_scale_display_bps(&row, stock_byte_rate, rwhq_setting_percent(setting),
+                                  rwhq_setting_formats(setting));
+}
+
+uint32_t rwhq_display_rate(uint32_t stock_byte_rate, uint32_t w0, uint32_t w1, uint32_t w3) {
+    /* Once the BL at 0x40D07664 is branched to our gate it no longer holds the stock
+     * instruction word; require the route to be ours instead of matching stock. */
+    if (UNVERIFIED || contact_failure() ||
+        fw_route(RWHQ_FW_DISPLAY_CALL, RWHQ_FW_DISPLAY_CALL_WORD) != FW_ROUTE_READY) return stock_byte_rate;
+    if (!stock_byte_rate) return stock_byte_rate;
+    return display_rate_inner(stock_byte_rate, w0, w1, w3);
+}
+
 void *rwhq_copy_row_for(void *to, const void *from, uint64_t bytes, uint64_t return_address) {
     if (RWHQ_FACT_ROW_COPY_VERIFIED && return_address == RWHQ_FW_ENCODER_CALL_RETURN &&
         (service.lease || (!UNVERIFIED && (atomic_load(&state) & RWHQ_STATE_SETTING))))
@@ -161,6 +269,36 @@ void *rwhq_copy_row(void *to, const void *from, uint64_t bytes) {
 }
 
 /* ---- Service ---- */
+
+uint32_t rwhq_copy_contention(void) {
+    return (uint32_t)atomic_load(&copy_scope);
+}
+
+uint32_t rwhq_copy_count(void) {
+    return atomic_load_explicit(&copy_count, memory_order_acquire);
+}
+
+FxResult rwhq_copies(uint64_t lease, uint32_t after, RwhqCopies *out) {
+    if (!out) return FX_ARGUMENT;
+    if (!lease || lease != service.lease) return FX_STATE;
+    const uint32_t next = rwhq_copy_count();
+    if (after > next) return FX_STALE;
+    const uint32_t pending = next - after;
+    const uint32_t count = pending > RWHQ_COPIES_MAX ? RWHQ_COPIES_MAX : pending;
+    *out = (RwhqCopies){.version=RWHQ_COPIES_VERSION, .next=next,
+                        .count=count, .skipped=pending-count};
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t n = next - count + i + 1u;
+        const CopyCell *slot = &history[(n - 1u) % RWHQ_COPIES_MAX];
+        uint32_t words[COPY_WORDS];
+        CopyEntry entry;
+        if (!rw_snapshot_words(&slot->serial, &slot->slot[0][0], COPY_WORDS, words)) return FX_BUSY;
+        __builtin_memcpy(&entry, words, sizeof entry);
+        if (entry.ordinal != n) return FX_BUSY; /* wrapped during read, retry without advancing */
+        out->rows[i] = entry.row;
+    }
+    return FX_OK;
+}
 
 static int recording_now(void) { return rwhq_port_recording_session() != 0u; }
 
@@ -271,9 +409,14 @@ static int still_leaving(void) {
 
 FxResult rwhq_attach(uint64_t lease) {
     if (!lease) return FX_ARGUMENT;
+    if (atomic_load(&state) & RWHQ_STATE_CLOSED) return FX_STATE;
     if (service.lease || still_leaving()) return FX_BUSY;
+    if (atomic_exchange_explicit(&seen_busy, 1u, memory_order_acquire)) return FX_BUSY;
     forget_last_row();
+    atomic_fetch_and(&copy_scope, UINT64_C(0xffffffff00000000));
+    atomic_store_explicit(&copy_count, 0u, memory_order_release);
     service.lease = lease;
+    atomic_store_explicit(&seen_busy, 0u, memory_order_release);
     return FX_OK;
 }
 
@@ -291,4 +434,10 @@ FxResult rwhq_detach(uint64_t lease) {
 
 void rwhq_shutdown(void) {
     rwhq_state_end(&state, RWHQ_STATE_LEAVING | RWHQ_STATE_CLOSED);
+    forget_last_row();
+}
+
+void rwhq_resume(void) {
+    /* A prior lease must still drain. This never reinstalls its setting. */
+    atomic_fetch_and_explicit(&state, ~RWHQ_STATE_CLOSED, memory_order_acq_rel);
 }

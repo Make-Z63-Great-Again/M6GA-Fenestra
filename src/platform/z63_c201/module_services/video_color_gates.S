@@ -211,7 +211,7 @@ fx_log_lv:
     stp x18, x30, [sp, #0x90]
     mrs x16, nzcv
     str x16, [sp, #0xa0]
-    bl fx_log_fill
+    bl fx_log_hud_fill
     cbz w0, 1f
     mov w3, w0
     add w4, w0, #1

@@ -30,6 +30,9 @@ typedef struct Look {
     uint8_t *icon;
     uint64_t *font;
     uint32_t *colour, *gradient, *font_bytes;
+    PortThemeMotion motion;
+    uint32_t target[PORT_THEME_MOTION_MAX];
+    uint64_t start_ms;
     uint8_t *data;
     uint64_t room[];
 } Look;
@@ -37,6 +40,7 @@ typedef struct Look {
 typedef struct {
     uint64_t number;
     Look *look;
+    uint8_t *colour_set;
     uint32_t left, tab_known, fonts_known, fonts_wanted, screens;
     PortThemeFonts fonts;
     uint32_t new_bytes[FONTS_MAX];

@@ -79,4 +79,7 @@ int fx_z63_video_native_descriptor_ok(const FxNativePage *page, int tone);
 /* Diagnostic helper: returns non-zero if a fault latched on 0x116/0x117 apply. */
 int fx_z63_video_native_faulted(void);
 
+/* Current parent row selected on 0x116 when viewing 0x117 (0 if unavailable). */
+uint32_t fx_z63_video_native_tone_parent(void);
+
 #endif /* FENESTRA_Z63_VIDEO_NATIVE_PAGES_H */

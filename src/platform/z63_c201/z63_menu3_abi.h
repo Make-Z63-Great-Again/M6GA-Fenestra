@@ -46,6 +46,8 @@ enum {
     FX_Z63_MENU3_UNREGISTER      = 15u,
     FX_Z63_MENU3_POLL_EVENT      = 16u,
     FX_Z63_MENU3_SET_VALUE       = 17u,
+    FX_Z63_MENU3_QUERY_CONDITION = 18u,
+    FX_Z63_MENU3_QUERY_TARGET    = 19u,
     FX_Z63_MENU3_OP_COUNT
 };
 
@@ -62,7 +64,9 @@ enum {
 #define FX_Z63_M3_CAP_PAGE_HOOK      (1u << 9)
 #define FX_Z63_M3_CAP_IMENU_BIND     (1u << 10)
 #define FX_Z63_M3_CAP_ATOMIC_BATCH   (1u << 11)
-#define FX_Z63_M3_CAP_ALL            ((1u << 12) - 1u)
+#define FX_Z63_M3_CAP_QUERY_CONDITION (1u << 12)
+#define FX_Z63_M3_CAP_QUERY_TARGET    (1u << 13)
+#define FX_Z63_M3_CAP_ALL            ((1u << 14) - 1u)
 
 /* Declarative condition predicate kinds (zero arbitrary code in Port). */
 enum {
@@ -161,11 +165,35 @@ typedef struct {
     uint32_t target, value;
 } FxZ63Menu3Cond;
 
+/* QUERY_CONDITION takes one FxZ63Menu3Cond. No raw setting values cross the ABI. */
+typedef struct {
+    uint32_t size, version, valid, matched;
+} FxZ63Menu3ConditionInfo;
+
+enum {
+    FX_Z63_M3_NATIVE_PAGE = 1u, FX_Z63_M3_NATIVE_ROW,
+    FX_Z63_M3_IMENU_PAGE, FX_Z63_M3_IMENU_SLOT
+};
+typedef struct {
+    uint32_t size, version, scope, group, page_id, row_or_slot;
+} FxZ63Menu3TargetQuery;
+
+/* Positive evidence only. A missing bit is unknown, never a promise of absence. */
+#define FX_Z63_M3_EVIDENCE_FIXED     (1u << 0)
+#define FX_Z63_M3_EVIDENCE_PROJECTED (1u << 1)
+typedef struct {
+    uint32_t size, version, evidence, ops_mask;
+} FxZ63Menu3TargetInfo;
+
 typedef struct {
     uint32_t version, size;
     uint32_t ops_mask, cond_mask, list_targets_mask;
     uint32_t max_bindings, max_list_items, max_events, max_batch;
-    uint32_t reserved[3];
+    /* Each mask uses 1u << enum_value. Older Ports return three zeroes. */
+    union {
+        uint32_t reserved[3];
+        struct { uint32_t context_mask, key_mask, imenu_page_mask; };
+    };
 } FxZ63Menu3Caps;
 
 typedef struct {
@@ -268,6 +296,9 @@ typedef struct {
 } FxZ63Menu3SetValue;
 
 _Static_assert(sizeof(FxZ63Menu3Cond) == 12u, "menu3 cond ABI");
+_Static_assert(sizeof(FxZ63Menu3ConditionInfo) == 16u, "menu3 condition info ABI");
+_Static_assert(sizeof(FxZ63Menu3TargetQuery) == 24u, "menu3 target query ABI");
+_Static_assert(sizeof(FxZ63Menu3TargetInfo) == 16u, "menu3 target info ABI");
 _Static_assert(sizeof(FxZ63Menu3Caps) == 48u, "menu3 caps ABI");
 _Static_assert(sizeof(FxZ63Menu3Subpage) == 80u, "menu3 subpage ABI");
 _Static_assert(sizeof(FxZ63Menu3Mutex) == 360u, "menu3 mutex ABI");

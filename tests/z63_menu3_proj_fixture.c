@@ -9,7 +9,27 @@
 #include "src/platform/z63_c201/native_menus/menu2_projection.h"
 #include "src/platform/z63_c201/native_menus/menu3_projection.h"
 #include "src/platform/z63_c201/native_menus/menu3_registry.h"
+#include "video_native_pages_addrs.h"
+#include "src/platform/z63_c201/module_services/ms_addrs.h"
 
+static int video_fault;
+int fx_z63_video_native_faulted(void) { return video_fault; }
+static FxNativePage *fallback_page(void *owner, uint32_t id) {
+    (void)owner;
+    return fx_port_stock_page(2u, id);
+}
+static uint32_t nraw_choice, nraw_busy;
+int fx_z63_video_menu_nraw(uint32_t owner, uint32_t generation, uint32_t pick) {
+    assert(owner == 0x5555u && generation == 1u);
+    if (nraw_busy) return 0;
+    nraw_choice = pick;
+    return 2;
+}
+int fx_z63_video_menu_rate(uint32_t owner, uint32_t generation, uint32_t item) {
+    (void)owner; (void)generation; (void)item;
+    assert(0 && "Unrelated list reached H.265");
+    return 0;
+}
 static FxPortState g_port;
 static FxZ63FeatureState g_fs;
 static FxNativeMenu g_core;
@@ -21,6 +41,7 @@ static FxNativeLayoutProfile g_layout;
 static FxPortHal g_hal;
 static FxPortFeatureHooks g_hooks;
 static FxNativeRow g_donor_row;
+static FxNativePage g_stock_quality;
 static FxNativeEvent g_nav[4];
 static uint32_t g_stock_cb_calls, g_10a_refreshes;
 static uint32_t g_check_on[8], g_check_rid[8], g_check_n;
@@ -43,6 +64,15 @@ static void test_reset_check(FxNativePage *p, uint32_t rid, uint32_t on) {
     if (g_check_n < 8u) { g_check_rid[g_check_n] = rid; g_check_on[g_check_n] = on; ++g_check_n; }
 }
 uint32_t *fx_z63_fn3_report_slot(void) { return g_fn3_slot; }
+static uint8_t shooting, movie;
+static uint32_t pipeline;
+int fx_z63_app_ready(void) { return 1; }
+const volatile uint8_t *fx_test_view(uint64_t addr, uint64_t bytes) {
+    if (addr == Z63_DS_SHOOTING_SCREEN && bytes == 1u) return &shooting;
+    if (addr == Z63_DS_PIPE_STATE && bytes == 4u) return (const uint8_t *)&pipeline;
+    if (addr == Z63_GRID_MODE_ADDR && bytes == 1u) return &movie;
+    return 0;
+}
 void test_gui_lock(void *p) { (void)p; }
 void test_gui_unlock(void *p) { (void)p; }
 void *test_gui_find_row(uint32_t row, void *content) { (void)row; (void)content; return 0; }
@@ -58,6 +88,9 @@ FxResult fx_native_text_prepare(const FxNativeTextProfile *pr, FxNativePage *pg,
 FxResult fx_native_row_visibility(const FxNativeVisibilityProfile *pr, FxNativePage *pg,
                                   uint32_t row, int vis) {
     (void)pr; (void)pg; (void)row; (void)vis; return FX_OK;
+}
+FxResult fx_native_row_reflow(const FxNativeLayoutProfile *pr, FxNativePage *pg) {
+    (void)pr; (void)pg; abort();
 }
 FxResult fx_native_row_arrow(const FxNativeVisibilityProfile *pr, FxNativePage *pg,
                              uint32_t row, int sub) {
@@ -87,8 +120,8 @@ void fx_z63_font_detach(FxPortState *s) { (void)s; }
 void fx_linux_revoke(void) {}
 void fx_ptp_enable(FxPtp *p, int on) { (void)p; (void)on; }
 void fx_z63_module_services_stop_all(void) {}
+void fx_z63_rewrite_resume(void) {}
 int fx_z63_opengate_can_toggle(void) { return 0; }
-void fx_port_refresh_page(FxPortState *s, FxNativePage *p) { (void)s; (void)p; }
 int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { (void)p; (void)f; (void)a; abort(); }
 uint32_t test_card_read(int32_t fd, void *p, uint32_t n, uint32_t *d) { (void)fd; (void)p; (void)n; (void)d; abort(); }
 uint32_t test_card_write(int32_t fd, const void *p, uint32_t n, uint32_t *d, void *x) { (void)fd; (void)p; (void)n; (void)d; (void)x; abort(); }
@@ -116,6 +149,7 @@ FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id) {
     if (id == 0x10au) return &g_stock_10a;
     if (id == 0x116u) return &g_stock_116;
     if (id == 0x117u) return &g_stock_117;
+    if (id == 0x02eu) return &g_stock_quality;
     if (id == 0x02du) return &g_stock_2d;
     return 0;
 }
@@ -147,6 +181,37 @@ static FxResult call_m3(uint64_t tok, uint32_t op, const void *data, uint32_t by
     return fx_z63_menu3_call(&own, tok, op, &req, rep);
 }
 
+extern int fxi_m3_lock(void);
+extern void fxi_m3_unlock(void);
+static unsigned g_busy_on_refresh;
+static unsigned g_refreshes;
+static uint32_t g_update_during_refresh;
+void fx_port_refresh_page(FxPortState *s, FxNativePage *p) {
+    assert(s == &g_port && p == g_current);
+    ++g_refreshes;
+    if (g_busy_on_refresh) assert(fxi_m3_lock());
+    (void)fx_z63_prepare_menu_page(s, p);
+    if (g_busy_on_refresh) { fxi_m3_unlock(); g_busy_on_refresh = 0u; }
+    if (g_update_during_refresh) {
+        FxServiceReply rep;
+        FxZ63Menu3SetValue update = {g_update_during_refresh, 1};
+        g_update_during_refresh = 0u;
+        assert(call_m3(0x5555u, FX_Z63_MENU3_SET_VALUE, &update, sizeof(update), &rep) == FX_OK);
+    }
+}
+
+static uint32_t projected_ops(uint64_t token, uint32_t page, uint32_t row) {
+    FxZ63Menu3TargetQuery query = {sizeof(query), FX_Z63_MENU3_VERSION,
+        row ? FX_Z63_M3_NATIVE_ROW : FX_Z63_M3_NATIVE_PAGE, 2u, page, row};
+    FxZ63Menu3TargetInfo info;
+    FxServiceReply rep;
+    assert(call_m3(token, FX_Z63_MENU3_QUERY_TARGET, &query, sizeof(query), &rep) == FX_OK);
+    assert(rep.bytes == sizeof(info));
+    memcpy(&info, rep.data, sizeof(info));
+    assert(info.evidence == (info.ops_mask ? FX_Z63_M3_EVIDENCE_PROJECTED : 0u));
+    return info.ops_mask;
+}
+
 static uint32_t fire_row_sel(FxNativePage *pg, uint32_t idx) {
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)pg->descriptor;
     pg->selected = (uint16_t)idx; pg->tail = 0u;
@@ -154,6 +219,81 @@ static uint32_t fire_row_sel(FxNativePage *pg, uint32_t idx) {
     const FxNativeEvent *ev = (const FxNativeEvent *)((const uintptr_t *)d->events)[idx];
     if (ev->condition && !((uint32_t (*)(void *))ev->condition)(0)) return 0u;
     return ev->callback ? ((uint32_t (*)(void *))ev->callback)(0) : 1u;
+}
+
+static void check_single_refresh(FxNativePage *page, uint32_t row) {
+    (void)fx_z63_menu3_take_dirty();
+    atomic_store(&g_fs.menu2.dirty, 0u);
+    g_refreshes = 0u;
+    assert(fire_row_sel(page, row));
+    assert(g_refreshes == 1u);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_refreshes == 1u);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_refreshes == 1u);
+}
+
+static void check_busy_refresh(FxNativePage *page, uint32_t row) {
+    (void)fx_z63_menu3_take_dirty();
+    atomic_store(&g_fs.menu2.dirty, 0u);
+    g_busy_on_refresh = 1u;
+    g_refreshes = 0u;
+    assert(fire_row_sel(page, row));
+    assert(g_refreshes == 1u && !g_busy_on_refresh);
+    if (page == &g_fs.own_menu.page) assert(g_fs.own_menu.rows[0].word[0] != Z63_TEXT_EMPTY);
+    fx_z63_refresh_pending_menu(&g_port);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_refreshes == 2u && !g_fs.menu2.dirty);
+}
+
+/* A category toggle must not replace the native Image Quality entry. */
+static void test_photo_quality_toggle(void) {
+    static FxNativeDescriptor desc;
+    static FxNativeRow rows[2];
+    static uintptr_t events[2];
+    rows[0].word[6] = 0x2a1cu;
+    rows[1].word[6] = 0x2ed0u;
+    init_page(&g_stock_quality, &desc, rows, events, 0x2eu, 2u);
+    desc.flags = 0x80001000u;
+    FxPlatformOwner owner = {.owner = 1u, .generation = 1u};
+    FxZ63Menu2Row row = {.size = sizeof(row), .version = FX_Z63_MENU2_VERSION,
+        .place = FX_Z63_MENU_PLACE_CAT_PHOTO, .order = 5, .control = FX_Z63_MENU2_CONTROL_TOGGLE,
+        .visible = 1u, .enabled = 1u, .value = 1u, .title_en = u"RAW Pre-Capture",
+        .help_en = u"Buffer RAW pre-capture."};
+    FxServiceRequest req = {.bytes = sizeof(row)};
+    FxServiceReply rep = {0};
+    uint64_t cookie = 1u;
+    req.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+    strcpy(row.id, "rawprec.gate");
+    memcpy(req.data, &row, sizeof(row));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner, 99, &cookie, &req, &rep) == FX_OK);
+    uint32_t cat = (uint32_t)rep.value[0];
+    assert(cat && g_fs.menu2.slots[cat - 1].gate_code == 39u);
+    assert(!fx_z63_project_menu_page(&g_port, 2u, 0x2eu));
+    strcpy(row.id, "rawprec.photo");
+    row.place = FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x02eu);
+    memcpy(req.data, &row, sizeof(row));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner, 99, &cookie, &req, &rep) == FX_OK);
+    uint32_t h = (uint32_t)rep.value[0];
+    assert(h && h != cat);
+    FxNativePage *page = fx_z63_project_menu_page(&g_port, 2u, 0x2eu);
+    assert(page && page != &g_stock_quality);
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
+    const FxNativeRow *r = (const FxNativeRow *)d->rows;
+    assert(d->count == 3 && r[0].word[6] == 0x2a1cu && r[1].word[6] == 0x2ed0u);
+    assert(fire_row_sel(page, 2));
+    req.bytes = 8u;
+    req.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_EVENT;
+    memset(req.data, 0, req.bytes);
+    memcpy(req.data, &h, sizeof(h));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner, 99, &cookie, &req, &rep) == FX_OK);
+    FxZ63Menu2Event event;
+    assert(rep.bytes == sizeof(event));
+    memcpy(&event, rep.data, sizeof(event));
+    assert(event.handle == h && event.event == FX_Z63_MENU2_CONTROL_TOGGLE && event.value == 0);
+    g_current = 0;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &owner, 99, &cookie, 0, 0) == FX_OK);
+    assert(!fx_z63_project_menu_page(&g_port, 2u, 0x2eu));
 }
 
 int main(void) {
@@ -207,11 +347,13 @@ int main(void) {
     g_rows_116[2].word[6] = 0x3184u; /* N-RAW A */
     g_rows_116[3].word[6] = 0x31e1u; /* pre-built R3D NE */
     init_page(&g_stock_116, &g_desc_116, g_rows_116, g_evs_116, 0x116u, 4u);
+    g_desc_116.flags = 0x80001008u;
 
     g_rows_117[0].word[6] = 0x30fcu;
     g_rows_117[1].word[6] = 0x30ffu;
     g_rows_117[2].word[6] = 11826u;
     init_page(&g_stock_117, &g_desc_117, g_rows_117, g_evs_117, 0x117u, 3u);
+    g_desc_117.flags = 0x80001008u;
 
     g_rows_2d[0].word[6] = 0x1001u;
     g_rows_2d[1].word[6] = 0x1002u;
@@ -253,11 +395,26 @@ int main(void) {
     assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &sv, sizeof(sv), &rep) == FX_OK);
     assert(fx_z63_menu3_take_dirty() == 0u);
 
+    /* Registering a binding alone does not prove that a page can be projected. */
+    assert(!projected_ops(TOK, 0x119u, 0u));
     FxNativePage *p119 = fx_z63_project_menu_page(&g_port, 2u, 0x119u);
     assert(p119);
     const FxNativeDescriptor *d119 = (const FxNativeDescriptor *)p119->descriptor;
     const FxNativeRow *r119 = (const FxNativeRow *)d119->rows;
     assert(d119->count == 4u && r119[0].word[6] == 0x31b6u && r119[2].word[6] == 0x31b7u);
+    assert(projected_ops(TOK, 0x119u, 0u) == (FX_Z63_M3_CAP_PAGE_HOOK | FX_Z63_M3_CAP_MUTEX_OPTION));
+    assert(projected_ops(TOK, 0x119u, 0x31b6u) == FX_Z63_M3_CAP_ROW_STATE);
+    assert(!projected_ops(TOK, 0x119u, 0x31b8u));
+    assert(!projected_ops(TOK, 0x119u, r119[1].word[6]));
+    assert(!projected_ops(TOK, 0x1234u, 0u));
+    atomic_store(&g_fs.menu2.lock, 1u);
+    assert(!projected_ops(TOK, 0x119u, 0x31b6u));
+    assert(atomic_exchange(&g_fs.menu2.lock, 0u) == 1u);
+    uintptr_t rows = d119->rows;
+    ((FxNativeDescriptor *)p119->descriptor)->rows = UINTPTR_MAX;
+    assert(!projected_ops(TOK, 0x119u, 0x31b6u));
+    ((FxNativeDescriptor *)p119->descriptor)->rows = rows;
+    assert(!fx_z63_menu3_take_dirty());
     assert(fx_z63_m3_proj_is_mutex_row(r119[1].word[6]) && fx_z63_m3_proj_is_mutex_row(r119[3].word[6]));
     assert(r119[1].word[4] == 0x101000u && r119[3].word[4] == 0x101000u);
     const FxNativeEvent *ev_fine = (const FxNativeEvent *)((const uintptr_t *)d119->events)[1];
@@ -281,7 +438,9 @@ int main(void) {
     assert(fx_z63_menu3_lookup_badge(2u, 0x10au, 0x31b5u, bbuf) == 1);
     assert(bbuf[0] == 'B' && bbuf[4] == 'c' && bbuf[5] == 0u);
     atomic_store(&g_fs.menu2.dirty, 0u);
-    assert(fire_row_sel(p119, 1u) == 1u);
+    assert(fire_row_sel(p119, 1u) == 1u && nraw_choice == 2u);
+    /* Late startup restore must not put the Basic mark back. */
+    assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &sv, sizeof sv, &rep) == FX_OK);
     assert(atomic_load(&g_fs.menu2.dirty) == 0u);
     assert(fx_z63_menu3_active_mutex(2u, 0x119u, 1u) == 0x31e2u);
     assert(fx_z63_menu3_lookup_badge(2u, 0x10au, 0x31b5u, bbuf) == 1);
@@ -312,7 +471,11 @@ int main(void) {
 
     /* Clicking stock High (0x31b6) fires EV_STOCK_SELECT (KEEP_GATE=1), clears badge to "" */
     g_stock_cb_calls = 0u;
-    assert(fire_row_sel(p119, 0u) == 1u && g_stock_cb_calls == 1u);
+    nraw_busy = 1u;
+    assert(!fire_row_sel(p119, 0u) && !g_stock_cb_calls && nraw_choice == 2u);
+    assert(fx_z63_menu3_active_mutex(2u, 0x119u, 1u) == 0x31e2u);
+    nraw_busy = 0u;
+    assert(fire_row_sel(p119, 0u) == 1u && g_stock_cb_calls == 1u && nraw_choice == 1u);
     assert(fx_z63_menu3_active_mutex(2u, 0x119u, 1u) == 0u);
     assert(fx_z63_menu3_lookup_badge(2u, 0x10au, 0x31b5u, bbuf) == 1 && bbuf[0] == 0u);
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
@@ -326,6 +489,11 @@ int main(void) {
     uint32_t h_r3d = (uint32_t)rep.value[0];
     sv = (FxZ63Menu3SetValue){.handle = h_r3d, .value = 1};
     assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &sv, sizeof(sv), &rep) == FX_OK);
+    video_fault = 1;
+    assert(!fx_z63_menu_register_page_override(0x116u, fallback_page));
+    assert(fx_z63_project_menu_page(&g_port, 2u, 0x116u) == &g_stock_116);
+    assert(!fx_z63_menu_register_page_override(0x116u, 0));
+    video_fault = 0;
     FxNativePage *p116 = fx_z63_project_menu_page(&g_port, 2u, 0x116u);
     assert(p116 && ((const FxNativeDescriptor *)p116->descriptor)->count == 4u);
     assert(fire_row_sel(p116, 3u) == 1u);
@@ -362,6 +530,17 @@ int main(void) {
     assert(fx_z63_m3_proj_link(r116[1].word[6]) == 1u); /* SUBPAGE preserved */
     assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)r116[0].word[0], &txt, &tbytes) == 1);
     assert(txt[0] == 'H' && txt[2] == 'X' && txt[4] == '[' && txt[5] == 'O');
+    /* Dedicated video pages allow titles, while vn_owns requires unchanged events. */
+    {
+        FxNativeRow base[4]; uintptr_t events[4], handlers[3] = {0}; uint32_t total = 4;
+        memcpy(base, g_rows_116, sizeof base);
+        memcpy(events, g_evs_116, sizeof events);
+        fx_z63_m3_proj_splice_rows(2u, 0x116u, &base[0], base, events, &total, 4u, NULL, handlers, 1);
+        assert(total == 4 && !memcmp(events, g_evs_116, sizeof events));
+        assert(base[0].word[0] != g_rows_116[0].word[0]);
+        assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)base[0].word[0], &txt, &tbytes) == 1);
+        assert(txt[0] == 'H' && txt[2] == 'X');
+    }
     assert(fire_row_sel(p116, 3u) == 0u); /* 0x3184 disabled by ROW_STATE -> blocked */
 
     /* 4. LIST_EXTEND on 0x02D -> open Z63_PAGE_LIST -> label -> pick */
@@ -382,16 +561,46 @@ int main(void) {
     g_current = p2d;
     assert(fx_z63_m3_proj_action(r2d[2].word[6]) == 1 && g_fs.menu2.list_m3_handle != 0u);
     int handled = 0;
+    g_nav[0].next = FX_PORT_MENU_STAY_SELECTOR; /* Use ordinary selection for the list. */
+    (void)fx_z63_menu3_take_dirty();
+    atomic_store(&g_fs.menu2.dirty, 0u);
+    assert(fxi_m3_lock());
     FxNativePage *lp = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &handled);
+    fxi_m3_unlock();
+    assert(lp && ((const FxNativeDescriptor *)lp->descriptor)->count == 2u && g_fs.menu2.dirty);
+    g_current = lp;
+    lp->unknown[2] = (uintptr_t)&g_core;
+    g_check_n = 0u;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_check_n == 2u && g_check_on[0] && !g_check_on[1]);
+    g_check_n = 0u;
+    g_nav[0].next = FX_PORT_MENU_BACK_SELECTOR;
     assert(handled && lp && ((const FxNativeDescriptor *)lp->descriptor)->count == 2u);
     assert(fx_z63_lookup_text_lang(&g_port, 0, Z63_TEXT_LIST_BASE + 1, &txt, &tbytes) == 1);
     assert(txt[0] == 'P' && txt[1] == '2');
-    assert(fx_z63_m3_proj_list_pick(g_fs.menu2.list_m3_handle, 1u) == 1);
+    check_busy_refresh(lp, 1u);
+    assert(g_check_n == 2u && !g_check_on[0] && g_check_on[1]);
+    check_single_refresh(lp, 1u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_M3_EV_LIST_PICK && ev.value == 8u);
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_LIST_PICK && ev.value == 8u);
 
-    /* 5. parent_row visibility & click gating on retained 0x117 */
+    /* 5. parent_row visibility & click gating on retained 0x117 + modal flag check */
+    {
+        FxNativeDescriptor fd = {0};
+        FxNativePage fp = {.descriptor = (uintptr_t)&fd, .surface = 0x1111u, .content = 0x2222u};
+        fd.flags = 0x80000008u;
+        assert(fx_native_page_modal(&fp) == 1 && fx_native_page_rows(&fp) == (void *)0x1111u);
+        fd.flags = 0x80001108u;
+        assert(fx_native_page_modal(&fp) == 1 && fx_native_page_rows(&fp) == (void *)0x1111u);
+        fd.flags = 0x80001008u;
+        assert(fx_native_page_modal(&fp) == 0 && fx_native_page_rows(&fp) == (void *)0x2222u);
+        fd.flags = 0x80001003u;
+        assert(fx_native_page_modal(&fp) == 0 && fx_native_page_rows(&fp) == (void *)0x2222u);
+    }
     FxZ63Menu3Insert pcond = {
         .size = sizeof(pcond), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x117u,
         .anchor_row_id = 0x30ffu, .position = FX_Z63_M3_POS_AFTER, .control = 2u,
@@ -399,23 +608,142 @@ int main(void) {
         .cond = {{FX_Z63_M3_COND_PARENT_ROW_EQ, 0u, 0u, 0x31bau}},
     };
     assert(call_m3(TOK, FX_Z63_MENU3_INSERT_ROW, &pcond, sizeof(pcond), &rep) == FX_OK);
+    uint32_t h_cond = (uint32_t)rep.value[0];
+    FxZ63Menu3Insert psub = {
+        .size = sizeof(psub), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x117u,
+        .anchor_row_id = 0x30ffu, .position = FX_Z63_M3_POS_AFTER, .control = 5u, .order = 30,
+        .id = "p.sub", .cond = {{FX_Z63_M3_COND_PARENT_ROW_EQ, 0u, 0u, 0x31bau}},
+    };
+    assert(call_m3(TOK, FX_Z63_MENU3_INSERT_ROW, &psub, sizeof(psub), &rep) == FX_OK);
     g_current = p116; p116->selected = 0u; /* 0x31b9 */
     FxNativePage *p117a = fx_z63_project_menu_page(&g_port, 2u, 0x117u);
-    assert(p117a && ((const FxNativeDescriptor *)p117a->descriptor)->count == 4u);
-    uint32_t pc_rid = ((const FxNativeRow *)((const FxNativeDescriptor *)p117a->descriptor)->rows)[2].word[6];
-    int pc_en = 1;
+    assert(p117a && ((const FxNativeDescriptor *)p117a->descriptor)->count == 5u);
+    p117a->surface = 0x3333u; p117a->content = 0x4444u;
+    assert(fx_native_page_modal(p117a) == 0 && fx_native_page_rows(p117a) == (void *)0x4444u);
+    p117a->surface = 0u; p117a->content = 0u;
+    uint32_t ps_rid = ((const FxNativeRow *)((const FxNativeDescriptor *)p117a->descriptor)->rows)[2].word[6];
+    uint32_t pc_rid = ((const FxNativeRow *)((const FxNativeDescriptor *)p117a->descriptor)->rows)[3].word[6];
+    int pc_en = 1, ps_en = 1;
     assert(fx_z63_m3_proj_enabled(pc_rid, &pc_en) == 0 && pc_en == 0);
+    assert(fx_z63_m3_proj_enabled(ps_rid, &ps_en) == 0 && ps_en == 0);
     g_current = p117a;
     assert(fx_z63_m3_proj_action(pc_rid) == 0);
+    assert(fx_z63_m3_proj_action(ps_rid) == 0);
     g_current = p116; p116->selected = 2u; /* 0x31ba */
     FxNativePage *p117b = fx_z63_project_menu_page(&g_port, 2u, 0x117u);
-    assert(p117b == p117a && ((const FxNativeDescriptor *)p117b->descriptor)->count == 4u);
+    assert(p117b == p117a && ((const FxNativeDescriptor *)p117b->descriptor)->count == 5u);
     assert(fx_z63_m3_proj_enabled(pc_rid, &pc_en) == 1 && pc_en == 1);
+    assert(fx_z63_m3_proj_enabled(ps_rid, &ps_en) == 1 && ps_en == 1);
+    assert(fx_z63_m3_proj_link(ps_rid) == 1u);
     g_current = p117b;
+    (void)fx_z63_menu3_take_dirty();
     assert(fx_z63_m3_proj_action(pc_rid) == 1);
+    assert(fx_z63_menu3_take_dirty() == 1u); /* Native pages still refresh asynchronously. */
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_CHOICE);
+    assert(fx_z63_m3_proj_action(ps_rid) == 1);
+    assert(g_fs.menu2.own_page_owner == (uint32_t)(TOK & 0xffffffffu) &&
+           g_fs.menu2.own_origin == 0x01170002u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+
+    /* 5z. nlog_nr.level (PARENT_ROW_EQ 0x30fc OR 0x30ff, both on 0x117) must stay in OWN_PAGE only */
+    FxZ63Menu3Insert nr_lvl = {
+        .size = sizeof(nr_lvl), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x117u,
+        .anchor_row_id = 0x30ffu, .position = FX_Z63_M3_POS_AFTER, .control = 2u,
+        .option_count = 3u, .order = 50, .id = "nlog_nr.level",
+        .cond = {
+            {FX_Z63_M3_COND_PARENT_ROW_EQ, FX_Z63_M3_COND_OR, 0u, 0x30fcu},
+            {FX_Z63_M3_COND_PARENT_ROW_EQ, FX_Z63_M3_COND_OR, 0u, 0x30ffu},
+        },
+    };
+    assert(call_m3(TOK, FX_Z63_MENU3_INSERT_ROW, &nr_lvl, sizeof(nr_lvl), &rep) == FX_OK);
+    fx_z63_menu3_set_parent_row(0x30ffu);
+    g_rows_117[0].word[6] = 0x30fcu;
+    g_rows_117[1].word[6] = 0x30ffu;
+    g_rows_117[2].word[6] = 11826u;
+    FxNativeRow nr_dst[8]; uintptr_t nr_ev[8]; uint32_t nr_total = 3u;
+    uintptr_t nr_h[3] = {(uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop};
+    memcpy(nr_dst, g_rows_117, 3u * sizeof(FxNativeRow));
+    memcpy(nr_ev, g_evs_117, 3u * sizeof(uintptr_t));
+    FxNativeMenuProfile nr_prof = fx_port_make_menu_profile(&g_port, &g_core.page, &g_donor_row, 0x116u);
+    uint32_t nr_placed = fx_z63_m3_proj_splice_rows(2u, 0x117u, &g_donor_row, nr_dst, nr_ev,
+                                                    &nr_total, 8u, &nr_prof, nr_h, 0);
+    assert(nr_placed == 2u && nr_total == 5u); /* only p.cond & p.sub (0x31ba), NOT nlog_nr.level */
+    FxZ63Menu3RenderRow own_rows[4];
+    uint32_t own_n = fx_z63_menu3_collect_for_parent(2u, 0x117u, 0x30ffu, own_rows, 4u);
+    assert(own_n == 1u && strcmp(own_rows[0].id, "nlog_nr.level") == 0);
+    g_fs.menu2.own_origin = p117b->identity;
+    g_fs.menu2.own_parent_row = 0x30ffu;
+    g_current = p117b;
+    g_nav[0].next = FX_PORT_MENU_STAY_SELECTOR;
+    FxNativePage *own = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_OWN, &handled);
+    g_nav[0].next = FX_PORT_MENU_BACK_SELECTOR;
+    assert(handled && own && fx_z63_prepare_menu_page(&g_port, own));
+    check_single_refresh(own, 0u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_M3_EV_CHOICE && ev.value == 1u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    /* A different row changes before the click, then during the synchronous repaint. */
+    FxZ63Menu3SetValue other = {h_cond, 0};
+    assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &other, sizeof(other), &rep) == FX_OK);
+    for (unsigned phase = 0; phase < 2; ++phase) {
+        if (phase) g_update_during_refresh = h_cond;
+        g_refreshes = 0u;
+        assert(fire_row_sel(own, 0u) && g_refreshes == 1u);
+        fx_z63_refresh_pending_menu(&g_port);
+        assert(g_refreshes == 2u && !g_update_during_refresh);
+        fx_z63_refresh_pending_menu(&g_port);
+        assert(g_refreshes == 2u);
+        assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+        memcpy(&ev, rep.data, sizeof(ev));
+        assert(ev.kind == FX_Z63_M3_EV_CHOICE && ev.value == (phase ? 0u : 2u));
+        assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    }
+    check_busy_refresh(own, 0u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_M3_EV_CHOICE && ev.value == 1u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    g_current = p117b;
+    fx_z63_menu3_set_parent_row(0x31bau);
+
+    /* 5y. CONTROL_LIST title echoes selected label (stripping leading '*') */
+    {
+        uint16_t labels[2][FX_Z63_MENU2_LIST_LABEL_UTF16] = {
+            {'*','V','1','0',0},
+            {'S','t','o','c','k',0},
+        };
+        FxZ63Menu2Slot *lsl = &g_fs.menu2.slots[5];
+        memset(lsl, 0, sizeof(*lsl));
+        lsl->in_use = 1u; lsl->visible = 1u; lsl->enabled = 1u;
+        lsl->control = FX_Z63_MENU2_CONTROL_LIST;
+        lsl->title[0][0] = 'A'; lsl->title[0][1] = 'I'; lsl->title[0][2] = 0;
+        lsl->list_labels = labels; lsl->list_total = 2u; lsl->list_selected = 0u;
+        const uint16_t *lt = 0; uint32_t lb = 0u;
+        assert(fx_z63_lookup_text_lang(&g_port, 0, Z63_TEXT_M2_BASE + 5u * Z63_TEXT_M2_STRIDE, &lt, &lb) == 1);
+        assert(lb == 14u && lt[0] == 'A' && lt[2] == ':' && lt[3] == ' ' && lt[4] == 'V' && lt[6] == '0');
+        lsl->list_selected = 2u;
+        assert(fx_z63_lookup_text_lang(&g_port, 0, Z63_TEXT_M2_BASE + 5u * Z63_TEXT_M2_STRIDE, &lt, &lb) == 1);
+        assert(lb == 4u && lt[0] == 'A' && lt[1] == 'I' && lt[2] == 0);
+        lsl->list_labels = 0; lsl->in_use = 0u;
+    }
+
+    /* 5a. 0x10a with badge-only binding on 0x31b8 stays flicker-free and wraps callbacks[4] */
+    FxZ63Menu3Badge bg31b8 = {
+        .size = sizeof(bg31b8), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x10au,
+        .row_id = 0x31b8u, .handle = h_r3d,
+    };
+    assert(call_m3(TOK, FX_Z63_MENU3_BADGE_BIND, &bg31b8, sizeof(bg31b8), &rep) == FX_OK);
+    assert(fx_z63_m3_proj_has_stock_decor(p10a, 2u, 0x10au) == 0);
+    g_current = p119;
+    ((uint64_t (*)(FxNativePage *))((const uintptr_t *)p10a->callbacks)[0])(p10a);
+    assert(atomic_load(&g_fs.projection.pending_open) == 0u);
+    g_10a_refreshes = 0u;
+    fx_z63_m3_proj_restore_stock_badges(p10a, 2u, 0x10au);
+    ((uint64_t (*)(FxNativePage *))((const uintptr_t *)p10a->callbacks)[4])(p10a);
+    assert(g_10a_refreshes == 1u);
 
     /* 5b. Grade labels stay pure (no active suffix) and help buffer persists after return */
     FxZ63Menu3Mutex gr = {
@@ -493,11 +821,62 @@ int main(void) {
     uint8_t prev = 0u;
     g_fn3_slot[0] = 1u;
     fx_z63_m3_proj_tick_shortcuts(&prev);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    g_fn3_slot[1] = 1u;
+    fx_z63_m3_proj_tick_shortcuts(&prev);
     fx_z63_m3_proj_tick_shortcuts(&prev); /* held -> no duplicate */
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_KEY_SHORTCUT && ev.page_id == FX_Z63_M3_KEY_FN3);
+    assert(ev.group == FX_Z63_M3_CTX_ANY);
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+
+    /* A later exact binding wins over ANY. Changing modes while held is silent. */
+    sc.context = FX_Z63_M3_CTX_VIDEO;
+    sc.target_handle = 77u;
+    assert(call_m3(TOK, FX_Z63_MENU3_KEY_SHORTCUT, &sc, sizeof(sc), &rep) == FX_OK);
+    shooting = 1u;
+    pipeline = 2u;
+    for (movie = 0u; movie <= 2u; ++movie) {
+        fx_z63_m3_proj_tick_shortcuts(&prev);
+        assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+        g_fn3_slot[1] = 3u;
+        fx_z63_m3_proj_tick_shortcuts(&prev);
+        assert(!prev && call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+        g_fn3_slot[1] = 0u;
+        fx_z63_m3_proj_tick_shortcuts(&prev);
+        g_fn3_slot[1] = 1u;
+        fx_z63_m3_proj_tick_shortcuts(&prev);
+        assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+        memcpy(&ev, rep.data, sizeof(ev));
+        assert(ev.group == (movie == 0 ? FX_Z63_M3_CTX_PHOTO : movie == 1 ? FX_Z63_M3_CTX_VIDEO : FX_Z63_M3_CTX_ANY));
+        assert(ev.value == (movie == 1 ? 77u : 0u));
+    }
+    g_fn3_slot[0] = 0u;
+    fx_z63_m3_proj_tick_shortcuts(&prev);
+    assert(!prev && call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+
+    /* Observe a real attached RIGHT action, never a condition check or a stock click. */
+    sc.key_role = FX_Z63_M3_KEY_RIGHT;
+    assert(call_m3(TOK, FX_Z63_MENU3_KEY_SHORTCUT, &sc, sizeof(sc), &rep) == FX_OK);
+    FxZ63Menu3Subpage sub = {.size = sizeof(sub), .version = FX_Z63_MENU3_VERSION,
+        .group = 2u, .page_id = 0x10au, .stock_row_id = 0x31b5u, .target_kind = FX_Z63_M3_TARGET_OWN_PAGE};
+    assert(call_m3(TOK, FX_Z63_MENU3_ATTACH_SUBPAGE, &sub, sizeof(sub), &rep) == FX_OK);
+    FxNativeRow row = g_rows_10a[0];
+    uintptr_t events = (uintptr_t)g_ev_stock, handlers[3] = {0};
+    uint32_t count = 1u;
+    FxNativeMenuProfile profile = {.terminal = 2u};
+    fx_z63_m3_proj_splice_rows(2u, 0x10au, &row, &row, &events, &count, 1u, &profile, handlers, 0);
+    const FxNativeEvent *right = (const FxNativeEvent *)events + 2;
+    g_current = &g_stock_10a;
+    assert(right->next == Z63_PAGE_OWN && right->condition && right->callback);
+    assert(((uint32_t (*)(void *))right->condition)(0));
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    assert(((uint32_t (*)(void *))right->callback)(0));
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_M3_EV_KEY_SHORTCUT && ev.group == FX_Z63_M3_CTX_VIDEO && ev.page_id == FX_Z63_M3_KEY_RIGHT);
+    assert(g_ev_stock[2].callback == (uintptr_t)stock_cb);
 
     /* 7. VALUE_SLIDER idempotent SET_VALUE must not mark dirty or enqueue duplicate event */
     FxZ63Menu3Slider sl = {
@@ -518,6 +897,29 @@ int main(void) {
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_SLIDER_CHANGE && ev.value == 6u);
 
+    test_photo_quality_toggle();
+
+    /* Retry both resources. An unrelated batch rollback must not resurrect the grade. */
+    fx_z63_menu3_reset();
+    gr.group_key = Z63_VN_M3_GROUP_GRADES;
+    assert(call_m3(TOK, FX_Z63_MENU3_MUTEX_OPTION, &gr, sizeof(gr), &rep) == FX_OK);
+    const uint32_t ops[] = {FX_RESOURCE_DETACH, FX_RESOURCE_PANIC};
+    for (unsigned i = 0; i < 2u; ++i) {
+        uint64_t cookie = 1u, token = TOK + i;
+        assert(fx_z63_menu3_prepare_grade(0u, 0) == 1);
+        assert(call_m3(TOK, FX_Z63_MENU3_BATCH_BEGIN, 0, 0, &rep) == FX_OK);
+        atomic_store(&g_fs.menu2.lock, 1u);
+        assert(fx_z63_menu_resource(0, ops[i], 0, 0, token, &cookie, 0, 0) == FX_BUSY && cookie);
+        atomic_store(&g_fs.menu2.lock, 0u);
+        assert(fxi_m3_lock());
+        assert(fx_z63_menu_resource(0, ops[i], 0, 0, token, &cookie, 0, 0) == FX_BUSY && cookie);
+        fxi_m3_unlock();
+        assert(fx_z63_menu_resource(0, ops[i], 0, 0, token, &cookie, 0, 0) == FX_OK && !cookie);
+        if (token != TOK)
+            assert(call_m3(TOK, FX_Z63_MENU3_BATCH_ABORT, 0, 0, &rep) == FX_OK);
+        assert(fx_z63_menu3_prepare_grade(0u, 0) == 0);
+        assert(call_m3(token + 1u, FX_Z63_MENU3_MUTEX_OPTION, &gr, sizeof(gr), &rep) == FX_OK);
+    }
     puts("PASS z63.menu v3 end-to-end projection");
     return 0;
 }

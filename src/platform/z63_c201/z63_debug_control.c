@@ -93,16 +93,19 @@ void fx_z63_dbg_raw_close_one(FxZ63DebugControlState *d, uint32_t slot) {
     int32_t fd = d->raw_fds[slot];
     d->raw_fds[slot] = -1;
     d->raw_modes[slot] = 0u;
+    d->media_files[slot] = 0u;
     if (!fx_port_media_removed()) fx_z63_dbg_os_raw_close(fd);
 }
 
 void fx_z63_dbg_raw_close_all(FxZ63DebugControlState *d) {
+    fx_z63_dbg_close_dir(d);
     for (uint32_t i = 0u; i < FX_Z63_DEBUG_FS_HANDLES; ++i)
         fx_z63_dbg_raw_close_one(d, i);
 }
 
 void fx_z63_dbg_release_bulk(FxPortState *s, FxZ63DebugControlState *d) {
     if (!d || atomic_load(&d->owner_users)) return;
+    fx_z63_dbg_release_screen(d);
     FxPtp *ptp = s ? fx_port_core_ptp(s) : 0;
     if (ptp && (d->bulk_req || d->bulk_resp || d->bulk_comp)) {
         uint8_t *r0 = 0, *r1 = 0, *r2 = 0;
@@ -113,6 +116,7 @@ void fx_z63_dbg_release_bulk(FxPortState *s, FxZ63DebugControlState *d) {
     if (d->bulk_comp) { fx_port_release(d->bulk_comp); d->bulk_comp = 0; }
     if (d->io_scratch) { fx_port_release(d->io_scratch); d->io_scratch = 0; }
     d->bulk_payload_cap = 0u;
+    d->screen_bulk = 0u;
     d->io_scratch_cap = 0u;
     d->negotiated_chunk = FX_Z63_DEBUG_FS_CHUNK;
 }
@@ -122,7 +126,8 @@ int fx_z63_dbg_ensure_bulk(FxPortState *s, FxZ63DebugControlState *d, uint32_t w
     if (want_chunk > FX_Z63_DEBUG_FS_BULK_CHUNK_MAX) want_chunk = FX_Z63_DEBUG_FS_BULK_CHUNK_MAX;
     uint32_t frame_payload = (DBG_BULK_PAYLOAD_DEFAULT + 64u + 63u) & ~63u;
     uint32_t frame_bytes = FX_PTP_HEADER + frame_payload;
-    if (!d->io_scratch) {
+    int new_scratch = !d->io_scratch;
+    if (new_scratch) {
         d->io_scratch = fx_port_allocate(DBG_BULK_SCRATCH_CAP);
         if (!d->io_scratch) return 0;
         d->io_scratch_cap = DBG_BULK_SCRATCH_CAP;
@@ -139,6 +144,11 @@ int fx_z63_dbg_ensure_bulk(FxPortState *s, FxZ63DebugControlState *d, uint32_t w
             if (b0) fx_port_release(b0);
             if (b1) fx_port_release(b1);
             if (b2) fx_port_release(b2);
+            if (new_scratch) {
+                fx_port_release(d->io_scratch);
+                d->io_scratch = 0;
+                d->io_scratch_cap = 0u;
+            }
             return 0;
         }
     }
@@ -171,6 +181,7 @@ int fx_z63_debug_ctrl_init(FxZ63FeatureState *fs) {
     FxZ63DebugControlState *d = fx_port_allocate((uint32_t)sizeof(*d));
     if (!d) return 0;
     memset(d, 0, sizeof(*d));
+    d->media_dir = -1;
     for (uint32_t i = 0u; i < FX_Z63_DEBUG_FS_HANDLES; ++i) d->raw_fds[i] = -1;
     d->negotiated_chunk = FX_Z63_DEBUG_FS_CHUNK;
     d->preimage_ok = fx_z63_debug_ctrl_runtime_words_ok() ? 1u : 0u;
@@ -189,6 +200,8 @@ void fx_z63_debug_ctrl_free(FxPortState *s, FxZ63FeatureState *fs) {
 
 static void cleanup_locked(FxPortState *s, FxZ63DebugControlState *d) {
     atomic_store(&d->io_session, 0u);
+    d->mailbox_queued = 0u;
+    d->pending_caps_id = 0u;
     atomic_store(&d->orphan_req_id, 0u);
     fx_z63_dbg_raw_close_all(d);
     fx_z63_dbg_release_bulk(s, d);
@@ -215,7 +228,7 @@ int fx_z63_debug_ctrl_quiesced(FxPortState *s) {
     FxZ63DebugControlState *d = dbg_of(s);
     if (!d) return 1;
     if (!dbg_lock(d)) return 0;
-    int idle = !atomic_load(&d->owner_users) && !d->bulk_req && !d->io_scratch;
+    int idle = d->media_dir < 0 && !atomic_load(&d->owner_users) && !d->bulk_req && !d->io_scratch;
     for (uint32_t i = 0u; i < FX_Z63_DEBUG_FS_HANDLES; ++i)
         if (d->raw_fds[i] >= 0) idle = 0;
     dbg_unlock(d);
@@ -249,6 +262,37 @@ uint32_t fx_z63_debug_ctrl_backend_extra(FxPortState *s, uint16_t op, const uint
     *handled = 1;
     *count = 0u;
     return FX_PTP_UNSUPPORTED; /* No WLM owner attached: fail closed cleanly. */
+}
+
+static int screen_authorized(FxPortState *s, FxZ63DebugControlState *d) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    return fs && atomic_load(&fs->gate.dev_mode) && d->preimage_ok &&
+           atomic_load(&d->owner_attached) && !atomic_load(&d->cleanup_pending) &&
+           fx_z63_dbg_io_active(s) && fx_z63_debug_ctrl_runtime_words_ok();
+}
+
+/* The submitting client, never the Port, releases its retained FS_CAPS reply.
+ * The normal Core attach still rejects a new queued/running/retained job. */
+static void prepare_screen_bulk(FxPortState *s, FxZ63DebugControlState *d, FxPtp *ptp) {
+    uint8_t state[FX_PTP_CONTROL_BYTES];
+    uint32_t id = d->pending_caps_id;
+    if (!ptp || !screen_authorized(s, d) ||
+        fx_z63_dbg_now_ms() - d->bulk_last_active_ms >= 1000u) {
+        d->pending_caps_id = 0u;
+        return;
+    }
+    uint32_t rc = fx_ptp_control(ptp, atomic_load(&d->io_session), id, FX_PTP_JOB_STATUS, state);
+    if (rc == FX_PTP_BUSY) return;
+    if (rc != FX_PTP_OK || fx_ptp_get32(state + 16u)) {
+        d->pending_caps_id = 0u;
+        return;
+    }
+    uint32_t job = fx_ptp_get32(state + 12u);
+    if (job == FX_PTP_QUEUED || job == FX_PTP_DONE) return;
+    d->pending_caps_id = 0u;
+    if (job == FX_PTP_RELEASED && !d->bulk_req &&
+        fx_z63_dbg_ensure_bulk(s, d, DBG_BULK_PAYLOAD_DEFAULT))
+        d->screen_bulk = 1u;
 }
 
 void fx_z63_debug_ctrl_on_tick(FxPortState *s, uint64_t session, uint32_t generation, int enabled) {
@@ -286,6 +330,14 @@ void fx_z63_debug_ctrl_on_tick(FxPortState *s, uint64_t session, uint32_t genera
         }
     }
     if (dbg_lock(d)) {
+        if (d->media_dir >= 0 && (!atomic_load(&fx_z63_fs(s)->gate.dev_mode) ||
+            fx_port_media_removed() || fx_z63_dbg_now_ms() - d->media_last_ms >= DBG_BULK_IDLE_MS))
+            fx_z63_dbg_close_dir(d);
+        if (d->pending_caps_id) prepare_screen_bulk(s, d, ptp);
+        /* A client can stop reading or request chunks out of order. Drop
+         * its frozen frame promptly if a take starts between reads. */
+        if (d->screen_pixels && fx_z63_dbg_screen_idle() != FX_Z63_DEBUG_OK)
+            fx_z63_dbg_release_screen(d);
         if (d->bulk_req && fx_z63_dbg_now_ms() - d->bulk_last_active_ms >= DBG_BULK_IDLE_MS)
             fx_z63_dbg_release_bulk(s, d);
         dbg_unlock(d);
@@ -311,10 +363,36 @@ static FxResult res_ptp_next(FxPortState *s, FxZ63DebugControlState *d,
             atomic_store_explicit(&d->orphan_req_id, 0u, memory_order_release);
         }
     }
+    d->mailbox_queued = rc == FX_PTP_OK;
     memcpy(a->data, &req, sizeof(req));
     a->bytes = (uint32_t)sizeof(req);
     a->value[0] = rc;
     return FX_OK;
+}
+
+/* A queued mailbox cannot resize its own underlying buffers. Bind the
+ * deferred allocation to the exact active 32 KiB capability request. */
+static int negotiate_bulk(FxPortState *s, FxZ63DebugControlState *d, uint32_t want) {
+    FxPtp *ptp = fx_port_core_ptp(s);
+    if (!ptp) return 0;
+    if (!d->bulk_req && d->mailbox_queued) {
+        uint8_t head[FX_Z63_DEBUG_HEADER];
+        uint64_t session = 0u;
+        uint32_t generation = 0u, id = 0u, n = 0u;
+        uint32_t rc = fx_ptp_peek_request(ptp, &generation, &session, &id, head, sizeof(head), &n);
+        if (rc == FX_PTP_OK && n == sizeof(head) && id && generation == (session >> 32) &&
+            session == atomic_load(&d->io_session) && want == DBG_BULK_PAYLOAD_DEFAULT &&
+            !memcmp(head, "FDBG", 4u) &&
+            fx_ptp_get32(head + 4u) == (FX_Z63_DEBUG_FS_CAPS << 16 | FX_Z63_DEBUG_PROTOCOL_VERSION) &&
+            fx_ptp_get32(head + 8u) && fx_ptp_get32(head + 12u) == want &&
+            !fx_ptp_get64(head + 16u) && !fx_ptp_get64(head + 24u) && screen_authorized(s, d)) {
+            d->pending_caps_id = id;
+            d->bulk_last_active_ms = fx_z63_dbg_now_ms();
+        }
+        return 0;
+    }
+    if (d->screen_bulk && !screen_authorized(s, d)) return 0;
+    return fx_z63_dbg_ensure_bulk(s, d, want ? want : FX_Z63_DEBUG_FS_BULK_CHUNK_MAX);
 }
 
 static FxResult res_ptp_cmd(FxPortState *s, FxZ63DebugControlState *d, uint32_t cmd,
@@ -342,13 +420,15 @@ static FxResult res_ptp_cmd(FxPortState *s, FxZ63DebugControlState *d, uint32_t 
     FxZ63DebugControlCall call;
     memcpy(&call, q->data, sizeof(call));
     uint32_t granted = FX_Z63_DEBUG_FS_CHUNK, flags = 0u;
-    if (fx_z63_dbg_ensure_bulk(s, d, call.arg0 ? call.arg0 : FX_Z63_DEBUG_FS_BULK_CHUNK_MAX)) {
+    if (call.command != cmd || call.arg1 || call.bytes || call.address) return FX_ARGUMENT;
+    if (negotiate_bulk(s, d, call.arg0)) {
         granted = d->negotiated_chunk;
-        flags = FX_Z63_DEBUG_FS_CAPS_FLAG_READ_BULK | FX_Z63_DEBUG_FS_CAPS_FLAG_WRITE_BULK |
+        flags = d->screen_bulk ? FX_Z63_DEBUG_FS_CAPS_FLAG_READ_BULK :
+                FX_Z63_DEBUG_FS_CAPS_FLAG_READ_BULK | FX_Z63_DEBUG_FS_CAPS_FLAG_WRITE_BULK |
                 FX_Z63_DEBUG_FS_CAPS_FLAG_UNBOUNDED_READ | FX_Z63_DEBUG_FS_CAPS_FLAG_DIAG_AUDIT_BULK;
     }
     dbg_put32(a->data + 0, granted);
-    dbg_put32(a->data + 4, d->bulk_payload_cap);
+    dbg_put32(a->data + 4, flags ? d->bulk_payload_cap : 0u);
     dbg_put32(a->data + 8, flags);
     dbg_put32(a->data + 12, 0u);
     a->bytes = 16u;
@@ -387,14 +467,24 @@ static FxResult dispatch_locked(FxPortState *s, FxZ63DebugControlState *d,
     a->value[0] = FX_Z63_DEBUG_OK;
     if (cmd >= FX_Z63_DBG_IO_PTP_NEXT && cmd <= FX_Z63_DBG_IO_PTP_CAPS)
         return res_ptp_cmd(s, d, cmd, q, a);
-    if (cmd == FX_Z63_DBG_IO_BULK_WRITE_FD || cmd == FX_Z63_DBG_IO_BULK_READ_FD_COMMIT) {
+    if (cmd == FX_Z63_DBG_IO_BULK_WRITE_FD || cmd == FX_Z63_DBG_IO_BULK_READ_FD_COMMIT ||
+        cmd == FX_Z63_DBG_IO_SCREEN_READ_COMMIT) {
         if (q->bytes != sizeof(FxZ63DebugBulkFd)) return FX_ARGUMENT;
         FxZ63DebugBulkFd bf;
         memcpy(&bf, q->data, sizeof(bf));
         if (bf.session != atomic_load(&d->io_session)) return FX_STATE;
+        /* No extra file-transfer authority from the screen negotiation.
+         * WLM 0.3.3 routes even legacy 512-byte file reads through BULK_READ. */
+        if (d->screen_bulk && (cmd == FX_Z63_DBG_IO_BULK_WRITE_FD ||
+            (cmd == FX_Z63_DBG_IO_BULK_READ_FD_COMMIT && bf.length > FX_Z63_DEBUG_FS_CHUNK))) {
+            a->value[0] = FX_Z63_DEBUG_DENIED;
+            return FX_OK;
+        }
         bf.opcode = cmd;
         uint32_t ptp_rc = FX_PTP_OK;
-        a->value[0] = fx_z63_dbg_exec_bulk_fd(s, d, &bf, &ptp_rc);
+        a->value[0] = cmd == FX_Z63_DBG_IO_SCREEN_READ_COMMIT
+            ? fx_z63_dbg_screen_read(s, d, &bf, &ptp_rc)
+            : fx_z63_dbg_exec_bulk_fd(s, d, &bf, &ptp_rc);
         a->value[1] = ptp_rc;
         return FX_OK;
     }

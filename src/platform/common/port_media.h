@@ -11,6 +11,13 @@
 
 /* A replacement card must never inherit this Port's handles or dirty shadows. */
 extern _Atomic uint32_t fx_port_media_lost;
+/* Movie output can use the other slot. A remount must not revive an old take. */
+extern _Atomic uint32_t fx_port_media_epoch[2];
+static inline uint32_t fx_port_drive_epoch(char drive) {
+    if (drive == 'A' || drive == 'a') return atomic_load(&fx_port_media_epoch[0]);
+    if (drive == 'B' || drive == 'b') return atomic_load(&fx_port_media_epoch[1]);
+    return 0u;
+}
 /* CardService temporarily unmounts the same boot volume. Only its protected
  * operation can arm this window. A physical eject or an I/O error still wins. */
 #define FX_PORT_FORMAT_ACTIVE UINT32_MAX
@@ -42,7 +49,17 @@ static inline int fx_port_primary_media_event(const void *msg, uint32_t event) {
 
 static inline int fx_port_loss_event(const void *msg, uint32_t event) {
     /* Remove, mount error, unmount complete or unmount error. */
-    return (event == 24u || (event >= 26u && event <= 28u)) && fx_port_primary_media_event(msg, event);
+    if (msg && (event == 24u || (event >= 26u && event <= 28u))) {
+        uint32_t slot = *(const uint32_t *)((const uint8_t *)msg + 40u);
+        if (slot > 1u) return 0;
+        int primary = fx_port_primary_media_event(msg, event);
+        /* Safe Format's own temporary unmount is expected during its window;
+         * physical eject (24) and mount/unmount errors (26/28) always win. */
+        if (primary && event == 27u && fx_port_format_busy()) return 0;
+        atomic_fetch_add(&fx_port_media_epoch[slot], 1u);
+        return primary;
+    }
+    return 0;
 }
 
 static inline int fx_port_latch_loss(FxStartupService *startup) {
@@ -62,7 +79,11 @@ static inline int fx_port_loader_ready(FxStartupService *startup, int seen_ready
     uint32_t wait = atomic_load(&fx_port_format_state);
     if (wait) {
         if (wait == FX_PORT_FORMAT_ACTIVE) return 0;
-        uint32_t next = status == FX_CARD_MOUNT_PENDING ? wait - 1u : 0u;
+        /* Only clear on READY. On PENDING/other status keep waiting until the
+         * budget runs out, and only then let the checks below decide; the old
+         * code zeroed `wait` on non-PENDING and immediately latched loss while
+         * CardService was still finishing its post-format mount. */
+        uint32_t next = status == FX_CARD_MOUNT_READY ? 0u : (wait > 1u ? wait - 1u : 0u);
         if (!atomic_compare_exchange_strong(&fx_port_format_state, &wait, next) || next) return 0;
         seen_ready = 1;
     }
@@ -73,6 +94,7 @@ static inline int fx_port_loader_ready(FxStartupService *startup, int seen_ready
     return 0;
 }
 #else
+static inline unsigned fx_port_drive_epoch(char drive) { (void)drive; return 0u; }
 static inline int fx_port_format_busy(void) { return 0; }
 static inline int fx_port_media_removed(void) { return 0; }
 static inline int fx_port_primary_media_event(const void *msg, unsigned event) {

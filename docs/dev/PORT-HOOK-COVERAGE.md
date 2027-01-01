@@ -80,3 +80,50 @@ A5 已有 `z63.file` 目录枚举、姿态共享读取、陀螺仪片段元数�
 3. 宿主可扩展 A5 的 `tests/test_static_gate_pack.py`、`test_z63_menu3.py`、`test_ms_recording_state.py` 和 `test_z63_plugin_update.py`。改动启动流程后，出包前必须通过 QEMU 冷启，检查 `APP_READY` 前零卡 I/O 和关机还原。实际按键、输出路由、曝光时序和成片另做真机验收。
 
 本次只核对 Git 历史、源码和清单，未构建或运行以上验收。固件范围参考 `FEATURE_MAP`、`FUNCTION_CATALOG`、`EG_SYSTEM_RUNTIME`、`MENU_ENABLE` 与 `PORTING_GAPS`，新站点须重新核实 C2.01。
+
+## 2026-12-28 第二批落地记录（port-hooks-20261228）
+
+已落地的改动（验证状态以当批提交记录和 RESULTS 报告为准，文档不代替真机验收）：
+
+- 普通插件通用授权（FXGT7 按 `(stem,id)` 存名，默认关）与按身份授权的运行时服务白名单（9 个绑定）。普通插件槽位仍为 10（FXGT7 定长 344 B）；扩到 64 槽需要新的持久记录版本和旧 Port 回退兼容，留作下一独立变更。
+- 菜单 v3 条件与按键补齐（画幅、画质、AF 模式、有效位、Fn3 场景、右键、op18/op19 目标查询）。
+- `camera.events` v1：初始 14 种事件、独立游标，本批新增 7 种事件（`FILE_OPEN`、`FILE_CLOSE`、`FILE_WRITE`、`SHUTTER_KEY`、`PHOTO_REQ`、`PRECAP`、`OUTPUT`）并把历史扩到 64 条。新增 10 个观察站点挂在现有 `camera.events` 服务下，不新增合并绑定名，普通插件白名单无需扩充。无订阅时汇编门直接跳到原厂路径；native 发布不等待。
+- 容量层：安装临时数组移到一次性堆分配（单块 8 字节对齐，安装后释放），不再挤占冷启 32 KiB 启动栈与热恢复 64 KiB 栈；路由页数在 `install_prepare` 显式限制为 496 页（`alias+0x10000` 到 `alias+0x200000` 的硬窗口容量），超出返回 `FX_BOUNDS` 而不部分写入；`Z63_PAGE_UNDO_MAX` 256→512 并修正 `+1u >` 累计边界判断；合并绑定表 `Z63_MAX_MERGED_BINDINGS` 256→512（仅改堆上的 `FxZ63FeatureState`，不改 Core/SDK ABI）。冻结的 `card_boot_native.c` 未改。
+
+容量上限的精确边界：当前 339 个路由占 179 个代码页；本批新增 10 个站点后 349 个路由占约 186 个代码页，距离 496 页别名窗口仍有 300 页以上余量。真正限制继续扩 Hook 的不再是撤销表或栈，而是每个新站点的前像与寄存器语义核实，以及无订阅路径不能拖慢原厂实时路径。
+
+本批**故意没有加**的 Hook（静态证据不足或已有覆盖）：
+
+- 物理 Fn1/Fn2/DISP 按键：现有 `0x40d2b658` 已被私有解析证实是曝光/传感器参数块分发，不是按键报告；物理键位表引用未闭合。Fn 上下文菜单触发继续走 `camera.controls.fn3` 和 menu v3 键上下文，远程键注入已有调试桥入口。
+- 标为“曝光开始/结束”的站点：CSEQ 到传感器曝光的逐段语义未在解析文档闭合，本批只发布可证明的 `SHUTTER_KEY`（合并键级别）、`PHOTO_REQ`（拍摄请求受理返回码）与 `PRECAP`（预拍提交返回码）。
+- 全系统最后文件关闭：`close_core` 包装点 `0x402e6268` 只覆盖本地卡服务封装层，直接调底层核心关闭的路径不经过它，已在 `camera.events` 文档明确标注，不夸大为全系统语义。
+
+## 2026-12-28 第三批落地记录（port-hooks-20261228）
+
+第三批目标是让后续插件在不改 Port 的前提下获得更多已闭合的只读观察与策略能力，仍不改 Core/SDK ABI、不新增 Core 绑定名。本批共新增 5 条路由（`camera.events` 净增 4 条，H.265 显示码率 1 条），总路由从 349 增至 354。
+
+- **普通可移植服务白名单 9 → 18 项**：新增 `camera.power.status`、`camera.exposure.highlight`、`camera.af.prefer`、`camera.video.quality`、`camera.photo.log`、`camera.audio.capture_filter`、`camera.display.grid`、`camera.video.desqueeze`、`camera.system.language`。新增项均满足单租约或 detach/stop 恢复语义（`capture_filter` 校验极点单位圆并在 detach/panic 清零系数；`display.grid` 与 `desqueeze` 在 stop 时清窗恢复；`language` 恢复原 RAM locale）。`Z63_PORTABLE_BINDINGS` 变化会改变 `FxZ63FeatureState` 内偏移，构建后必须重算 `offsets.s`。
+  - 审计后**未放行**的普通白名单候选：`camera.audio.record`（统计跨租约残留）、`camera.af.subjects`（原始固件记录指针未完整审计）、`camera.photo.finish`（复制等待边界未闭合）、`camera.motion.gyro`（需要普通插件不具备的 `FX_SDK_FILES` 能力）、`camera.photo.pixel_shift`（涉及卡目录扫描与文件创建）、ProRes 档位（见下）、`camera.debug.control` / `camera.card.open` / `debug_bridge`（特权或调试面）。
+- **`camera.events` v1 新增事件与只读查询**（站点挂在现有服务下，不增加合并绑定名）：
+  - `OSD`（kind 22）：挂在 `0x4074bac0` / `0x4074c3b4` 两个 `BL` 调用点（原厂 OSD 开启 `0x40e44aac`、关闭 `0x40e44b74`）返回后，读取 OSD ready 字节 `0xA03AB9788` 发布。语义是 OSD 模块 ready 标志，不是某个图层像素已上屏的证明。
+  - `GESTURE`（kind 23）：挂在触摸事件转发入口 `0x40d2c71c`（原指令 `cbnz w0, #0x40d2c7b4`，`w0!=0` 时原厂直接返回 0）。`key = x | (y << 16)`，`value` 打包 `active`（b0..7）、`gesture`（b8..15，≤11）与 `dir`（b16..23）。不解码完整 64 字节手势负载。
+  - `LENS_OP`（kind 24）：挂在镜头命令分发入口 `0x40f8d514`（补做被替换的 `str x30, [sp, #-0x20]!`）。`key = op`（≤0x16），`value` 为 payload 首个 u32（不可读或 NULL 为 0）。各 op 的 payload 布局未统一解码。
+  - 只读命令 `SETTING_GET`（2）：通过 4 字节 `q->data` 传 DSID key（因为 `module_services/services.c` 统一拒绝 `arg[3]!=0`），限制 `0 < key < 0x10000000`，核对 getter 调用点前像后调原厂 DSID getter `0x410df0bc(key)`。`DISPLAY_GET`（3）返回 16 B `FxZ63CameraDisplay {view, evf_selected, osd_ready, disp_state}`。
+- **H.265 剩余录制时间显示码率同步**：只在剩余时间显示链唯一调用点 `0x40D07664`（`bl 0x40D08C50`）挂包装器，按当前生效的 H.265 百分比缩放选中格式对应的精确表行码率。反算路径（`0x40D076F8`）、定时估算（`0x40D077FC`）和容量缓冲分配均不改。
+  - **硬停止链未改，也刻意不碰**：硬停止走 `0x40D245E0 -> 0x40D25034` 读固定毫秒上限，与该码率表无关。因此降码率时**显示剩余时间会变长，实际原厂硬停止时长不变**。显示剩余时间与硬停止上限的差异已在 `docs/dev/MODULE-SERVICES.md` 明确记录。
+  - **ProRes 剩余时间与开录条件**。待机和开录共用 `0x40D20BC4` 的结果。原厂在 `0x407597D4` 对零时长置原因位 `0x10`。保留 `0x40D20C20` 和 `0x40D20CD0` 的原厂速率查询，`0x40D20C48` 仅在扣除预留空间后还能容纳两秒原厂音视频数据时，按选择或已确认的 ProRes 422 档位调整视频部分的估算。ProRes RAW、N-RAW、指定时长所需容量和单段硬停止限制保持原厂行为。较低档位的估算可能超过单段硬停止时长。
+
+容量更新：354 条路由映射 191 个代码页（别名窗口硬上限 496 页），撤销表 `Z63_PAGE_UNDO_MAX` 512 足够；剩余瓶颈仍是每个新站点的前像/寄存器语义闭合与实时路径开销审计。
+
+## 2026-12-28 第四批落地记录（port-hooks-20261228）
+
+本批路由从 354 增至 357（`camera.events` 移除 1 条旧 `0x410df470` 单键返回路由，新增 4 条底层 DSID 提交包装路由，净增 3 条），Core/SDK ABI 与 `camera.events` v1 结构/既有命令保持不变。
+
+- **全 DSID 提交收口 + 按 key 过滤**（`camera.events`）：
+  - 原厂底层写库函数 `0x410df484`（`x0=keys`、`x1=values`、`w2=count`、`w3=mode`、`x4=commit_ctx`，`w0 != 0` 成功）全镜像仅有 4 处 `BL`：`0x410df420`（单键 setter 内，`0x94000019`）、`0x410df790`（批量写 A，`0x97ffff3d`）、`0x410df88c`（批量写 B，`0x97fffefe`）、`0x410dfb08`（提交模式批量，`0x97fffe5f`）。4 处挂 `link=True` 包装器，原厂返回成功才调 `fx_z63_obs_dsid_commit`，覆盖菜单、硬件与批量/模式切换写入且单键只发一次。单次提交 `count > 64` 或数组不可读时递增 `gaps` 通知 `FX_STALE` 重读，不伪造 `key=0`。
+  - 每个 Reader 改为独立 64 槽队列与独立序号；新增可选命令 `SETTING_FILTER`（4），`q->data` 传 `u32 count`（0..32）+ `count` 个 DSID key（`4 + 4*count` 字节），只过滤 `SETTING` 事件，非 `SETTING` 事件仍广播给所有读者。`count=0` 清除过滤；设置过滤会丢弃该读者旧积压。从不调用 `SETTING_FILTER` 的旧插件照常收到全部事件。
+- **普通插件白名单 18 → 25 项**：新增 `camera.ui.theme`、`camera.video.orientation`、`camera.stabilizer.guide`、`z63.raw.precapture`、`camera.photo.enhance`、`camera.video.log_display`、`camera.af.subject_overlay`（均满足 stop/detach 回滚，不需卡文件权限）。`camera.ai.model` 未放行（APPLY 需 `fx_port_card_open` 读卡 `.BIN` 模型文件）。`Z63_PORTABLE_BINDINGS` 改变内部结构偏移，须重算 `offsets.s`（已重算）。
+- **`ai_stop` 回滚修复**：`ai_stop` 原先抢不到 `s_ai_lock` 直接返回会残留替换的 AI 模型。现置 `s_ai_stop_pending` 并由 `fx_z63_ai_model_tick()` 重试回滚（挂在不受 `master_on` 门控的 `z63_on_loader_tick()`，weak 引用兼容宿主 reduced build），直到 `s_ai_applied_valid` 全部恢复 `STOCK` 才清标志。
+- **菜单 v3 复审后暂缓的两项**（不要在没有新证据时硬加）：
+  - `FX_Z63_M3_KEY_IMENU`：`0x40d2b658` 已证实是曝光/传感器参数块分发而非按键；`0x40505cc4`/`0x40505d08` 是 strip 光标/拨盘回调；已挂钩 `0x40480568` 内调用的 `0x404c5e28` 是全固件 131 处引用的通用 strip 构建器，且受 `im_enabled()` 门控；i 菜单命令表 `0x43b33080`（`cmd 0xb4..0xb9` → `0x404802f8`）未追到物理 i 键到一次性打开回调的闭环。
+  - `FX_Z63_M3_COND_PLAYBACK_MODE` 与 `CTX_PLAYBACK`：`fx_z63_live_view()` 在回放时返回 `UNKNOWN`（要求 `SHOOTING_SCREEN==1` 且 `PIPE_STATE==2`），但非取景状态还包括菜单，不能反推回放；`0xa0343bdb0`（grid mode）在回放时仍报告照片/视频模式。未找到独立高置信回放 RAM 状态字，继续保持屏蔽并以 `FX_CAPABILITY` 拒绝，防止把菜单或未知态误判成回放。

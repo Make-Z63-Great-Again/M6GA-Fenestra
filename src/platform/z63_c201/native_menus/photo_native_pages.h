@@ -29,6 +29,7 @@
 #define FX_Z63_PHOTO_RAW_ROW_ID       Z63_PNP_ROW_RAW_ID
 #define FX_Z63_PHOTO_SDR_JPEG_ROW_ID  Z63_PNP_ROW_SDR_JPEG_ID
 #define FX_Z63_PHOTO_SDR_HEIF_ROW_ID  Z63_PNP_ROW_SDR_HEIF_ID
+#define FX_Z63_PHOTO_SDR_ULTRA_ROW_ID Z63_PNP_ROW_SDR_ULTRA_ID
 
 /* Photo area selector values (matching port_photo_tools.h). */
 enum {
@@ -54,6 +55,7 @@ enum {
     FX_Z63_PNP_ACT_WIDE_239   = 9u,
     FX_Z63_PNP_ACT_WIDE_6524  = 10u,
     FX_Z63_PNP_ACT_AREA_ENTER = 11u,
+    FX_Z63_PNP_ACT_SDR_ULTRA  = 13u,
 };
 
 typedef struct {

@@ -5,6 +5,7 @@
  * NOTE: Does NOT define fx_z63_photo_tools_service (that symbol is the
  * FxZ63ModuleService descriptor in photo_tools_svc.c). */
 #include "photo_tools_addrs.h"
+#include "photo_sdr_frame_addrs.h"
 
 .text
 
@@ -16,8 +17,9 @@
 .endm
 
 /* Replaces BL at Z63_PT_SDR_CTX_SITE.
- * x19 holds the capture context. Calls fx_z63_photo_tools_sdr_apply_ctx(x19),
- * then tail-jumps to stock context-copy callee Z63_PT_SDR_STOCK_CTX. */
+ * x19 is the new context. The verified outer frame saved LR at +16 and
+ * the original x20 at +80. A settings-only snapshot has no numbered job.
+ * Offsets below include this handler's own 32-byte frame. */
 .p2align 2
 .global fx_z63_photo_sdr_ctx_gate
 .type fx_z63_photo_sdr_ctx_gate,%function
@@ -25,7 +27,9 @@ fx_z63_photo_sdr_ctx_gate:
     stp x29, x30, [sp, #-32]!
     stp x0, x1, [sp, #16]
     mov x0, x19
-    bl fx_z63_photo_tools_sdr_apply_ctx
+    ldr x1, [sp, #112]
+    ldr x2, [sp, #48]
+    bl pt_sdr_snapshot
     ldp x0, x1, [sp, #16]
     ldp x29, x30, [sp], #32
     PIE_JUMP Z63_PT_SDR_STOCK_CTX
@@ -163,3 +167,7 @@ fx_z63_photo_nefxmp_original:
     .inst Z63_PT_NEFXMP_STOCK
     PIE_JUMP Z63_PT_NEFXMP_RESUME
 .size fx_z63_photo_nefxmp_original, .-fx_z63_photo_nefxmp_original
+
+#if defined(FX_CARD_PORT_INPUTS)
+#include "photo_playback_probe.S.inc"
+#endif

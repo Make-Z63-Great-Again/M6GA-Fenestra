@@ -11,7 +11,8 @@
  *   that EL0 cannot perform directly: PTP op-10 async mailbox & bulk DMA
  *   buffers, EL1 read-only registers & AT-probed DDR read, preimage-verified
  *   remote key & UI navigation, gate policy enforcement (GATE_SET rejects >= 24;
- *   Developer Mode is session-only), and sandboxed raw card syscalls jailed to
+ *   Developer Mode is session-only), and card syscalls. Only H2 FS_DIR and read-only
+ *   FS_OPEN accept an internal card-root prefix. All mutations stay under
  *   <drive>:\FENESTRA\ (mutations require Developer Mode + mounted card + power).
  * - M6GA-Plugins debug_bridge.wlm (EL0) owns ALL business logic: FDBG v2 frame
  *   codec, idempotency cache, card_fs state machine, path/extension policy,
@@ -79,6 +80,8 @@ enum {
     FX_Z63_DBG_IO_FS_DIR,
     FX_Z63_DBG_IO_TIME_MS,
     FX_Z63_DBG_IO_FS_DIGEST_FD,
+    FX_Z63_DBG_IO_SCREEN_CAPTURE = 64u,
+    FX_Z63_DBG_IO_SCREEN_READ_COMMIT = 65u,
 };
 
 /* Generic pointer-free syscall envelope (fits FxServiceRequest). */
@@ -114,7 +117,7 @@ typedef struct {
 } FxZ63DebugControlPtpDrop;
 _Static_assert(sizeof(FxZ63DebugControlPtpDrop) == 24u, "debug control PTP drop ABI");
 
-/* Zero-copy bulk FD bridge descriptor (no card_fs policy in Port). */
+/* Bulk reply descriptor. SCREEN_READ_COMMIT uses handle as the frame token. */
 typedef struct {
     uint64_t session;
     uint64_t offset;       /* queued body offset (write) or file offset (read) */

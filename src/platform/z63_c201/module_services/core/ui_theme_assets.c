@@ -8,16 +8,20 @@ FxResult fx_th_begin(const PortThemeBegin *b, FxServiceReply *a)
     const uint32_t why = fx_th_trouble();
     if (why) return fx_th_refuse(a, why == PORT_THEME_WHY_OTHER ? FX_STATE : FX_CAPABILITY, why);
     const uint32_t work = b->data_bytes >= PIXELS ? WORK : 0u, tables = ICONS * fx_theme_camera.icon_bytes + FONTS * 8u + (COLOURS + GRADIENTS + FONTS + 1u) * 4u,
-                   bytes = (uint32_t)sizeof(Look) + tables + b->data_bytes + 64u + work;
+                   mask_bytes = (((COLOURS + 7u) / 8u) + 15u) & ~15u,
+                   bytes = (uint32_t)sizeof(Look) + tables + mask_bytes + b->data_bytes + 64u + work;
     Look *l = fx_theme_alloc(bytes);
     if (!l) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
     if ((fx_th_here(l) & 7u) || !fx_theme_memory(fx_th_here(l), bytes)) { fx_theme_free(l); return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY); }
     memset(l, 0, offsetof(Look, room));
     l->icon = (uint8_t *)l->room; l->font = (uint64_t *)(void *)(l->icon + ICONS * fx_theme_camera.icon_bytes);
     l->colour = (uint32_t *)(void *)(l->font + FONTS); l->gradient = l->colour + COLOURS; l->font_bytes = l->gradient + GRADIENTS;
-    l->data = (uint8_t *)l->room + tables;
+    /* The heap guarantees only 8-byte alignment. Both ends share the 64 bytes of slack. */
+    fx_th_tx.colour_set = (uint8_t *)(((uintptr_t)l->room + tables + 15u) & ~(uintptr_t)15u);
+    memset(fx_th_tx.colour_set, 0, mask_bytes);
+    l->data = fx_th_tx.colour_set + mask_bytes;
     l->key = b->key; l->planned = b->data_bytes; memcpy(l->name, b->name, sizeof l->name);
-    if (work) l->work = l->data + b->data_bytes + 64u;
+    if (work) l->work = (uint8_t *)(((uintptr_t)l + bytes - work) & ~(uintptr_t)15u);
     memcpy(l->icon, (const void *)(uintptr_t)fx_theme_memory(fx_theme_stock(FX_THEME_ICONS), ICONS * fx_theme_camera.icon_bytes), ICONS * fx_theme_camera.icon_bytes);
     memcpy(l->colour, (const void *)(uintptr_t)fx_theme_memory(fx_theme_stock(FX_THEME_COLOURS), COLOURS * 4u), COLOURS * 4u);
     memcpy(l->gradient, (const void *)(uintptr_t)fx_theme_memory(fx_theme_stock(FX_THEME_GRADIENTS), GRADIENTS * 4u), GRADIENTS * 4u);
@@ -111,7 +115,7 @@ static FxResult start(uint32_t kind, uint32_t index, uint32_t bytes, uint32_t su
 {
     if (kind == PORT_THEME_ICON || kind == PORT_THEME_BACKGROUND) {
         if (bytes > fx_th_tx.look->planned || ((bytes + 15u) & ~15u) > fx_th_tx.look->planned - fx_th_tx.look->used) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
-        fx_th_tx.to = (uint8_t *)(((uintptr_t)fx_th_tx.look->data + 15u) & ~(uintptr_t)15u) + fx_th_tx.look->used;
+        fx_th_tx.to = fx_th_tx.look->data + fx_th_tx.look->used;
         fx_th_tx.look->used += (bytes + 15u) & ~15u;
     } else if (!(fx_th_tx.to = fx_th_tx.temporary = fx_theme_alloc((bytes + 15u) & ~15u))) {
         if (kind != PORT_THEME_FONT) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
@@ -229,6 +233,7 @@ FxResult fx_th_colours(const FxServiceRequest *q, FxServiceReply *a)
         const uint32_t g = m.colour[i].number >= PORT_THEME_GRADIENT, n = m.colour[i].number - (g ? PORT_THEME_GRADIENT : 0u);
         if (n >= (g ? GRADIENTS : COLOURS)) return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE);
         (g ? fx_th_tx.look->gradient : fx_th_tx.look->colour)[n] = m.colour[i].rgba;
+        if (!g) fx_th_tx.colour_set[n / 8u] |= (uint8_t)(1u << (n % 8u));
     }
     fx_th_tx.look->has_colours = 1u;
     return FX_OK;

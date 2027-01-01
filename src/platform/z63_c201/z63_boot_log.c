@@ -166,6 +166,12 @@ static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz)
         if (s->static_gates && s->bootpkg_result == FX_OK) {
             field(t, " wlm_reads=", s->wlm_reads);
             field(t, " wlm_seeks=", s->wlm_seeks);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+            field(t, "\r\npreload_bytes=", s->boot_timing.preload_bytes);
+            field(t, " preload_seek_ms=", ms(s->boot_timing.preload_seek, hz));
+            field(t, " preload_read_ms=", ms(s->boot_timing.preload_read, hz));
+            field(t, " preload_close_ms=", ms(s->boot_timing.preload_close, hz));
+#endif
         }
     }
     field(t, "\r\ngate_ms=", ms(fs->boot_log.gate_ticks, hz));
@@ -289,3 +295,10 @@ void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs) {
     log->ticks = 0u;
     ++log->retries;
 }
+
+#if defined(FX_FREESTANDING) && defined(__aarch64__) && defined(FX_CARD_PORT_INPUTS)
+#include "photo_playback_log.h"
+#include "burst_report.h"
+#include "color_report.h"
+void fx_z63_color_report_tick(FxPortState *s) { color_tick(s); }
+#endif

@@ -15,6 +15,8 @@
  * Raw firmware hex addresses live solely in photo_tools_addrs.h (R-ARCH-11). */
 #include "photo_tools_internal.h"
 #include "photo_ready.h"
+#include "photo_sdr_frame.h"
+#include "photo_sdr_frame_addrs.h"
 #include "ms_addrs.h"
 
 extern const FxZ63ModuleService fx_z63_photo_tools_service;
@@ -131,9 +133,12 @@ static int pt_menu_preimage_hw(void)
     return 1;
 }
 
+#include "photo_sdr_routes.h"
+
 static int pt_sdr_route_ok(void)
 {
-    return pt_installed(Z63_PT_STOCK_SETTING_SET, Z63_PT_MENU_SET_WORD, 0u) &&
+    return pt_color_installed() &&
+           pt_installed(Z63_PT_STOCK_SETTING_SET, Z63_PT_MENU_SET_WORD, 0u) &&
            pt_installed(Z63_PT_SDR_CTX_SITE, Z63_PT_SDR_CTX_STOCK, 1u) &&
            pt_installed(Z63_PT_SDR_SHOT_SITE, Z63_PT_SDR_SHOT_STOCK, 1u) &&
            pt_installed(Z63_PT_SDR_JOB_DISP_SITE, Z63_PT_SDR_JOB_DISP_WORD, 1u) &&
@@ -215,7 +220,8 @@ static int pt_sdr_preimage_hw(void)
         {Z63_PT_SDR_BMFF_TAIL_SITE,     Z63_PT_SDR_BMFF_TAIL_WORD},
     };
     for (uint32_t i = 0u; i < (uint32_t)(sizeof(k_sdr_words) / sizeof(k_sdr_words[0])); ++i) {
-        if (FW_AT(uint32_t, k_sdr_words[i].va) != k_sdr_words[i].word)
+        if (FW_AT(uint32_t, k_sdr_words[i].va) != k_sdr_words[i].word &&
+            !pt_color_routed_probe(k_sdr_words[i].va, k_sdr_words[i].word))
             return 0;
     }
     return 1;
@@ -397,6 +403,7 @@ void fx_z63_photo_tools_sdr_revoke(void)
     atomic_fetch_add(&fx_z63_pt_state.sdr_epoch, 1u);
     fx_z63_pt_state.sdr_arm = 0u;
     fx_z63_pt_state.sdr_paused = 0u;
+    if (!fx_z63_photo_tools_admitted()) pt_i_revoke_wide();
 }
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
@@ -410,7 +417,7 @@ void z63_svc_gate_publish_setting(uint32_t key, uint32_t value)
 }
 #endif
 
-static int pt_sdr_heif_now(uint32_t combo)
+static int pt_sdr_heif_now(uint32_t combo, uint32_t burst)
 {
     if (!fx_z63_photo_tools_admitted() || !fx_z63_photo_tools_sdr_wired() ||
         !fx_z63_photo_tools_menu_preimage_ok() || !fx_z63_photo_tools_sdr_preimage_ok()) {
@@ -422,9 +429,10 @@ static int pt_sdr_heif_now(uint32_t combo)
         fx_z63_photo_tools_sdr_revoke();
         return 0;
     }
+    const uint32_t release = fx_z63_photo_tools_release_mode();
     return quality == combo &&
            pt_i_stock_area_valid(pt_i_setting_get(Z63_PT_KEY_IMAGE_AREA)) &&
-           fx_z63_photo_tools_release_mode() <= 2u &&
+           (burst ? release == burst : release <= 2u) &&
            !fx_z63_photo_tools_record_busy() && !fx_z63_pt_state.stop_pending &&
            !fx_z63_pt_state.raw_uncropped;
 }
@@ -462,17 +470,19 @@ int fx_z63_photo_tools_sdr_shown(void)
         arm == PT_SDR_FAILED || !fx_z63_photo_tools_sdr_epoch() ||
         pt_i_setting_get(Z63_PT_KEY_TONE_MODE) != 0u) return 0;
     if (fx_z63_pt_state.sdr_paused) return FX_Z63_PT_SDR_PAUSED;
-    return arm && !fx_z63_photo_tools_record_busy() && fx_z63_photo_tools_release_mode() <= 2u;
+    const uint32_t release = fx_z63_photo_tools_release_mode();
+    return arm && !fx_z63_photo_tools_record_busy() &&
+           ((arm & PT_SDR_BURST) ? release - 3u < 4u : release <= 2u);
 }
 
 void fx_z63_photo_tools_sdr_failed(uint32_t sequence)
 {
-    uint64_t expected = sequence;
-    if (sequence)
+    uint64_t expected = fx_z63_pt_state.sdr_arm;
+    if (sequence && (expected & ~PT_SDR_OPTIONS) == sequence)
         (void)atomic_compare_exchange_strong(&fx_z63_pt_state.sdr_arm, &expected, PT_SDR_FAILED);
 }
 
-static uint32_t pt_sdr_apply(void *ctx, uint32_t sequence)
+static uint32_t pt_sdr_apply(void *ctx, uint32_t sequence, uint32_t burst)
 {
     if (!ctx)
         return FX_Z63_PHOTO_SDR_MODE_JPEG;
@@ -490,12 +500,18 @@ static uint32_t pt_sdr_apply(void *ctx, uint32_t sequence)
         (!pt_i_sdr_compressed() || pt_i_setting_get(Z63_PT_KEY_TONE_MODE) != 0u))
         fx_z63_photo_tools_sdr_revoke();
     int ready = arm && arm != PT_SDR_FAILED && !fx_z63_pt_state.sdr_queued &&
-                !fx_z63_pt_state.sdr_revoked && pt_sdr_heif_now(combo_value) &&
+                !fx_z63_pt_state.sdr_revoked && !!(arm & PT_SDR_BURST) == !!burst &&
+                pt_sdr_heif_now(combo_value, burst) &&
                 stock == FX_Z63_PHOTO_SDR_MODE_JPEG;
     /* A withdrawal or an error during the stock probes wins over this shot. */
+    const uint64_t options = arm & PT_SDR_OPTIONS;
     if (ready) {
-        const uint64_t next = sequence ? sequence : arm;
+        const uint64_t next = sequence ? (sequence | options) : arm;
         ready = atomic_compare_exchange_strong(&fx_z63_pt_state.sdr_arm, &arm, next);
+    }
+    if (ready && !pt_sdr_track_quality((uintptr_t)ctx, sequence, combo_value, !!(options & PT_SDR_ULTRA))) {
+        ready = 0;
+        fx_z63_photo_tools_sdr_failed(sequence);
     }
     const uint32_t effective = ready ? FX_Z63_PHOTO_SDR_MODE_HEIF : stock;
     atomic_fetch_add_explicit(&fx_z63_pt_state.diag_ctx_callbacks, 1u, memory_order_relaxed);
@@ -508,21 +524,52 @@ static uint32_t pt_sdr_apply(void *ctx, uint32_t sequence)
     return effective;
 }
 
+/* HSFC forces JPEG in the early builder. Only the subsequent stock DCF
+ * request has both the release record and the admitted RAW pairing.
+ * Its caller validates both address ranges and the request identity. */
+int pt_sdr_burst_shot(uintptr_t ctx, uintptr_t job, uint32_t release)
+{
+    const uint64_t arm = fx_z63_pt_state.sdr_arm;
+    if (!(arm & PT_SDR_BURST) || arm == PT_SDR_FAILED || release - 3u >= 4u ||
+        !ctx || !job || *(const uintptr_t *)(job + 0x710u) != ctx) return 0;
+    const uint32_t *shot = (const uint32_t *)ctx;
+    const uint32_t sequence = *(const uint32_t *)job;
+    if (!sequence || sequence == UINT32_MAX || shot[0] != 3u ||
+        shot[0x24a4/4] != release || shot[0x2498/4] || shot[0x2fc/4] ||
+        *(const uint8_t *)(job + 0x397u) || !pt_sdr_regular(ctx) ||
+        !pt_i_stock_area_valid(shot[0x26c/4])) return 0;
+    /* The pre-release queue can recycle a cancelled builder without a
+     * writer callback. Only a new JPEG context reaches this point. */
+    pt_sdr_forget(ctx);
+    return pt_sdr_apply((void *)ctx, sequence, release) == FX_Z63_PHOTO_SDR_MODE_HEIF;
+}
+
+void pt_sdr_snapshot(void *ctx, const uint64_t *job, uintptr_t return_pc)
+{
+    pt_sdr_forget((uintptr_t)ctx);
+    if (!ctx || return_pc != Z63_PTF_SNAP_CALL_SITE + 4u || !job ||
+        job[0x710 / 8] != (uintptr_t)ctx || !(uint32_t)job[0] ||
+        !pt_sdr_regular((uintptr_t)ctx)) return;
+    (void)pt_sdr_apply(ctx, (uint32_t)job[0], 0u);
+}
+
 uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx)
 {
-    return pt_sdr_apply(ctx, 0u);
+    pt_sdr_forget((uintptr_t)ctx);
+    return pt_sdr_apply(ctx, 0u, 0u);
 }
 
 void fx_z63_photo_tools_sdr_apply_shot(void *ctx, const uint64_t *job)
 {
     /* Only the freshly bound context, before either file or input is attached. */
-    if ((!fx_z63_pt_state.sdr_arm && !fx_z63_pt_state.report_valid) || !ctx || !job ||
-        job[0x710/8] != (uintptr_t)ctx || job[0x600/8] || job[0x620/8]) return;
+    if (!ctx || !job || job[0x710/8] != (uintptr_t)ctx || job[0x600/8] || job[0x620/8]) return;
+    pt_sdr_forget((uintptr_t)ctx);
+    if (!fx_z63_pt_state.sdr_arm && !fx_z63_pt_state.report_valid) return;
     const uint32_t sequence = (uint32_t)job[0];
     const uint32_t *shot = ctx;
-    if (!sequence || shot[0] || ((const uint8_t *)ctx)[0x71] || shot[0x2578/4] ||
+    if (!sequence || shot[0] || !pt_sdr_regular((uintptr_t)ctx) ||
         !pt_i_stock_area_valid(shot[0x26c/4])) return;
-    (void)pt_sdr_apply(ctx, sequence);
+    (void)pt_sdr_apply(ctx, sequence, 0u);
 }
 
 const FxZ63ModuleService fx_z63_photo_tools_service = {
