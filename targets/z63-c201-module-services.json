@@ -498,6 +498,12 @@
       "symbol": "rwpr_standby_time_gate"
     },
     {
+      "site": "0x40ceb2c4",
+      "before": "0x528e4ce8",
+      "link": false,
+      "symbol": "rwpr_playback_fourcc_gate"
+    },
+    {
       "site": "0x40d22ae4",
       "before": "0xb9000128",
       "link": false,

@@ -35,4 +35,35 @@ rwpr_standby_time_gate:
 2:  .quad 0x40ca2ec8
 .size rwpr_standby_time_gate, .-rwpr_standby_time_gate
 
+/* At 0x40CEB2C4 (stock: mov w8, #0x7267), w0 holds the MOV ProRes FourCC.
+ * Map ProRes 422 (apcn), LT (apcs) and Proxy (apco) to HQ (apch) so the
+ * stock playback gate admits files recorded with those grades.
+ * Zero stack, zero C calls, zero exclusives. */
+.p2align 2
+.global rwpr_playback_fourcc_gate
+.type rwpr_playback_fourcc_gate, %function
+rwpr_playback_fourcc_gate:
+    movz w8, #0x636e               /* 'apcn' = ProRes 422 */
+    movk w8, #0x6170, lsl #16
+    cmp  w0, w8
+    b.eq 1f
+    movz w8, #0x6373               /* 'apcs' = ProRes 422 LT */
+    movk w8, #0x6170, lsl #16
+    cmp  w0, w8
+    b.eq 1f
+    movz w8, #0x636f               /* 'apco' = ProRes 422 Proxy */
+    movk w8, #0x6170, lsl #16
+    cmp  w0, w8
+    b.ne 2f
+1:
+    movz w0, #0x6368               /* 'apch' = ProRes 422 HQ */
+    movk w0, #0x6170, lsl #16
+2:
+    movz w8, #0x7267               /* displaced insn at RWPR_PLAYBACK_SITE */
+    ldr  x16, 3f
+    br   x16
+    .balign 8
+3:  .quad RWPR_PLAYBACK_RESUME
+.size rwpr_playback_fourcc_gate, .-rwpr_playback_fourcc_gate
+
     .section .note.GNU-stack,"",%progbits

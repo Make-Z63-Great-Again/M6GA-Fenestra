@@ -90,6 +90,11 @@
 #define RWPR_TEMPLATE_CRC32       0x6175DEF9  /* PC */
 #endif
 
+/* ---- ProRes 422 / LT / Proxy in-camera playback FourCC whitelist ---- */
+#define RWPR_PLAYBACK_SITE        0x40CEB2C4  /* mov w8, #0x7267; before the FourCC compare */
+#define RWPR_PLAYBACK_STOCK       0x528E4CE8
+#define RWPR_PLAYBACK_RESUME      0x40CEB2C8
+
 #ifndef __ASSEMBLER__
 #define RWPR_WRITER_FACTS_VERIFIED (RWPR_FACT_ENCODER_FIELD_VERIFIED && RWPR_FACT_START_SITE_VERIFIED && \
                                     RWPR_FACT_DESCRIPTION_VERIFIED && RWPR_FACT_ORDER_VERIFIED && \
