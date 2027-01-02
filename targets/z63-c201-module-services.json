@@ -1374,6 +1374,18 @@
       "symbol": "fx_z63_log_colr_copy_gate"
     },
     {
+      "site": "0x40cef8b0",
+      "before": "0x97ffd8ec",
+      "link": true,
+      "symbol": "fx_z63_log_colr_copy_gate"
+    },
+    {
+      "site": "0x40cefda0",
+      "before": "0x97ffd7b0",
+      "link": true,
+      "symbol": "fx_z63_log_colr_copy_gate"
+    },
+    {
       "site": "0x406f4ef0",
       "before": "0x14000005",
       "link": false,

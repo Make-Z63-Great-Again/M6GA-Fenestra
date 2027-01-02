@@ -29,7 +29,9 @@ static const struct { uint64_t at; uint32_t stock; } k_vc_sites[] = {
     {Z63_VC_LOG_NLG_B_SITE,     Z63_VC_LOG_NLG_B_STOCK},
     {Z63_VC_LOG_M1_SITE0,       Z63_VC_LOG_M1_STOCK0},
     {Z63_VC_LOG_M1_SITE1,       Z63_VC_LOG_M1_STOCK1},
-    {Z63_VC_LOG_COLR_COPY_SITE, Z63_VC_LOG_COLR_COPY_STOCK},
+    {Z63_VC_LOG_COLR_COPY_SITE,         Z63_VC_LOG_COLR_COPY_STOCK},
+    {Z63_VC_LOG_COLR_COPY_H265_4K_SITE, Z63_VC_LOG_COLR_COPY_H265_4K_STOCK},
+    {Z63_VC_LOG_COLR_COPY_PRORES_SITE,  Z63_VC_LOG_COLR_COPY_PRORES_STOCK},
     {Z63_VC_PRORES_KC_SITE,     Z63_VC_PRORES_KC_STOCK},
     {Z63_VC_PRORES_COPY_SITE,   Z63_VC_PRORES_COPY_STOCK},
     {Z63_VC_PRORES_NEXT_SITE,   Z63_VC_PRORES_NEXT_STOCK},
@@ -196,7 +198,8 @@ void *fx_z63_log_colr_copy_gate(void *dst, const void *src, uint32_t bytes)
     CO_HIT(CO_COLR_IN);
     void *result = fx_z63_log_stock_colr_copy(dst, src, bytes);
     if (!dst || !src || (bytes != 10u && bytes != 11u) || !fx_z63_recording_session() ||
-        record_log_type(FX_Z63_VIDEO_COLOR_FILE_H265_10) == FX_Z63_LOG_CURVE_NLOG)
+        (record_log_type(FX_Z63_VIDEO_COLOR_FILE_H265_10) == FX_Z63_LOG_CURVE_NLOG &&
+         record_log_type(FX_Z63_VIDEO_COLOR_FILE_PRORES) == FX_Z63_LOG_CURVE_NLOG))
         return result;
 
     uint8_t *colr = dst;
