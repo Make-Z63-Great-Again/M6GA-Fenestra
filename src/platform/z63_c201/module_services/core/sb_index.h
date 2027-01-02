@@ -1,0 +1,1 @@
+static const struct {unsigned offset,bytes,contours,points;} index04[]={{69555u,132u,2u,36u},{69703u,38u,1u,10u},{69757u,128u,1u,41u},{69901u,156u,1u,53u},{70073u,64u,2u,14u},{70153u,134u,1u,43u},{70303u,163u,2u,53u},{70482u,33u,1u,7u},{70531u,197u,3u,68u},{70744u,159u,2u,53u},{69446u,19u,1u,4u}};

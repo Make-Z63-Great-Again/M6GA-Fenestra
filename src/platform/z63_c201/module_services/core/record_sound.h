@@ -6,6 +6,7 @@
 #define FENESTRA_RECORD_SOUND_H
 #include "fenestra_platform.h"
 #include "port_record_sound.h"
+#include "nf018.h"
 
 enum { FX_SOUND_RECORDERS = 2u, FX_SOUND_AAC = 1u, FX_SOUND_PCM = 2u };
 typedef struct {
@@ -23,6 +24,7 @@ int fx_record_sound_wanted(void);
 void fx_record_sound_portion(const FxSoundPortion *portion);
 /* The Port cannot describe this portion: it stays as it is, and STATUS says so. */
 void fx_record_sound_refuse(void);
+void fx_nf_reject(uint32_t bytes, uint32_t mask);
 FxResult fx_record_sound_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a);
 void fx_record_sound_stop(void);
 

@@ -214,7 +214,7 @@ def compile_pie_sources(out, name, sources, *, defines=(), includes=(), timeout=
         obj = out / f'{name}-{i}.o'
         path = source if isinstance(source, Path) else (ROOT / source)
         rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.name
-        opt_flags = ['-O2', '-fno-unroll-loops'] if rel in HOT_CORE_SOURCES else ['-Oz']
+        opt_flags = ['-O2', '-fno-unroll-loops'] if rel in HOT_CORE_SOURCES or rel == 'src/platform/z63_c201/module_services/core/record_sound_dsp.c' else ['-Oz']
         if path.suffix == '.c':
             no_fp = () if path.name == 'record_sound_dsp.c' else ('-mgeneral-regs-only',)
             args = [

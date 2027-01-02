@@ -45,6 +45,14 @@ uint32_t fx_z63_recording_phase(void)
     return fx_z63_recording_snapshot().phase;
 }
 
+/* Isolated recorder fixtures do not link the audio service. The full Port
+ * always requires the real implementation. */
+#ifdef FX_CARD_PORT_ATTACH
+extern void fx_nf_session_begin(uint32_t session);
+#else
+__attribute__((weak)) void fx_nf_session_begin(uint32_t session) { (void)session; }
+#endif
+
 uint32_t fx_z63_recording_begin(void)
 {
     /* Stock rejects duplicate starts before this gate. A genuine new start
@@ -52,6 +60,7 @@ uint32_t fx_z63_recording_begin(void)
     uint32_t id;
     do id = (atomic_fetch_add_explicit(&s_last_id, 1u, memory_order_relaxed) + 1u) & ID_MASK;
     while (!(id & UINT32_C(0x7fff)));
+    fx_nf_session_begin(id); /* Rotate before publishing PREPARE. */
     atomic_store_explicit(&s_state, (id << ID_SHIFT) | FX_Z63_RECORDING_PREPARE, memory_order_release);
     s_task_session = id;
     FX_Z63_NOTIFY(FX_Z63_EV_PREPARE, id, 0u, 0u);

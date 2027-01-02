@@ -265,3 +265,56 @@ fx_z63_theme_faded_gate:
     .balign 8
 9:  .quad Z63_THEME_COLOUR_VAR
 .size fx_z63_theme_faded_gate, .-fx_z63_theme_faded_gate
+
+/* Private non-link routes. Scalar C only. Execute displaced instruction once. */
+.macro BLUE_GATE name, which, original, after
+.p2align 2
+.global \name
+.type \name,%function
+\name:
+    sub sp, sp, #176
+    stp x0,x1,[sp]
+    stp x2,x3,[sp,#16]
+    stp x4,x5,[sp,#32]
+    stp x6,x7,[sp,#48]
+    stp x8,x9,[sp,#64]
+    stp x10,x11,[sp,#80]
+    stp x12,x13,[sp,#96]
+    stp x14,x15,[sp,#112]
+    stp x16,x17,[sp,#128]
+    stp x18,x30,[sp,#144]
+    mrs x10,nzcv
+    str x10,[sp,#160]
+.if \which == 2
+    ldr x10,[x19,#40]
+    mov w1,wzr
+    ldr w2,[x10]
+    ldr w3,[x10,#16]
+.else
+    uxth w1,w0
+    orr w1,w1,w9,lsl #16
+    mov w2,w8
+    mov w3,w11
+.endif
+    mov w0,#\which
+    bl blue_event
+    ldr x10,[sp,#160]
+    msr nzcv,x10
+    ldp x18,x30,[sp,#144]
+    ldp x16,x17,[sp,#128]
+    ldp x14,x15,[sp,#112]
+    ldp x12,x13,[sp,#96]
+    ldp x10,x11,[sp,#80]
+    ldp x8,x9,[sp,#64]
+    ldp x6,x7,[sp,#48]
+    ldp x4,x5,[sp,#32]
+    ldp x2,x3,[sp,#16]
+    ldp x0,x1,[sp]
+    add sp,sp,#176
+    .inst \original
+    PIE_JUMP \after
+.size \name,.-\name
+.endm
+
+
+BLUE_GATE blue_meter_gate, 3, 0x1ac92500, 0x40c82214

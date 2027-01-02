@@ -2218,6 +2218,12 @@
       "before": "0x97fff3fe",
       "link": true,
       "symbol": "fx_z63_pc_burst_count"
+    },
+    {
+      "site": "0x40c82210",
+      "before": "0x1ac92500",
+      "link": false,
+      "symbol": "blue_meter_gate"
     }
   ]
 }

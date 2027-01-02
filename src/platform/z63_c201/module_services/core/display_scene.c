@@ -7,8 +7,14 @@
 #include "display_scene.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
+#include "sb.h"
+#include "sb_font.h"
 
-typedef struct { DsArea at; uint8_t y, u, v, none; } Box;        /* even x and w */
+/* Protected by the scene lock. Only the meter slot can consume peaks. */
+static int meter_slot = -1;
+static unsigned meter_result;
+
+typedef struct { DsArea at; uint8_t y, u, v, digits; } Box;        /* even x and w */
 typedef struct { uint32_t serial, count; DsArea picture; Box box[DS_COMMANDS]; } Scene;
 typedef struct { uint32_t serial, count; Box box[DS_COMMANDS]; } PaintedSlot;
 typedef struct {
@@ -40,12 +46,14 @@ int ds_active(void) { return atomic_load_explicit(&active, memory_order_acquire)
 
 int ds_mark(const uint8_t *c, const uint8_t *a)
 {
-    if (a[0] != DS_ALPHA || a[1] != DS_ALPHA || c[0] != c[1] || !ds_active()) return 0;
+    if (a[0] != DS_ALPHA || a[1] != DS_ALPHA || !ds_active()) return 0;
     const uint32_t colour = c[0] | (uint32_t)c[2] << 8 | (uint32_t)c[3] << 16;
     for (uint32_t s = 0u; s < DS_CLIENTS; ++s) {
         const uint32_t n = atomic_load_explicit(&mark_count[s], memory_order_acquire);
-        for (uint32_t i = 0u; i < n && i < DS_COMMANDS; ++i)
-            if (atomic_load_explicit(&marks[s][i], memory_order_relaxed) == colour) return 1;
+        for (uint32_t i = 0u; i < n && i < DS_COMMANDS; ++i) {
+            const uint32_t mark = atomic_load_explicit(&marks[s][i], memory_order_relaxed);
+            if (mark == UINT32_MAX ? (c[2] == 127u && c[3] == 129u) : (c[0] == c[1] && mark == colour)) return 1;
+        }
     }
     return 0;
 }
@@ -81,7 +89,10 @@ static void paint(const DsLayer *l, const Box *b)
         uint8_t *a = l->alpha + (size_t)y * l->alpha_stride + b->at.x;
         for (uint32_t i = 0u; i < b->at.w; i += 2u) {
             if (a[i] | a[i + 1u]) continue;                      /* the camera's, or ours from a box above this one */
-            c[2u * i] = c[2u * i + 1u] = b->y;
+            if(b->digits){
+                unsigned d=b->digits-1u;
+                c[2u*i]=sb_luma(d,i,y-b->at.y); c[2u*i+1]=sb_luma(d,i+1u,y-b->at.y);
+            }else c[2u * i] = c[2u * i + 1u] = b->y;
             c[2u * i + 2u] = b->u; c[2u * i + 3u] = b->v;
             a[i] = a[i + 1u] = DS_ALPHA;
         }
@@ -90,7 +101,7 @@ static void paint(const DsLayer *l, const Box *b)
 static int ours(const uint8_t *c, const PaintedSlot *s)
 {
     for (uint32_t i = 0u; i < s->count; ++i)
-        if (c[0] == s->box[i].y && c[1] == s->box[i].y && c[2] == s->box[i].u && c[3] == s->box[i].v) return 1;
+        if (!s->box[i].digits && c[0] == s->box[i].y && c[1] == s->box[i].y && c[2] == s->box[i].u && c[3] == s->box[i].v) return 1;
     return 0;
 }
 static void clear_boxes(const DsLayer *l, const PaintedSlot *s)
@@ -101,7 +112,11 @@ static void clear_boxes(const DsLayer *l, const PaintedSlot *s)
             uint8_t *c = l->colour + (size_t)y * l->colour_stride + (size_t)r->x * 2u;
             uint8_t *a = l->alpha + (size_t)y * l->alpha_stride + r->x;
             for (uint32_t i = 0u; i < r->w; i += 2u) {
-                if (a[i] != DS_ALPHA || a[i + 1u] != DS_ALPHA || !ours(c + 2u * i, s)) continue;
+                if (a[i] != DS_ALPHA || a[i + 1u] != DS_ALPHA) continue;
+                if(s->box[n].digits){
+                    unsigned d=s->box[n].digits-1u;
+                    if(c[2*i+2]!=127u||c[2*i+3]!=129u||c[2*i]!=sb_luma(d,i,y-r->y)||c[2*i+1]!=sb_luma(d,i+1u,y-r->y))continue;
+                }else if(!ours(c+2*i,s))continue;
                 c[2u * i] = c[2u * i + 1u] = 0u;                 /* as the camera leaves them: black, alpha 0 */
                 c[2u * i + 2u] = c[2u * i + 3u] = 0x80u;
                 a[i] = a[i + 1u] = 0u;
@@ -234,6 +249,21 @@ static void flush_and_update_buffer(const DsLayer *l, Buffer *b, const uint32_t 
 }
 /* Makes the buffer show all wanted slots composited in fixed order. The lock is held.
  * finished: the camera has just drawn it anew, so what was painted earlier may be gone in parts and must be repainted. */
+static int sb_complete(const DsLayer *l,const Box *b){
+    unsigned ink=0;
+    for(unsigned y=0;y<b->at.h;y++){
+        const uint8_t *c=l->colour+(size_t)(y+b->at.y)*l->colour_stride+2u*b->at.x;
+        const uint8_t *a=l->alpha+(size_t)(y+b->at.y)*l->alpha_stride+b->at.x;
+        for(unsigned x=0;x<b->at.w;x+=2){
+            unsigned p=sb_luma(b->digits-1u,x,y), q=sb_luma(b->digits-1u,x+1u,y);
+            if(p==22 && q==22)continue;
+            if(a[x]!=DS_ALPHA || a[x+1]!=DS_ALPHA || c[2*x]!=p || c[2*x+1]!=q ||
+               c[2*x+2]!=127 || c[2*x+3]!=129)return 0;
+            ink++;
+        }
+    }
+    return ink!=0;
+}
 static void refresh(uint64_t unit, int finished)
 {
     DsArea picture;
@@ -264,6 +294,12 @@ static void refresh(uint64_t unit, int finished)
     if (!finished) resolve_slot_overlaps(b, want, old, paint_slot, &any_old, &any_paint);
     const uint64_t start = ds_cam_ticks();
     flush_and_update_buffer(&l, b, old, paint_slot, any_old, any_paint);
+    if (!unit && meter_slot >= 0 && paint_slot[meter_slot]) {
+        const Scene *meter = &slots[meter_slot].scene;
+        if (meter->count == 2u && meter->box[0].digits && meter->box[1].digits)
+            meter_result = 2u + (unsigned)sb_complete(&l, &meter->box[0])
+                              + 2u * (unsigned)sb_complete(&l, &meter->box[1]);
+    }
     const uint64_t rate = ds_cam_tick_rate();
     const uint64_t us = rate ? (ds_cam_ticks() - start) * 1000000u / rate : 0u;
     last_us = us > UINT32_MAX ? UINT32_MAX : (uint32_t)us;
@@ -289,6 +325,10 @@ static void unlock(void)
             const uint64_t tok = atomic_exchange_explicit(&leaving[i], 0u, memory_order_acq_rel);
             if (tok && atomic_load_explicit(&slots[i].lease, memory_order_acquire) == tok) {
                 forget_slot(i);
+                if (meter_slot == (int)i) {
+                    atomic_store(&sb_armed, 0u);
+                    meter_slot = -1;
+                }
                 atomic_store_explicit(&slots[i].lease, 0u, memory_order_release);
                 dirty = 1;
             }
@@ -336,6 +376,18 @@ static FxResult parse_command(const FxSceneCommand *c, uint32_t i, const FxScene
         if (c->scale == FX_SCENE_CLEAR_TRANSPARENT) return c->rgb ? FX_INTEGRITY : FX_OK;
         return c->scale ? FX_INTEGRITY : FX_CAPABILITY;
     }
+    if(c->kind==0x5304u && atomic_load(&sb_armed)){
+        if(i>2u||s->count!=3u||s->width!=1024u||s->height!=682u||c->glyph>100u)return FX_ARGUMENT;
+        if (ds_cam_width < 286u || ds_cam_height < 668u) return FX_BOUNDS;
+        unsigned d=c->glyph;
+        for(unsigned j=0;j<(d==100u||!d?2u:3u);j++)
+            if(!sb_glyph(sb_char(d,j)))return FX_INTEGRITY;
+        Box *num=&next->box[next->count++];
+        num->at=(DsArea){260u,(uint16_t)(i==1u?632u:652u),26u,16u};
+        num->digits=(uint8_t)(d+1u);num->u=127;num->v=129;
+        *pixels+=416u;
+        return FX_OK;
+    }
     if (c->kind == FX_SCENE_GLYPH || c->kind == FX_SCENE_IMAGE || c->kind == FX_SCENE_TEXT_UTF8) return FX_CAPABILITY;
     if (c->kind != FX_SCENE_RECT) return c->kind == FX_SCENE_CLEAR ? FX_INTEGRITY : FX_ARGUMENT;
     if (c->rgb > 0xffffffu || !c->glyph || !c->scale || c->x >= s->width || c->y >= s->height ||
@@ -373,6 +425,8 @@ static FxResult submit(uint32_t slot_idx, FxPlatformOwner *owner, const FxServic
     memset(&next, 0, sizeof next);
     uint32_t pixels = 0u;
     for (uint32_t i = 0u; i < s.count; ++i) {
+        if (command[i].kind == 0x5304u && (meter_slot != (int)slot_idx ||
+            s.count != 3u || command[1].kind != 0x5304u || command[2].kind != 0x5304u)) return FX_ARGUMENT;
         e = parse_command(&command[i], i, &s, &next, &pixels);
         if (e != FX_OK) return e;
     }
@@ -382,13 +436,16 @@ static FxResult submit(uint32_t slot_idx, FxPlatformOwner *owner, const FxServic
     slots[slot_idx].scene = next;
     for (uint32_t i = 0u; i < next.count; ++i)
         atomic_store_explicit(&marks[slot_idx][i],
-                              next.box[i].y | (uint32_t)next.box[i].u << 8 | (uint32_t)next.box[i].v << 16,
+                              next.box[i].digits ? UINT32_MAX : next.box[i].y | (uint32_t)next.box[i].u << 8 | (uint32_t)next.box[i].v << 16,
                               memory_order_relaxed);
     atomic_store_explicit(&mark_count[slot_idx], next.count, memory_order_release);
+    meter_result = 1u;
     ++slots[slot_idx].frames;
     atomic_store_explicit(&active, 1u, memory_order_release);
     refresh_shown();
     a->value[0] = slots[slot_idx].frames;
+    if (next.count == 2u && next.box[0].digits && next.box[1].digits)
+        a->value[1] = 0x534200u + meter_result;
     return FX_OK;
 }
 static FxResult answer(uint32_t slot_idx, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
@@ -491,6 +548,13 @@ FxResult ds_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token, uint64
     else {
         const int idx = find_slot(token);
         if (idx < 0 || *cookie != token) e = FX_STALE;
+        else if (q->arg[2] == SB_READ && !q->bytes && !q->arg[3]) {
+            if (meter_slot >= 0 && meter_slot != idx) e = FX_BUSY;
+            else {
+                e = sb_read(a);
+                if (e == FX_OK) meter_slot = idx;
+            }
+        }
         else if (q->arg[2] == FX_SCENE_SUBMIT && !q->arg[3]) e = submit((uint32_t)idx, owner, q, a);
         else e = q->arg[2] > UINT32_MAX ? FX_ARGUMENT : answer((uint32_t)idx, (uint32_t)q->arg[2], q, a);
     }

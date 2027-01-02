@@ -11,13 +11,26 @@ enum { RFX_CHANNELS = 5, RFX_CUTS = 4, RFX_GAINS = 4 };
    gain: 6, 12, 18 dB with a limiter just under full scale */
 typedef struct { uint32_t channel, cut, gain; } RfxSet;
 
+/* One recorder portion at a time. Only integer data crosses the DSP boundary. */
+typedef struct {
+    uint64_t input_peak, raw_peak, output_peak;   /* unsigned Q32.32 full scale */
+    uint32_t input_rail, output_rail, new_rail, overflow;
+} RfxLevel;
 typedef struct {
     double z[2][2][2];                       /* channel, filter section, memory */
+    double nf[2][5][2];
+    uint32_t noise;
     double limit;                            /* gain of the limiter now, 0..1 */
     RfxSet now;
     uint32_t low24;                          /* 32 bit samples hold a 24 bit value in their low part */
     uint32_t known;                          /* low24 has been decided */
     uint32_t bare;                           /* ... and their top byte is always 0 */
+    RfxLevel levels[2];
+    double protect_gain;                      /* post-filter gain, shared by L and R */
+    uint32_t protect_hold;                    /* frames remaining before release */
+    uint32_t protected_frames, max_reduction_q31; /* current portion */
+    uint64_t peak_above_q32;                  /* highest 4x reading over the detector threshold */
+    _Alignas(16) double window[96][2];        /* prior 32, current 32, up to 32 future frames */
 } RfxState;
 
 void rfx_reset(RfxState *s);                 /* a new recording */

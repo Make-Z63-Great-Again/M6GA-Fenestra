@@ -20,8 +20,13 @@ void fx_z63_record_sound(uint64_t buffer, uint32_t bytes, uint64_t copy, uint64_
     const int pcm = (back - 4u) == Z63_REC_SND_SITE_PCM;
     const uint32_t aac = FW_AT(uint32_t, Z63_REC_SND_AAC_MODE);
     const int known = pcm ? FW_AT(uint32_t, Z63_REC_SND_PCM_MODE) == 0u : (aac < 2u && bytes == (0x1000u << aac));
-    if (!known || !bytes || bytes > 0x30000u || !fw_float() || !fw_view(buffer, bytes)) {
-        fx_record_sound_refuse();
+    uint32_t bad = known ? 0u : 1u << NF_MODE;
+    if (!bytes) bad |= 1u << NF_ZERO;
+    if (bytes > 0x30000u) bad |= 1u << NF_OVERSIZE;
+    if (!bad && !fw_float()) bad |= 1u << NF_FP;
+    if (!bad && !fw_view(buffer, bytes)) bad |= 1u << NF_BUFFER;
+    if (bad) {
+        fx_nf_reject(bytes, bad);
         return;
     }
     fx_record_sound_portion(&(FxSoundPortion){
