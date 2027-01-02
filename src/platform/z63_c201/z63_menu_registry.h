@@ -186,6 +186,9 @@ static inline int row_ok(const FxZ63Menu2Row *row) {
         row->option_count > FX_Z63_MENU2_OPTIONS) return 0;
     if (!category(row->place)) return 1;
     if (row->control == FX_Z63_MENU2_CONTROL_TOGGLE) return row->option_count <= 2u && row->value <= 1u;
+    /* A plugin's page entry contains no selectable values. Its child rows
+       live in OWN_PAGE and retain their own controls and event queues. */
+    if (row->control == FX_Z63_MENU2_CONTROL_SUBPAGE) return !row->option_count && !row->value;
     return row->control == FX_Z63_MENU2_CONTROL_STATUS && row->option_count <= 1u;
 }
 

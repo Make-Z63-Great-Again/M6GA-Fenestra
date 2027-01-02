@@ -2521,6 +2521,43 @@ static void test_native_replaces_category_slot(void) {
     fx_z63_menu_svc_free(&g_fs);
 }
 
+static void test_luotianyi_subpage_registration(void) {
+    setup_common();
+    FxPlatformOwner owner = {.owner = 14u, .generation = 1u};
+    FxServiceReply reply = {0};
+    FxZ63Menu2Row page = {
+        .size = sizeof(page), .version = FX_Z63_MENU2_VERSION,
+        .id = "luotianyi.menu", .place = FX_Z63_MENU_PLACE_CAT_VIDEO,
+        .control = FX_Z63_MENU2_CONTROL_SUBPAGE, .order = 100,
+        .title_zh = u"Project LuoTianyi", .title_en = u"Project LuoTianyi",
+        .help_zh = u"底噪滤波与电平表开关", .help_en = u"Filter and meter switches",
+        .visible = 1u, .enabled = 1u,
+    };
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_REGISTER, &page, sizeof(page), &reply) == FX_OK);
+    const uint32_t parent = (uint32_t)reply.value[0];
+    FxZ63Menu2Row row = {
+        .size = sizeof(row), .version = FX_Z63_MENU2_VERSION,
+        .id = "luotianyi.r0", .place = FX_Z63_MENU_PLACE_OWN_PAGE,
+        .control = FX_Z63_MENU2_CONTROL_CHOICE, .order = 10,
+        .title_zh = u"海边城底噪滤波", .title_en = u"Noise filter",
+        .help_zh = u"开启或关闭底噪滤波", .help_en = u"Toggle noise filter",
+        .options = {u"关闭", u"关闭"}, .option_count = 2u,
+        .visible = 1u, .enabled = 1u,
+    };
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_REGISTER, &row, sizeof(row), &reply) == FX_OK);
+    const uint32_t child = (uint32_t)reply.value[0];
+    assert(g_fs.menu2.slots[parent - 1u].owner == 14u &&
+           g_fs.menu2.slots[child - 1u].owner == 14u);
+    strcpy(row.id, "luotianyi.r1");
+    row.control = FX_Z63_MENU2_CONTROL_STATUS;
+    row.order = 20;
+    row.option_count = 1u;
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_REGISTER, &row, sizeof(row), &reply) == FX_OK);
+    page.option_count = 1u;
+    assert(menu_call_as(&owner, 71u, FX_Z63_MENU2_REGISTER, &page, sizeof(page), &reply) == FX_ARGUMENT);
+    fx_z63_menu_svc_free(&g_fs);
+}
+
 static void test_dynamic_limits_and_static_mix(void) {
     setup_common();
     int h = 0;
@@ -2905,6 +2942,7 @@ int main(void) {
     test_dynamic_native_page();
     test_native_replaces_category_slot();
     test_dynamic_limits_and_static_mix();
+    test_luotianyi_subpage_registration();
     printf("Z63 MENU PAGING HOST PASS\n");
     return 0;
 }
