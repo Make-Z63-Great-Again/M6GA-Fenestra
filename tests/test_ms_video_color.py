@@ -129,10 +129,12 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
         static const uint64_t sites[] = {
             Z63_VC_LOG_RGB_COPY_SITE, Z63_VC_LOG_NLG_A_SITE, Z63_VC_LOG_NLG_B_SITE,
             Z63_VC_LOG_M1_SITE0, Z63_VC_LOG_M1_SITE1, Z63_VC_LOG_COLR_COPY_SITE,
+            Z63_VC_LOG_COLR_COPY_H265_4K_SITE, Z63_VC_LOG_COLR_COPY_PRORES_SITE,
         };
         static const uint32_t stock[] = {
             Z63_VC_LOG_RGB_COPY_STOCK, Z63_VC_LOG_NLG_A_STOCK, Z63_VC_LOG_NLG_B_STOCK,
             Z63_VC_LOG_M1_STOCK0, Z63_VC_LOG_M1_STOCK1, Z63_VC_LOG_COLR_COPY_STOCK,
+            Z63_VC_LOG_COLR_COPY_H265_4K_STOCK, Z63_VC_LOG_COLR_COPY_PRORES_STOCK,
         };
         static uint32_t bl;
         for (unsigned i = 0; i < sizeof(sites) / sizeof(sites[0]); ++i) {
@@ -716,7 +718,7 @@ static void test_video_color(void) {
     /* Route check detects the missing View Assist matrix hook. */
     g_fail_site = Z63_VC_VA_MATRIX_SITE;
     g_route_word = Z63_VC_VA_MATRIX_STOCK;
-    assert(fx_z63_video_color_routes_check(&detail) == 2u && detail == 12);
+    assert(fx_z63_video_color_routes_check(&detail) == 2u && detail == 14);
     g_fail_site = 0u;
     g_route_word = 0x14000000u;
 
@@ -1040,7 +1042,7 @@ class VideoColorModuleServiceTests(unittest.TestCase):
     def test_unique_route_sites_and_plugin_sdk_alignment(self) -> None:
         addrs_h = (MS / 'video_color_addrs.h').read_text(encoding='utf-8')
         sites = re.findall(r'^#define\s+(Z63_VC_(?!REF_)\w+_SITE\d?)\s+VC_U64\((0x[0-9a-fA-F]+)\)', addrs_h, re.M)
-        self.assertEqual(len(sites), 22, f'expected 22 active sites, got {sites}')
+        self.assertEqual(len(sites), 24, f'expected 24 active sites, got {sites}')
         vals = [int(a, 16) for _, a in sites]
         self.assertEqual(len(vals), len(set(vals)), 'duplicate route site address')
 
