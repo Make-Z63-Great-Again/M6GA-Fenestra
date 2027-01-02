@@ -26,7 +26,9 @@ from pack_module import pack
 
 
 def find_host_cc() -> str | None:
-    for name in ('cc', 'clang', 'gcc'):
+    # Prefer the compiler used by the rest of the host tests. A GCC installation
+    # without its linker cannot turn this test's successful compile into a probe.
+    for name in ('clang', 'cc', 'gcc'):
         p = shutil.which(name)
         if p:
             return p
