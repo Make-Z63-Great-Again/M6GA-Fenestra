@@ -186,7 +186,8 @@ static int detect_slot(const FxZ63AiOps *o, const FxZ63AiSpec *s, uint32_t *out_
 }
 
 static int verify_z8m1(const FxZ63AiOps *o, int fd, const FxZ63AiSpec *s, uint64_t stock,
-                       uint32_t ver, uint32_t exp_crc, uint8_t *buf, uint32_t cap) {
+                       uint32_t ver, uint32_t exp_crc, uint8_t *buf, uint32_t cap,
+                       uint8_t *staged) {
     uint8_t hdr[Z63_IPU_Z8M1_HDR_BYTES], scmd[Z63_IPU_CMD_HEAD_BYTES], fcmd[Z63_IPU_CMD_HEAD_BYTES];
     if (read_exact(o, fd, buf, cap, hdr, Z63_IPU_Z8M1_HDR_BYTES) != 0) return Z63_IPU_ERR_BAD_HDR;
     if (rd_le32(hdr) != Z63_IPU_Z8M1_MAGIC || rd_le32(hdr + 4u) != Z63_IPU_Z8M1_VERSION ||
@@ -200,6 +201,7 @@ static int verify_z8m1(const FxZ63AiOps *o, int fd, const FxZ63AiSpec *s, uint64
         int n = o->fs_read(o->ctx, fd, buf, want);
         if (n <= 0 || (uint32_t)n > want) return Z63_IPU_ERR_SHORT_READ;
         uint32_t got = (uint32_t)n;
+        if (staged) memcpy(staged + done, buf, got);
         if (done < Z63_IPU_CMD_HEAD_BYTES) {
             uint32_t av = Z63_IPU_CMD_HEAD_BYTES - done, tk = got < av ? got : av;
             memcpy(fcmd + done, buf, tk);
@@ -233,7 +235,7 @@ static void clear_slot(uint32_t slot) {
 
 static int apply_exec(const FxZ63AiOps *o, const FxZ63AiSpec *s, const char *path, uint32_t ver, uint32_t crc) {
     uint64_t sva = 0u; uint8_t stk[576] __attribute__((aligned(64)));
-    void *raw = 0; uint32_t cap = 0u;
+    void *raw = 0, *stage_raw = 0; uint32_t cap = 0u; uint8_t *staged = 0;
     if (!o || !o->fs_open || !o->fs_read || !o->fs_close || !o->write_bytes) return Z63_IPU_ERR_INVALID;
     int rc = resolve_slot(o, s, &sva);
     if (rc != Z63_IPU_OK) return rc;
@@ -242,9 +244,25 @@ static int apply_exec(const FxZ63AiOps *o, const FxZ63AiSpec *s, const char *pat
     int fd = o->fs_open(o->ctx, path);
     if (fd < 0) return Z63_IPU_ERR_IO;
     uint8_t *buf = dma_acquire(o, stk, (uint32_t)sizeof(stk), &raw, &cap);
-    rc = verify_z8m1(o, fd, s, stock, ver, crc, buf, cap);
+    if (o->alloc_tmp && o->free_tmp) {
+        stage_raw = o->alloc_tmp(o->ctx, s->plen + 64u);
+        if (stage_raw)
+            staged = (uint8_t *)(((uintptr_t)stage_raw + 63u) & ~(uintptr_t)63u);
+    }
+    rc = verify_z8m1(o, fd, s, stock, ver, crc, buf, cap, staged);
     if (rc != Z63_IPU_OK) goto close;
     if (model_crc(o, stock, s->plen, buf, cap) != s->stock_crc) { rc = Z63_IPU_ERR_ROM_HDR; goto close; }
+    if (staged) {
+        /* All card I/O and CRC verification finished outside lock_ipu(). */
+        o->fs_close(o->ctx, fd);
+        fd = -1;
+        int locked = lock_ipu(o);
+        if (!locked) { rc = Z63_IPU_ERR_BUSY; goto close; }
+        o->write_bytes(o->ctx, dst, staged, s->plen);
+        clean_range(o, dst, s->plen);
+        unlock_ipu(o, locked);
+        goto close;
+    }
     if (seek_or_reopen(o, &fd, path, buf, cap, Z63_IPU_Z8M1_HDR_BYTES) != 0) { rc = Z63_IPU_ERR_IO; goto close; }
     int locked = lock_ipu(o);
     if (!locked) { rc = Z63_IPU_ERR_BUSY; goto close; }
@@ -264,6 +282,7 @@ static int apply_exec(const FxZ63AiOps *o, const FxZ63AiSpec *s, const char *pat
     } else clean_range(o, dst, s->plen);
     unlock_ipu(o, locked);
 close:
+    dma_release(o, stage_raw);
     dma_release(o, raw);
     if (fd >= 0) o->fs_close(o->ctx, fd);
     return rc;
