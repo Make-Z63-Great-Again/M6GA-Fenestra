@@ -51,3 +51,5 @@ static FxResult sb_read(FxServiceReply *a){
     atomic_flag_clear_explicit(&sb_lock,memory_order_release);
     return FX_OK;
 }
+
+typedef struct { DsArea at; uint8_t y, u, v, digits; } SbBox;

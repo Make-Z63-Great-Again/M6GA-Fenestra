@@ -231,6 +231,29 @@ static void advance(RfxState *s, uint32_t n, uint32_t next)
 }
 
 typedef struct { double from, step, to; uint32_t ramp; } Envelope;
+static inline Envelope protect_step(RfxState *s, double peak, double from, uint32_t n, uint32_t ramp)
+{
+    const Envelope unity = {1.0, 0.0, 1.0, 0u};
+    const double cap = 0.8128305161640993;
+    if (peak <= cap && from == 1.0) return unity;
+    const double target = cap / (peak > cap ? peak : cap);
+    double to = from;
+    if (target < from) {
+        to = target;
+        s->protect_hold = 480u;
+    } else if (s->protect_hold) {
+        s->protect_hold = s->protect_hold > n ? s->protect_hold - n : 0u;
+    } else {
+        to = from + (1.0 - from) * (n / 5760.0);
+        if (to > target) to = target;
+        if (target == 1.0 && to > 0.9999999) to = 1.0;
+    }
+    s->protect_gain = to;
+    s->protected_frames += n - (uint32_t)(to == 1.0);
+    const uint32_t depth = (uint32_t)((1.0 - (from < to ? from : to))*2147483648.0 + 0.5);
+    if (depth > s->max_reduction_q31) s->max_reduction_q31 = depth;
+    return (Envelope){from, (to - from)/ramp, to, ramp};
+}
 static inline __attribute__((always_inline)) Envelope protect(RfxState *s, uint32_t n, uint32_t next, double *raw_max)
 {
     const double cap = 0.8128305161640993; /* -1.8 dBTP, reserve 0.8 dB for interpolation error */
@@ -290,24 +313,7 @@ static inline __attribute__((always_inline)) Envelope protect(RfxState *s, uint3
         const uint64_t q = (uint64_t)(peak*4294967296.0+0.5);
         if (q > s->peak_above_q32) s->peak_above_q32 = q;
     }
-    if (peak <= cap && from == 1.0) return unity;
-    const double target = cap / (peak > cap ? peak : cap);
-    double to = from;
-    if (target < from) {
-        to = target;
-        s->protect_hold = 480u;
-    } else if (s->protect_hold) {
-        s->protect_hold = s->protect_hold > n ? s->protect_hold - n : 0u;
-    } else {
-        to = from + (1.0 - from) * (n / 5760.0);
-        if (to > target) to = target;
-        if (target == 1.0 && to > 0.9999999) to = 1.0;
-    }
-    s->protect_gain = to;
-    s->protected_frames += n - (uint32_t)(to == 1.0);
-    const uint32_t depth = (uint32_t)((1.0 - (from < to ? from : to))*2147483648.0 + 0.5);
-    if (depth > s->max_reduction_q31) s->max_reduction_q31 = depth;
-    return (Envelope){from, (to - from)/ramp, to, ramp};
+    return protect_step(s, peak, from, n, ramp);
 }
 
 static inline double linked_gain(const Envelope *e, uint32_t i)
@@ -460,18 +466,12 @@ static void stereo_pcm(RfxState *s, int32_t *p, uint32_t frames, const double fu
 #endif
 
 
-void rfx_run32(RfxState *s, const RfxSet *set, int32_t *p, uint32_t frames)
+/* A 24-bit value sits in the top or low part of 32 bits; returns -1 when digital silence skips the block. */
+static int detect_word_format(RfxState *s, const int32_t *p, uint32_t frames, Peak *quiet_peak)
 {
-    double (*v)[2] = s->window+BLOCK;
-    uint32_t ready = 0;
-    Peak peak[2] = {0};
-    if (!prepare(s, set)) return;
-    /* a 24 bit value sits in the top or in the low part of its 32 bits, there with or without its sign in the top
-       byte. A quiet start can look like the low kind, so every portion is looked at, and the filters follow when
-       the answer changes. */
     uint32_t low = 0, sound = 0, wide = 0, bare = 0, sign = 0, before = s->low24;
     for (uint32_t i = 0; i < 2u * frames; ++i) {
-        uint32_t u = (uint32_t)p[i], t = u >> 23;                            /* sign bit of 24 and all above it */
+        uint32_t u = (uint32_t)p[i], t = u >> 23;
         sound |= u; low |= u & 0xffu;
         bare |= (uint32_t)(t == 1u);
         sign |= (uint32_t)(t == 0x1ffu);
@@ -479,21 +479,28 @@ void rfx_run32(RfxState *s, const RfxSet *set, int32_t *p, uint32_t frames)
     }
     if (wide || (bare && sign)) { s->low24 = 0; s->known = 1; }
     else if (!s->known) {
-        if (!sound) { if (s->noise) publish(s, peak, 1.0); return; }                                                  /* digital silence */
-        s->low24 = low != 0u;
-        s->known = low != 0u;
+        if (!sound) { if (s->noise) publish(s, quiet_peak, 1.0); return -1; }
+        s->low24 = low != 0u; s->known = low != 0u;
     }
     if (s->low24 && (bare || sign)) s->bare = bare;
-    if (s->low24 != before) {                                                /* full scale is another number now */
+    if (s->low24 != before) {
         double k = s->low24 ? 256.0 : 1.0 / 256.0;
         for (uint32_t c = 0; c < 2; ++c) for (uint32_t i = 0; i < 2; ++i) { s->z[c][i][0] *= k; s->z[c][i][1] *= k; }
-        for (uint32_t c = 0; c < 2; ++c) for (uint32_t i = 0; i < 5; ++i) {
-            s->nf[c][i][0] *= k; s->nf[c][i][1] *= k;
-        }
+        for (uint32_t c = 0; c < 2; ++c) for (uint32_t i = 0; i < 5; ++i) { s->nf[c][i][0] *= k; s->nf[c][i][1] *= k; }
         s->limit = s->protect_gain = 1.0;
         s->protect_hold = 0u;
         for (unsigned i = 0; i < BLOCK; ++i) s->window[i][0] = s->window[i][1] = 0;
     }
+    return 0;
+}
+
+void rfx_run32(RfxState *s, const RfxSet *set, int32_t *p, uint32_t frames)
+{
+    double (*v)[2] = s->window+BLOCK;
+    uint32_t ready = 0;
+    Peak peak[2] = {0};
+    if (!prepare(s, set)) return;
+    if (detect_word_format(s, p, frames, &peak[0]) < 0) return;
     const double full = s->low24 ? 8388608.0 : 2147483648.0;
     const double inv = 1.0 / full;
     const int32_t bottom = s->low24 ? -8388608 : INT32_MIN + 255;

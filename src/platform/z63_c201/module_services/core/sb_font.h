@@ -87,3 +87,55 @@ static uint8_t sb_luma(unsigned d,unsigned x,unsigned y){
     x-=margin;
     return sb_ink[sb_char(d,x/8)][y][x%8];
 }
+
+/* Meter digit boxes (requires sb.h for SbBox and firmware.h for SB_READ). */
+static inline FxResult sb_parse_digit(uint32_t index, const FxSceneSubmission *s, uint32_t glyph,
+                                      SbBox *box, uint32_t *pixels)
+{
+    if (index > 2u || s->count != 3u || s->width != 1024u || s->height != 682u || glyph > 100u)
+        return FX_ARGUMENT;
+    if (ds_cam_width < 286u || ds_cam_height < 668u) return FX_BOUNDS;
+    for (unsigned j = 0; j < (glyph == 100u || !glyph ? 2u : 3u); ++j)
+        if (!sb_glyph(sb_char(glyph, j))) return FX_INTEGRITY;
+    box->at = (DsArea){260u, (uint16_t)(index == 1u ? 632u : 652u), 26u, 16u};
+    box->digits = (uint8_t)(glyph + 1u);
+    box->u = 127u; box->v = 129u;
+    *pixels += 416u;
+    return FX_OK;
+}
+
+static inline int sb_box_complete(const DsLayer *l, const SbBox *b)
+{
+    unsigned ink = 0;
+    for (unsigned y = 0; y < b->at.h; ++y) {
+        const uint8_t *c = l->colour + (size_t)(y + b->at.y) * l->colour_stride + 2u * b->at.x;
+        const uint8_t *a = l->alpha + (size_t)(y + b->at.y) * l->alpha_stride + b->at.x;
+        for (unsigned x = 0; x < b->at.w; x += 2u) {
+            unsigned p = sb_luma(b->digits - 1u, x, y), q = sb_luma(b->digits - 1u, x + 1u, y);
+            if (p == 22u && q == 22u) continue;
+            if (a[x] != DS_ALPHA || a[x + 1u] != DS_ALPHA || c[2u * x] != p || c[2u * x + 1u] != q ||
+                c[2u * x + 2u] != 127u || c[2u * x + 3u] != 129u) return 0;
+            ink++;
+        }
+    }
+    return ink != 0u;
+}
+
+static inline void sb_paint_pair(uint8_t *c, unsigned d, unsigned x, unsigned y)
+{
+    c[0] = (uint8_t)sb_luma(d, x, y); c[1] = (uint8_t)sb_luma(d, x + 1u, y);
+}
+static inline int sb_pair_matches(const uint8_t *c, const uint8_t *a, unsigned d, unsigned x, unsigned y)
+{
+    if (a[0] != DS_ALPHA || a[1] != DS_ALPHA || c[2] != 127u || c[3] != 129u) return 0;
+    return c[0] == sb_luma(d, x, y) && c[1] == sb_luma(d, x + 1u, y);
+}
+
+static inline int sb_is_meter_scene(uint32_t count, uint8_t d0, uint8_t d1)
+{
+    return count == 2u && d0 && d1;
+}
+static inline uint32_t sb_mark_value(uint8_t digits, uint8_t y, uint8_t u, uint8_t v)
+{
+    return digits ? UINT32_MAX : y | (uint32_t)u << 8 | (uint32_t)v << 16;
+}

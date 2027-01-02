@@ -273,13 +273,13 @@ fx_z63_theme_faded_gate:
 .type \name,%function
 \name:
     sub sp, sp, #176
-    stp x0,x1,[sp]
-    stp x2,x3,[sp,#16]
-    stp x4,x5,[sp,#32]
-    stp x6,x7,[sp,#48]
+    stp x0,x1,[sp,#0]
     stp x8,x9,[sp,#64]
+    stp x2,x3,[sp,#16]
     stp x10,x11,[sp,#80]
+    stp x4,x5,[sp,#32]
     stp x12,x13,[sp,#96]
+    stp x6,x7,[sp,#48]
     stp x14,x15,[sp,#112]
     stp x16,x17,[sp,#128]
     stp x18,x30,[sp,#144]
@@ -303,13 +303,13 @@ fx_z63_theme_faded_gate:
     ldp x18,x30,[sp,#144]
     ldp x16,x17,[sp,#128]
     ldp x14,x15,[sp,#112]
-    ldp x12,x13,[sp,#96]
-    ldp x10,x11,[sp,#80]
-    ldp x8,x9,[sp,#64]
     ldp x6,x7,[sp,#48]
+    ldp x12,x13,[sp,#96]
     ldp x4,x5,[sp,#32]
+    ldp x10,x11,[sp,#80]
     ldp x2,x3,[sp,#16]
-    ldp x0,x1,[sp]
+    ldp x8,x9,[sp,#64]
+    ldp x0,x1,[sp,#0]
     add sp,sp,#176
     .inst \original
     PIE_JUMP \after
