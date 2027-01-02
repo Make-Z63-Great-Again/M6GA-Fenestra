@@ -1,5 +1,6 @@
 /* Published by the loader task after activation, never by Sysc or a menu callback. */
 #include "z63_features.h"
+#include "port_card_dma.h"
 #include "fenestra_memory.h"
 #include "fenestra_boot_control.h"
 #include "fenestra_core_port.h"
@@ -247,6 +248,7 @@ static int save(FxPortState *s, const char *name, const Text *t) {
     int32_t fd = fx_port_card_open(path, 0x302u, 0x20u);
     if (fd < 0 || fx_port_media_removed()) return 0;
     uint32_t done = 0u;
+    fx_port_dma_clean_buf(t->data, t->n);
     uint32_t rc = FX_PORT_FN(FX_PORT_CARD_WRITE,
         uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, t->data, t->n, &done, 0);
     if (fx_port_media_removed()) return 0;

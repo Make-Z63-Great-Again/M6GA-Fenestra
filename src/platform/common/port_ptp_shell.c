@@ -1,4 +1,5 @@
 #include "port_state.h"
+#include "port_card_dma.h"
 #include "fenestra_memory.h"
 
 static int32_t startup_card_open(const char *path, uint32_t flags, uint32_t attr) {
@@ -42,6 +43,7 @@ static uint32_t startup_read(int32_t fd, void *p, uint32_t n, uint32_t *done) {
 }
 static uint32_t startup_write(int32_t fd, const void *p, uint32_t n, uint32_t *done, void *ctx) {
     if (fx_port_media_removed()) { *done = 0u; return 1u; }
+    fx_port_dma_clean_buf(p, n);
     return FX_PORT_FN(FX_PORT_CARD_WRITE, uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, p, n, done, ctx);
 }
 static uint32_t startup_close(int32_t fd) { return FX_PORT_CLOSE_FILE(fd); }

@@ -1,5 +1,6 @@
 #ifndef FX_Z63_GATE_STORE_H
 #define FX_Z63_GATE_STORE_H
+#include "port_card_dma.h"
 /* Shared storage for the switch bitmap and optional test-card preference.
  * The caller owns gate.saving. Never perform card I/O on the menu callback. */
 static int replace_record(FxZ63FeatureState *fs, const uint8_t *rec, uint32_t bytes, int developer) {
@@ -19,6 +20,7 @@ static int replace_record(FxZ63FeatureState *fs, const uint8_t *rec, uint32_t by
         return Z63_GATE_ERR_STORE;
     }
     uint32_t done = 0u;
+    fx_port_dma_clean_buf(rec, bytes);
     uint32_t wrc = FX_PORT_FN(FX_PORT_CARD_WRITE,
         uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, rec, bytes, &done, 0);
     if (fx_port_media_removed()) return Z63_GATE_ERR_STORE;

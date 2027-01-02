@@ -278,6 +278,7 @@ static FxResult config_io(const char *path, uint32_t cmd, uint32_t size,
         if (fx_port_media_removed()) return FX_INTERRUPTED;
         if (fd < 0) return FX_IO;
         uint32_t done = 0u;
+        fx_port_dma_clean_buf(rec.record, size);
         uint32_t wrc = FX_PORT_FN(FX_PORT_CARD_WRITE,
             uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, rec.record, size, &done, 0);
         if (fx_port_media_removed()) return FX_INTERRUPTED;

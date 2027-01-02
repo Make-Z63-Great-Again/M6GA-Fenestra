@@ -23,6 +23,23 @@ static inline void fx_port_dma_sync_buf(void *buf, uint32_t len) {
 #endif
 }
 
+/* Clean D-cache lines to PoC before a non-coherent card DMA write so the
+ * controller never reads stale zero/stack bytes from SDRAM (e.g. Slot B SD). */
+static inline void fx_port_dma_clean_buf(const void *buf, uint32_t len) {
+#if defined(__aarch64__) && (!defined(__STDC_HOSTED__) || !__STDC_HOSTED__ || defined(FX_FREESTANDING))
+    if (!buf || !len) return;
+    uintptr_t a = (uintptr_t)buf;
+    uintptr_t end = a + len;
+    __asm__ volatile("dsb sy" ::: "memory");
+    for (uintptr_t p = a & ~(uintptr_t)63u; p < end; p += 64u)
+        __asm__ volatile("dc cvac, %0" :: "r"(p) : "memory");
+    __asm__ volatile("dsb sy" ::: "memory");
+#else
+    (void)buf;
+    (void)len;
+#endif
+}
+
 #ifndef FX_PORT_CARD_BOUNCE_BYTES
 #define FX_PORT_CARD_BOUNCE_BYTES 8192u
 #endif

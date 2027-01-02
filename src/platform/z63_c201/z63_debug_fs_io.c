@@ -90,6 +90,7 @@ static int os_raw_read_aligned(int32_t fd, uint8_t *out_512, uint32_t len, uint3
 }
 static int os_raw_write(int32_t fd, const uint8_t *in, uint32_t len, uint32_t *put) {
     if (fx_port_media_removed()) return -1;
+    fx_port_dma_clean_buf(in, len);
     return FX_PORT_FN(FX_PORT_CARD_WRITE,
         uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, in, len, put, 0) ? -1 : 0;
 }
